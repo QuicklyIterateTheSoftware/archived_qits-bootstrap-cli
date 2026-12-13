@@ -143,8 +143,9 @@ class BootstrapConfigTest {
                 .isEqualTo("http://preprod-qits-artifacts-goservice:8080/artifacts");
         assertThat(config.gitHostUrl()).isEqualTo("http://preprod-qits-githost-goservice:8080/git");
         // TWO PREFIXES, one service. /git is the wire protocol, which git holds opaque; /githost is
-        // the service's own root, and health lives there. A health poll at /git/q is a 404 now.
-        assertThat(config.gitHostHealthUrl())
+        // the service's own root, and its API and health live there. A health poll at /git/q is a
+        // 404 now.
+        assertThat(config.gitHostApiUrl())
                 .isEqualTo("http://preprod-qits-githost-goservice:8080/githost");
         // Scheme, host and port with NO path: this service answers under /mirror/q for health and
         // under the registries' own literals for content, so each caller appends what it wants.

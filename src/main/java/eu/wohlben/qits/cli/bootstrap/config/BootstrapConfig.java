@@ -512,22 +512,23 @@ public interface BootstrapConfig {
      * {@code http://<env>-qits-githost:8080/git/<repoId>}, and the {@code /artifacts} that used to
      * be in front of it is gone with the service that owned it.
      * <p>
-     * The health root is a DIFFERENT prefix — see {@link #gitHostHealthUrl()}.
+     * The API and health root is a DIFFERENT prefix — see {@link #gitHostApiUrl()}.
      */
     default String gitHostUrl() {
         return "http://" + PlatformModel.wireAlias(PlatformModel.GITHOST, envName()) + ":8080/git";
     }
 
     /**
-     * The git host's own segment: {@code /githost}, which carries its view, its API and its health
-     * at {@code /githost/q/health/ready}.
+     * The git host's own segment: {@code /githost}, which carries its view, its API — the
+     * repository registry {@code git-repos} adopts into and resolves names through, at
+     * {@code /githost/api} — and its health at {@code /githost/q/health/ready}.
      * <p>
      * Two prefixes rather than one, because they answer to different owners. {@code /githost} is
      * the service's {@code quarkus.http.non-application-root-path} and moves with a config key;
      * {@code /git} is the git wire protocol, which treats the base as opaque and no key can move.
      * The two prefixes belong to the git host and are dialled at its fixed seed alias.
      */
-    default String gitHostHealthUrl() {
+    default String gitHostApiUrl() {
         return "http://" + PlatformModel.wireAlias(PlatformModel.GITHOST, envName())
                 + ":8080/githost";
     }
@@ -595,18 +596,16 @@ public interface BootstrapConfig {
     }
 
     /**
-     * qits-projects at its fixed alias, with <b>no path</b> — the shape {@link #mirrorUrl()} has
-     * and for a related reason: this string is also what
-     * qits-ci is handed as {@code QITS_CI_PROJECTS_URL}, and that reader appends
-     * {@code /projects/api/repositories} itself.
+     * qits-projects at its fixed alias, with <b>no path</b> — the shape {@link #mirrorUrl()} has:
+     * each call appends its own {@code /projects/...}.
      * <p>
      * <b>Its own alias, for the whole run</b>: qits-projects is private, so the latch never moves
      * it onto its public name ({@code EdgeAddresses}, qits-2811) and the alias answers on
      * qits-private. Every call presents the bootstrap's own bearer alone.
      * <p>
      * It is dialled from {@code seed-health} on, because qits-projects is a seed service: the
-     * alias table has to answer before this run creates the first repository, not after that
-     * service's own deployment fourteen phases later.
+     * {@code qits} project has to exist before this run registers the first repository under it,
+     * not after that service's own deployment fourteen phases later.
      */
     default String projectsUrl() {
         return "http://" + envName() + "-qits-projects:8080";

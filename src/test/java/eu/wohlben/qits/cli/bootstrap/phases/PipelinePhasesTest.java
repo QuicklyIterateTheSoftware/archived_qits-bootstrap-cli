@@ -1288,14 +1288,16 @@ class PipelinePhasesTest {
     }
 
     /**
-     * <b>What a name resolves to, in the shape qits-projects answers</b> — the read {@code
+     * <b>What a name resolves to, in the shape the git host's registry answers</b> — the read {@code
      * git-repos} makes before it decides not to create a repository. Misread, it is either a bare
      * made a second time or a rerun that re-PUTs the whole platform.
      */
     @Test
     void theByNameAnswerNamesTheStorageIdAndAMissOnlyMeansNo() {
         assertThat(PipelinePhases.storageIdIn(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                200, "{\"repositoryId\":\"8b1f0f0e-9a0c-4c3a-9a5b-000000000001\"}")))
+                200, "{\"repositoryId\":\"8b1f0f0e-9a0c-4c3a-9a5b-000000000001\","
+                        + "\"repository\":{\"id\":\"8b1f0f0e-9a0c-4c3a-9a5b-000000000001\","
+                        + "\"name\":\"qits-ci-service\"}}")))
                 .isEqualTo("8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
         // A name nothing holds. The 404 is the ordinary answer of a bootstrap from nothing, once
         // per repository.
@@ -1318,6 +1320,13 @@ class PipelinePhasesTest {
 
         assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 200, listing))).contains("p-qits");
+        // And the slug beside it, which git-repos resolves names under at the git host.
+        assertThat(PipelinePhases.qitsProject(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
+                200, listing))).contains(new PipelinePhases.QitsProject("p-qits", "qits"));
+        // An entry matched by name with no slug is read as the name it was matched by.
+        assertThat(PipelinePhases.qitsProject(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
+                200, "{\"entries\":[{\"project\":{\"id\":\"p-qits\",\"name\":\"qits\"}}]}")))
+                .contains(new PipelinePhases.QitsProject("p-qits", "qits"));
         // A boot whose self-seed has not run yet gets no answer, and waits rather than inventing one.
         assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 200, "{\"entries\":[]}"))).isEmpty();

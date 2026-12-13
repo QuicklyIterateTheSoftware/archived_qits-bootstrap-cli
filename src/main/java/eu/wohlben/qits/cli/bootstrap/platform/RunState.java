@@ -171,15 +171,22 @@ public class RunState {
     /**
      * The {@code qits} project's id in qits-projects, read once that service answers. It is the
      * first segment of every public clone url — {@code /git/<projectId>/<repoName>} — and it is a
-     * minted uuid, not the slug: qits-projects resolves a name by {@code project.id}.
+     * minted uuid, not the slug.
      */
     public String projectId;
     /**
+     * The same project's SLUG, read from the same listing entry as {@link #projectId}. It is what
+     * {@code git-repos} resolves a repository name under at the git host
+     * ({@code /githost/api/projects/<slug>/repositories/<name>}), the spelling that route takes.
+     * Null on a run that never read the listing; the reader then falls back to
+     * {@link PlatformModel#PROJECT}, which is what the slug is on every platform this run seeds.
+     */
+    public String projectSlug;
+    /**
      * <b>Whether a name-addressed url resolves yet</b>, which is the one fact that decides how this
      * run addresses the git host. It turns true when {@code git-repos} has put every
-     * (storage id, name) pair under the qits project — which that phase does before it pushes
-     * anything, because the seed stack holds qits-projects. Only the lifecycle PUTs above it are
-     * id-addressed.
+     * (storage id, name) pair under the qits project at the git host's registry — which that phase
+     * does before it pushes anything. Only the lifecycle PUTs above it are id-addressed.
      */
     public boolean repositoriesRegistered;
     /**

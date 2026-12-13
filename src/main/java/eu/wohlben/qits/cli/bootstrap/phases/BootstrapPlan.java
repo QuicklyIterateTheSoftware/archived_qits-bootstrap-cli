@@ -123,7 +123,7 @@ public final class BootstrapPlan {
             // repository. It has no client bundle to place: the service serves machines and there
             // is no SPA to stand in for.
             phases.add(seed.seedImage("containers"));
-            // THE ALIAS TABLE'S OWNER: its reactor resolves qits-eventstream,
+            // THE PROJECTS' OWNER: its reactor resolves qits-eventstream,
             // qits-auth-core and the qits-containers client out of the file repository. It has a
             // client, so the seed builds it where its Dockerfile's `test -f` looks — see
             // PlatformModel.seedUiPath.
@@ -281,7 +281,7 @@ public final class BootstrapPlan {
         // after the sixth deployment. qits-projects is a seed service now, so the one thing that
         // has to happen before this run creates anything is that the `qits` project exists to
         // register it under: a storage id is a UUID, and a UUID resolves to nothing until the
-        // pairing is a row in the alias table.
+        // pairing is a row in the git host's registry, under that project.
         //
         // And both before the FIRST DEPLOYMENT, which is a few phases down now: the deployer reads
         // a release's spec name-addressed at its tag, and the edge needs the `qits` project to
@@ -368,7 +368,7 @@ public final class BootstrapPlan {
         // over again once that run is green — see PipelinePhases.deploy. There is no registration
         // phase between deploys any more, and its absence is what seeding qits-projects bought:
         // every repository's public address existed before the first push — `git-repos`, forty
-        // phases above — so the train inherits an alias table it does not have to be waited on to
+        // phases above — so the train inherits a registry it does not have to be waited on to
         // fill.
         phases.add(pipeline.planTrain());
         phases.add(pipeline.summary());

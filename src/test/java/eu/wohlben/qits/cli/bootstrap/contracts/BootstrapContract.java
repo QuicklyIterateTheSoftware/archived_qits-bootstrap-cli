@@ -333,12 +333,6 @@ final class BootstrapContract {
 
     // --- the rows ---------------------------------------------------------------------------------
 
-    /**
-     * The org the bootstrap clones from ({@code BootstrapConfig#orgUrl}, the operator's input, so
-     * the row passes the recorded one): every adopt hands qits-projects {@code <org>/<name>.git}.
-     */
-    private static final String ORG_URL = "https://forge.example.test/contract";
-
     private static final String SCM_RELEASE = "{\"name\":\"SCMRelease\",\"payload\":{"
             + "\"branch\":\"{version}\",\"commitSha\":\"{commitSha}\",\"projectId\":\"{projectId}\","
             + "\"repository\":\"{repositoryId}\",\"repositoryName\":\"{repositoryName}\","
@@ -373,32 +367,6 @@ final class BootstrapContract {
                     Request.get("/projects/api/projects"), 200,
                     List.of("$.entries[*].project.slug"), projectSlugs(),
                     "a listing of entries[*].project.slug"),
-            new Case(PROJECTS, Trigger.phase("git-repos"),
-                    "a project and an unadopted repository on the git host", "adoptRepository",
-                    Request.json("POST", "/projects/api/projects/{projectId}/repositories/adopt",
-                            "{\"repositoryId\":\"{repositoryId}\",\"name\":\"{repoName}\","
-                                    + "\"url\":\"" + ORG_URL + "/{repoName}.git\"}"),
-                    200, List.of(),
-                    (base, params, recorded, op) -> assertThat(projects(base)
-                            .adoptRepository(params.get("projectId"), params.get("repositoryId"),
-                                    params.get("repoName"),
-                                    ORG_URL + "/" + params.get("repoName") + ".git")
-                            .ok()).isTrue(),
-                    // No archetype: owner ruling 2026-11-03. qits-projects stores null for an
-                    // adopted row with none stated, and fills it in later from the repository's own
-                    // .config/qits/repository.yml during its wrapper reconcile.
-                    "the adopt recorded with the clone url the bootstrap sends and no archetype —"
-                            + " {repositoryId, name, url}, url the org's <name>.git — answering"
-                            + " 200"),
-            new Case(PROJECTS, Trigger.phase("git-repos"), "a repository exists",
-                    "resolveRepositoryName",
-                    Request.get("/projects/api/projects/{projectId}/repositories/by-name/{repoName}"),
-                    200, List.of("$.repositoryId"),
-                    (base, params, recorded, op) -> assertThat(PhaseReads.storageIdIn(
-                            projects(base).repositoryByName(
-                                    params.get("projectId"), params.get("repoName"))))
-                            .isEqualTo(recorded.path("repositoryId").asText()),
-                    "params projectId and repoName; the by-name read answers {repositoryId}"),
 
             // qits-events -----------------------------------------------------------------------
             new Case(EVENTS, Trigger.phase("event feed, the head"), "the newest event",
@@ -696,6 +664,29 @@ final class BootstrapContract {
                     (base, params, recorded, op) -> assertThat(githost(base).createRepository(
                             params.get("repositoryId"), "pact-bearer").status()).isEqualTo(200),
                     "param repositoryId; the lifecycle PUT finds the bare (200)"),
+            // The registry is the git host's (epic qits-3368): the adopt carries no backup url — the
+            // git host refuses an absolute one on a fresh seed and derives it in its own wrapper
+            // reconcile — and the by-name read is addressed by the project's slug.
+            new Case(GITHOST, Trigger.phase("git-repos"), "a project with a wrapper repository",
+                    "adoptProjectRepository",
+                    Request.json("POST", "/githost/api/projects/{projectId}/repositories/adopt",
+                            "{\"repositoryId\":\"{adoptRepositoryId}\","
+                                    + "\"name\":\"contract-adopted\"}"),
+                    200, List.of(),
+                    (base, params, recorded, op) -> assertThat(githost(base).adoptRepository(
+                            params.get("projectId"), params.get("adoptRepositoryId"),
+                            "contract-adopted").ok()).isTrue(),
+                    "params projectId and adoptRepositoryId; the adopt {repositoryId, name} with no"
+                            + " backup url answers 200"),
+            new Case(GITHOST, Trigger.phase("git-repos"), "a project with repository rows",
+                    "resolveRepositoryRecordName",
+                    Request.get("/githost/api/projects/{projectSlug}/repositories/{repoName}"),
+                    200, List.of("$.repositoryId"),
+                    (base, params, recorded, op) -> assertThat(PhaseReads.storageIdIn(
+                            githost(base).repositoryByName(
+                                    params.get("projectSlug"), params.get("repoName"))))
+                            .isEqualTo(recorded.path("repositoryId").asText()),
+                    "params projectSlug and repoName; the by-name read answers {repositoryId}"),
 
             // qits-artifacts --------------------------------------------------------------------
             new Case(ARTIFACTS, Trigger.phase("daemon-publish"), "a daemon nothing has published",
@@ -875,7 +866,7 @@ final class BootstrapContract {
     }
 
     static GitHostApi githost(String base) {
-        return new GitHostApi(new Http(), base + "/git", base + "/githost");
+        return new GitHostApi(new Http(), base + "/git", base + "/githost", () -> "pact-bearer");
     }
 
     static ArtifactsApi artifacts(String base) {

@@ -93,7 +93,7 @@ public class Boot {
     public final SystemApi system;
     public final PdApi pd;
     public final IdpApi idp;
-    /** The alias table's owner: what this run hands its (storage id, name) pairs to. */
+    /** The projects: where this run reads the {@code qits} project's id and slug. */
     public final ProjectsApi projects;
     /** The pin closure, read once — see {@link #pinnedVersions}. */
     private PinnedVersions pinned;
@@ -156,11 +156,13 @@ public class Boot {
         // them is private today (qits-2811), so all of them stay on their aliases, which answer on
         // qits-private. Two are not routed at all: qits-system, private and on its alias for good
         // (see SystemApi), and the git host, reached by the git transport, whose address
-        // Boot.gitUrl decides — its alias too, githost being private.
+        // Boot.gitUrl decides — its alias too, githost being private — and at the same alias for
+        // its repository registry (/githost/api), which git-repos adopts into.
         this.artifacts = new ArtifactsApi(http,
                 addresses.route(REGISTRY_LABEL, config.artifactsUrl()),
                 this::storeReadAuthorization);
-        this.githost = new GitHostApi(http, config.gitHostUrl(), config.gitHostHealthUrl());
+        this.githost = new GitHostApi(http, config.gitHostUrl(), config.gitHostApiUrl(),
+                this::githostToken);
         this.ci = new CiApi(http, addresses.route(CI_LABEL, config.ciUrl()),
                 this::bootstrapToken);
         this.system = new SystemApi(http, config.systemUrl(), this::bootstrapToken);
@@ -297,12 +299,12 @@ public class Boot {
     /**
      * <b>WHERE THIS RUN PUSHES A REPOSITORY, and it changes exactly once per boot.</b>
      * <p>
-     * Before {@code git-repos} there is no alias table entry to resolve a name through, so the
+     * Before {@code git-repos} there is no registry row to resolve a name through, so the
      * address is the internal {@code /git/<storage id>} — which is what that phase's own lifecycle
      * PUTs use and the only thing they can use. From that phase onward it is the public
      * {@code /git/<projectId>/<repoName>}, and every PUSH of the run is on that side of the line:
-     * qits-projects is a seed service, so the pairing is registered before the first push rather
-     * than forty phases into the deploy train.
+     * the git host's registry answers from the start and qits-projects is a seed service, so the
+     * pairing is registered before the first push rather than forty phases into the deploy train.
      * <p>
      * The switch is not a tidiness. The git host's own deployment closes the id-addressed scheme to
      * everything but qits-projects' client, so a run still pushing the old address would be 403 for
@@ -420,7 +422,7 @@ public class Boot {
      * <b>THE ONE AUDIENCE THIS PROGRAM ASKS FOR.</b>
      * <p>
      * It used to ask for a peer's own wire alias per call — {@code <env>-qits-githost} for a push,
-     * {@code <env>-qits-projects} for the alias table — which meant the bootstrap's client had to
+     * {@code <env>-qits-projects} for the project listing — which meant the bootstrap's client had to
      * be granted every audience on the platform and each grant had to be remembered by hand. It
      * asks for {@code qits-platform} instead: the platform-wide audience the idp puts on every
      * token it mints, and which a database service client holds beside its {@code qits:system}

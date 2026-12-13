@@ -136,8 +136,9 @@ public final class PlatformModel {
      * HEALTHY BEFORE THE FIRST PIPELINE, in the seed and in the deploy order both.
      * <p>
      * <b>qits-projects joined on 2026-08-21, and it is in the seed because a repository has a
-     * NAME.</b> It owns the alias table, and {@code /git/<projectId>/<repoName>} — the one clone url
-     * there is — resolves through it and nowhere else. Every repository of this platform is created
+     * NAME.</b> It owns the projects, and {@code /git/<projectId>/<repoName>} — the one clone url
+     * there is — names one of them; the registry the url resolves through is the git host's since
+     * epic qits-3368. Every repository of this platform is created
      * minutes into the boot, so a qits-projects deployed sixth of seventeen meant every push of the
      * boot's first half was id-addressed, carried no name onto its event, and had to be seeded under
      * a storage id shaped like its own name for anything downstream to match it. Seeded, it answers
@@ -796,7 +797,7 @@ public final class PlatformModel {
      * <p>
      * It is a minted UUID, which is what the ruling of 2026-08-21 says a storage id is: opaque, and
      * unrelated to the name the platform addresses the repository by. The public identity is
-     * {@code (projectId, repoName)} and qits-projects' alias table is its only authority, so a
+     * {@code (projectId, repoName)} and the git host's registry is its only authority, so a
      * storage id shaped like a name would be one more place a name is spelled — and a second
      * project holding a repository of the same name would collide in the store.
      * <p>

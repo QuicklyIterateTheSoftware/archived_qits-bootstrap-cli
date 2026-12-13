@@ -310,11 +310,10 @@ public class PipelinePhases {
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.GITHOST, env)
                             + " (the git host, on qits-net)",
                     boot.githost::health);
-            // THE ALIAS TABLE, waited for beside the store it names repositories in. Its readiness
-            // is its three databases, which is exactly what the two phases below need: one asks it
-            // for the qits project, the other registers every (storage id, name) pair against it
-            // before a single push. A name resolves through this service or nowhere.
-            boot.awaitHealth(ctx, env + "-qits-projects (the alias table, on qits-net)",
+            // THE PROJECTS, waited for beside the git host. Its readiness is its three databases,
+            // which is what qits-project needs to ask it for the qits project — the project every
+            // (storage id, name) pair is then registered under at the git host's registry.
+            boot.awaitHealth(ctx, env + "-qits-projects (the projects, on qits-net)",
                     boot.projects::health);
             boot.awaitHealth(ctx, env + "-qits-ci (on qits-net)", boot.ci::health);
             boot.awaitHealth(ctx, PlatformModel.wireAlias("deployments", env) + " (on qits-net)",
@@ -1154,17 +1153,23 @@ public class PipelinePhases {
      * <p>
      * <b>Three acts per repository, and the order inside them is the whole design.</b> MINT a
      * storage id — an opaque UUID, {@link PlatformModel#seedStorageId} — then {@code PUT /git/<id>},
-     * then hand qits-projects the pair through the adopt route, before the next repository is
-     * touched. Adoption last of the three because that service checks the bare exists before it
-     * writes a row; adoption BEFORE ANY PUSH because a name resolves only through the row, and a
-     * push to a name that resolves nowhere is a 404 rather than a repository.
+     * then hand the git host's registry the pair through its adopt route
+     * ({@code POST /githost/api/projects/<projectId>/repositories/adopt}), before the next
+     * repository is touched. Adoption last of the three because the registry pairs a name with a
+     * bare that has to exist; adoption BEFORE ANY PUSH because a name resolves only through the
+     * row, and a push to a name that resolves nowhere is a 404 rather than a repository.
+     * <p>
+     * <b>The registry is the git host's, not qits-projects'</b> (epic qits-3368). It used to be
+     * qits-projects' alias table, copied to the git host on every change; the deployed
+     * qits-projects no longer serves the adopt and by-name routes, and the git host serves both.
      * <p>
      * <b>It is the whole of what {@code register-repos} used to be, and it happens forty phases
      * earlier.</b> That phase hung off qits-projects' own deployment, sixth of seventeen, because
      * nothing before it could resolve a name — so every push of the boot's first half was
      * id-addressed and carried no name onto its event. qits-projects is a seed service since
-     * 2026-08-21, so the alias table answers before the first push and {@code Boot.gitUrl} flips
-     * here, once, for the rest of the run.
+     * 2026-08-21, so the {@code qits} project exists before the first push, the git host's
+     * registry answers from the start, and {@code Boot.gitUrl} flips here, once, for the rest of
+     * the run.
      * <p>
      * <b>THE ID IS RECORDED AS IT IS MINTED, NOT RE-DERIVED.</b> A UUID has nothing to derive it
      * from, so the pairing is written to {@code .qits-bootstrap.env} per repository — before the
@@ -1175,8 +1180,9 @@ public class PipelinePhases {
      * all.</b> The deployed git host closes {@code /git/<id>} to everything but qits-projects'
      * client ({@code qits.githost.storage-client}), so this phase's own PUT is 403 there — it runs
      * before that deployment on a bootstrap from nothing and against a guarded host on every rerun.
-     * Asking qits-projects first costs nothing when the answer is yes, and the id it answers with
-     * is the one this run then uses. A repository that is neither registered nor creatable fails
+     * Asking the git host's registry first — by the project's SLUG, the spelling its by-name
+     * route resolves — costs nothing when the answer is yes, and the id it answers with is the one
+     * this run then uses. A repository that is neither registered nor creatable fails
      * here with both facts named, which is the honest end of a rerun that added a repository to the
      * model after the cutover.
      */
@@ -1196,6 +1202,10 @@ public class PipelinePhases {
                         + "id on this run — qits-project is the phase that reads it, and nothing "
                         + "can be registered without one");
             }
+            // A run that has the id but never read the slug (restored state, a test) asks under
+            // the name the slug always is on a platform this program seeds.
+            String projectSlug = boot.state.projectSlug == null || boot.state.projectSlug.isBlank()
+                    ? PlatformModel.PROJECT : boot.state.projectSlug;
             BootstrapState recorded = new BootstrapState(
                     boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME));
             recorded.read();
@@ -1204,15 +1214,15 @@ public class PipelinePhases {
             for (String name : boot.estate().repos()) {
                 String repo = PlatformModel.repo(name);
                 String known = boot.state.repositoryIds.get(repo);
-                String resolved = resolvedStorageId(projectId, repo);
+                String resolved = resolvedStorageId(projectSlug, repo);
                 if (resolved != null) {
-                    // qits-projects already answers for this name, so the bare it points at exists
+                    // The git host already answers for this name, so the bare it points at exists
                     // and this run must not ask the storage scheme about it. The id it names wins
                     // over anything recorded: the row is what every clone url resolves through.
                     if (known != null && !known.equals(resolved)) {
                         ctx.warn(repo + " resolves to /git/" + resolved + " and this machine had "
                                 + "recorded /git/" + known + ". The row wins — every push of this "
-                                + "run goes to the bare qits-projects names, and the recorded one "
+                                + "run goes to the bare the git host names, and the recorded one "
                                 + "is left behind holding whatever an earlier run put in it");
                     }
                     boot.state.repositoryIds.put(repo, resolved);
@@ -1231,16 +1241,16 @@ public class PipelinePhases {
                 if (response.status() == 403) {
                     throw new IllegalStateException("create of " + repo + " at /git/" + id
                             + " was refused: the git host serves its storage scheme only to "
-                            + "qits-projects' client now, and qits-projects holds no repository "
-                            + "named " + repo + " under project " + PlatformModel.PROJECT
-                            + ". Add it through qits-projects, or unwrap and bootstrap again.");
+                            + "qits-projects' client now, and the git host's registry holds no "
+                            + "repository named " + repo + " under project " + projectSlug
+                            + ". Add it through the platform, or unwrap and bootstrap again.");
                 }
                 if (response.status() != 200 && response.status() != 201) {
                     throw new IllegalStateException("create of " + repo + " answered "
                             + response.describe());
                 }
                 created += response.status() == 201 ? 1 : 0;
-                register(ctx, projectId, repo, id);
+                register(ctx, projectId, projectSlug, repo, id);
                 ctx.log("  " + repo + " -> /git/" + id
                         + (response.status() == 201 ? "  (created)" : "") + ", registered");
             }
@@ -1256,13 +1266,14 @@ public class PipelinePhases {
     /**
      * <b>Where the public clone url of one repository comes into existence.</b> The pair is what it
      * actually is — the storage id the bare lives under, and the name the platform addresses it by —
-     * and qits-projects' alias table is the only place either fact is authoritative.
+     * and the git host's registry is the only place either fact is authoritative.
      * <p>
-     * <b>The url is the ORG's, not the platform's.</b> What qits-projects stores on a row is the
-     * forge the repository is BACKED UP to, and the wrapper's own reconcile derives exactly this
-     * value by folding {@code ../<name>.git} against the wrapper's origin. Writing the same thing
-     * means the two never disagree; writing a platform address would make every row name the host it
-     * already lives on.
+     * <b>No backup url is sent.</b> A row's url is the forge the repository is BACKED UP to, and
+     * the git host refuses an absolute one while it holds no wrapper row with a backup url to check
+     * it against ({@code 400 backup-url-refused}) — which is exactly the state of a fresh seed. Its
+     * own wrapper reconcile derives the target later by folding {@code ../<name>.git} against the
+     * wrapper's origin and says so with {@code SYNC_TARGET_UPDATED}: the same value this run used to
+     * write, from the one party that can check it.
      * <p>
      * <b>A REFUSAL IS RE-ASKED AS THE QUESTION THAT MATTERS.</b> What this run owes the rest of the
      * train is that the name RESOLVES, so that is what is asked, and only an answer of no is a
@@ -1270,42 +1281,44 @@ public class PipelinePhases {
      * <p>
      * <b>This run states no archetype (owner ruling 2026-11-03).</b> A repository's kind is never
      * derived from its name's role suffix or its directory again, and this was the last place that
-     * derivation ran. qits-projects stores null for an adopted row with no archetype stated, and
-     * fills it in later, during its own wrapper reconcile, from the repository's own
+     * derivation ran. The registry stores null for an adopted row with no archetype stated, and
+     * it is filled in later, during the wrapper reconcile, from the repository's own
      * {@code .config/qits/repository.yml} — the repository's own word on what it is, not this run's
      * guess from where the wrapper happens to put it.
      */
-    private void register(PhaseContext ctx, String projectId, String repo, String id) {
-        ctx.status("registering " + repo + " (/git/" + id + ")");
-        Http.Response answer = boot.projects.adoptRepository(projectId, id, repo,
-                boot.config.orgUrl() + "/" + repo + ".git");
-        if (!answer.ok() && resolvedStorageId(projectId, repo) == null) {
+    private void register(PhaseContext ctx, String projectId, String projectSlug, String repo,
+            String id) {
+        ctx.status("registering " + repo + " (/git/" + id + ") at the git host");
+        Http.Response answer = boot.githost.adoptRepository(projectId, id, repo);
+        if (!answer.ok() && resolvedStorageId(projectSlug, repo) == null) {
             throw new IllegalStateException("registering " + repo + " (/git/" + id
-                    + ") under project " + projectId + " answered " + answer.describe()
+                    + ") at the git host under project " + projectId + " answered "
+                    + answer.describe()
                     + ". Without it /git/" + projectId + "/" + repo + " resolves nowhere, and "
                     + "every push this run has left to make is to that address.");
         }
     }
 
     /**
-     * <b>What this repository's name resolves to, or null.</b> Asked of qits-projects' own alias
-     * table — the one qits-githost now keeps a copy of for itself, pushed by qits-projects on every
-     * name change — so a value here is proof that the public url serves rather than an inference
-     * from a row this run wrote.
+     * <b>What this repository's name resolves to, or null.</b> Asked of the git host's own
+     * registry under the project's slug — the table every public url is resolved through — so a
+     * value here is proof that the public url serves rather than an inference from a row this run
+     * wrote.
      * <p>
      * Every failure answers null — including a service that is not there. A name that cannot be
      * resolved is a name this run is about to register anyway.
      */
-    private String resolvedStorageId(String projectId, String repo) {
+    private String resolvedStorageId(String projectSlug, String repo) {
         try {
-            return storageIdIn(boot.projects.repositoryByName(projectId, repo));
+            return storageIdIn(boot.githost.repositoryByName(projectSlug, repo));
         } catch (RuntimeException unreachable) {
             return null;
         }
     }
 
     /**
-     * The storage id in a by-name answer, or null when the name resolves to nothing.
+     * The storage id in a by-name answer — the top-level {@code repositoryId} beside the
+     * {@code repository} row — or null when the name resolves to nothing.
      * <p>
      * Kept static and pure so the shape of that answer is provable without a platform: it is the
      * one read this run makes before deciding not to create a repository, so an answer read wrongly
@@ -2750,11 +2763,11 @@ public class PipelinePhases {
     // --- what the platform's applications are called ----------------------------------------------
 
     /**
-     * The application that owns the alias table — a SEED service since 2026-08-21, which is what
-     * lets {@code git-repos} give every repository its public address before the first push.
-     * Spelled here because two phases name the same service for two different reasons: the seed
-     * one's self-seed is released by {@code qits-project}, and its own deployment is still where
-     * the successor takes the alias table over.
+     * The application that owns the projects — a SEED service since 2026-08-21, which is what
+     * lets {@code git-repos} give every repository its public address before the first push: the
+     * {@code qits} project exists to register it under. Spelled here because two phases name the
+     * same service for two different reasons: the seed one's self-seed is released by
+     * {@code qits-project}, and its own deployment is where the successor takes the projects over.
      */
     public static final String PROJECTS = "projects";
 
@@ -4199,16 +4212,20 @@ public class PipelinePhases {
             boot.awaitHealth(ctx, "qits-projects at " + boot.projects.base(),
                     boot.projects::health);
             releaseSelfSeed(ctx);
-            String projectId = Waiter.await(ctx, "the '" + PlatformModel.PROJECT + "' project in "
-                            + boot.projects.base(), boot.config.healthTimeout(),
-                    boot.config.pollInterval(),
-                    () -> qitsProjectId(boot.projects.projects())
-                            .map(id -> Waiter.Poll.done(id, id))
+            QitsProject project = Waiter.await(ctx, "the '" + PlatformModel.PROJECT
+                            + "' project in " + boot.projects.base(),
+                    boot.config.healthTimeout(), boot.config.pollInterval(),
+                    () -> qitsProject(boot.projects.projects())
+                            .map(found -> Waiter.Poll.done(found, found.id()))
                             .orElseGet(() -> Waiter.Poll.pending(
                                     "the self-seed has not created it yet")));
-            boot.state.projectId = projectId;
-            ctx.log("  project " + PlatformModel.PROJECT + " is " + projectId);
-            ctx.note(projectId);
+            // THE SLUG BESIDE THE ID: the git host's registry resolves a name under the slug
+            // (git-repos), while every clone url and event this run writes keeps the id.
+            boot.state.projectId = project.id();
+            boot.state.projectSlug = project.slug();
+            ctx.log("  project " + PlatformModel.PROJECT + " is " + project.id()
+                    + " (slug " + project.slug() + ")");
+            ctx.note(project.id());
         });
     }
 
@@ -4247,6 +4264,19 @@ public class PipelinePhases {
      * the shape of qits-projects' listing is provable without one.
      */
     static Optional<String> qitsProjectId(Http.Response listing) {
+        return qitsProject(listing).map(QitsProject::id);
+    }
+
+    /** The {@code qits} project as {@code qits-project} keeps it: its id and its slug. */
+    record QitsProject(String id, String slug) {
+    }
+
+    /**
+     * The {@code qits} project in a listing answer — its id, and its slug, which is the name
+     * itself when the entry carries none (a slug is what the git host's by-name route resolves
+     * under, so an entry without one is read as the name it was matched by).
+     */
+    static Optional<QitsProject> qitsProject(Http.Response listing) {
         if (!listing.ok()) {
             return Optional.empty();
         }
@@ -4254,7 +4284,12 @@ public class PipelinePhases {
             JsonNode project = entry.path("project");
             if (PlatformModel.PROJECT.equals(Json.text(project, "name"))
                     || PlatformModel.PROJECT.equals(Json.text(project, "slug"))) {
-                return Optional.of(Json.text(project, "id")).filter(id -> !id.isBlank());
+                String id = Json.text(project, "id");
+                if (id.isBlank()) {
+                    return Optional.empty();
+                }
+                String slug = Json.text(project, "slug");
+                return Optional.of(new QitsProject(id, slug.isBlank() ? PlatformModel.PROJECT : slug));
             }
         }
         return Optional.empty();
