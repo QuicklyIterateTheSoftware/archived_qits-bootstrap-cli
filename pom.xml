@@ -18,7 +18,7 @@
          verify` runs the tests and packages nothing. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-cli-bootstrap</artifactId>
-    <version>2026.1212.205203</version>
+    <version>2026.1213.71846</version>
     <name>qits-cli-bootstrap</name>
 
     <properties>
