@@ -33,7 +33,13 @@ class BootstrapIngressServerTest {
     @Test
     void streamsTheUiWithoutForwardingAnAuthorizationHeader() throws Exception {
         int uiPort = port();
+        // NEVER THE SAME PORT TWICE: port() closes its socket, so the OS may hand the UI's port
+        // out again, and one Vertx instance SHARES a port between its servers — the request would
+        // then reach the UI stub directly, Authorization and all, half of the time.
         int edgePort = port();
+        while (edgePort == uiPort) {
+            edgePort = port();
+        }
         List<String> seen = new ArrayList<>();
         HttpServer ui = vertx.createHttpServer().requestHandler(request -> {
             seen.add(request.path() + " " + request.getHeader("Authorization"));
