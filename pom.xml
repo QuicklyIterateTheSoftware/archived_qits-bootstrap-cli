@@ -62,7 +62,7 @@
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <qits.ci-golden-masters.version>2026.1210.142431</qits.ci-golden-masters.version>
         <qits.deployments-golden-masters.version>2026.1211.125436</qits.deployments-golden-masters.version>
-        <qits.idp-golden-masters.version>2026.1211.202737</qits.idp-golden-masters.version>
+        <qits.idp-golden-masters.version>2026.1215.110042</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1215.14125</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1213.221827</qits.artifacts-goservice-golden-masters.version>
         <!-- qits-system's (qits-1535): the targets doors the target-* phases call. The pinned
