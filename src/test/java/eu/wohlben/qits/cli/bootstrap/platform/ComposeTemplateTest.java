@@ -1636,8 +1636,8 @@ class ComposeTemplateTest {
 
     /**
      * <b>THE GUARD IS ON FROM THE SEED.</b> {@code QITS_GITHOST_STORAGE_CLIENT} closes
-     * {@code /git/<repoId>} to qits-projects' client. The Java git host's seed left it open,
-     * because the boot creates every repository over that scheme with its own credential. The Go
+     * {@code /git/<repoId>} to the Go qits-projects' client (qits-3398). The Java git host's seed
+     * left it open, because the boot creates every repository over that scheme with its own credential. The Go
      * service has no open arm and admits {@code qits:system} to every API, which the bootstrap's
      * token holds, so the seed names the same client the deployment does.
      */
@@ -1646,12 +1646,13 @@ class ComposeTemplateTest {
         // The Go git host has no open arm (qits-3155): it refuses to start without a storage
         // client, and the bootstrap's qits:system token opens the scheme all the same.
         assertThat(serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-githost-goservice"))
-                .contains("QITS_GITHOST_STORAGE_CLIENT: " + ENV + "-qits-projects");
+                .contains("QITS_GITHOST_STORAGE_CLIENT: " + ENV + "-qits-projects-goservice");
         // And it names the projects service's own client id, which is the only one qits-idp ever
         // stamps clients/<that> into. Naming anything else would close the scheme to everybody.
         // That id is the wire alias, which is also what the seed block hands the service as its
         // QITS_RESOURCE_IDP_CLIENT_ID.
-        assertThat(PlatformModel.wireAlias("projects", ENV)).isEqualTo(ENV + "-qits-projects");
+        assertThat(PlatformModel.wireAlias(PlatformModel.PROJECTS, ENV))
+                .isEqualTo(ENV + "-qits-projects-goservice");
     }
 
     /**

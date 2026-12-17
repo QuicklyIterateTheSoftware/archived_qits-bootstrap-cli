@@ -738,13 +738,13 @@ public final class ComposeTemplate {
                   # since epic qits-3368 it is the only writer of those rows: git-repos adopts every
                   # repository there, under the qits project qits-projects holds.
                   #
-                  # THE STORAGE SCHEME /git/<repoId> belongs to a storage client, and the Go
-                  # service has no open arm: it refuses to start without one. The value is its own
-                  # default, the Java qits-projects' client, as on the live platform; the Go
-                  # qits-projects does not use the scheme. The bootstrap creates every bare over it
-                  # all the same, because its own token holds qits:system, which the Go service
-                  # admits to every API (owner ruling).
-                  QITS_GITHOST_STORAGE_CLIENT: ${ENV_NAME}-qits-projects
+                  # THE STORAGE SCHEME /git/<repoId> belongs to one storage client, and the Go
+                  # service has no open arm: it refuses to start without one. It is the Go
+                  # qits-projects' client (qits-3398), as on the live platform and as the git
+                  # host's own default. The bootstrap creates every bare over it all the same,
+                  # because its own token holds qits:system, which the Go service admits to every
+                  # API (owner ruling).
+                  QITS_GITHOST_STORAGE_CLIENT: ${ALIAS_PROJECTS_GOSERVICE}
                   # NO QITS_BOOTSTRAP_INGRESS_GIT_*: the bootstrap ingress serves the progress page
                   # alone, so the git host's /bootstrap-git route keeps its shipped default — off.
                   # The default branch's escape hatch: a qits:system push carrying -o qits.token=<this>
