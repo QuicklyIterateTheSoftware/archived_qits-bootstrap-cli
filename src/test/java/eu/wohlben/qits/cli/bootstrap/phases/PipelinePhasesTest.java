@@ -1605,7 +1605,7 @@ class PipelinePhasesTest {
         // githost and containers publish a seed-library module each, and are deploys.
         assertThat(ESTATE.deploys()).contains(PlatformModel.GITHOST, "containers");
         assertThat(replays).filteredOn(name -> !SeedPhases.SEED_LIBRARIES.contains(name))
-                .containsExactlyInAnyOrder("bootstrap-javalib", "spa-ui-components",
+                .containsExactlyInAnyOrder("spa-ui-components",
                         "integrations-angular", "oci-workspace", "workspace-daemon",
                         "system-runner-daemon", "projects-daemon", "runner", "ci-daemon", "oci",
                         "integrations-golib", "eventstream-golib",

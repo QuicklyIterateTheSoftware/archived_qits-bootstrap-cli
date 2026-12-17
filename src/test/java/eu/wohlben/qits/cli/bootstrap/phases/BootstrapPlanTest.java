@@ -914,7 +914,7 @@ class BootstrapPlanTest {
                     .isTrue();
         }
         // The brief's six, each with its one-line reason.
-        assertThat(deferred).containsKeys("stt", "docs", "observability", "maintenance",
+        assertThat(deferred).containsKeys("stt", "docs", "observability", "maintenance-goservice",
                 "orchestrator", "landing-app");
         assertThat(deferred.values()).allSatisfy(reason -> assertThat(reason).isNotBlank());
         // The unused entry, with its one-line reason, and exactly it: the retired workspaces runner

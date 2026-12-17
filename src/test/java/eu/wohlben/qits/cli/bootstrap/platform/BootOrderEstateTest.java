@@ -71,7 +71,7 @@ class BootOrderEstateTest {
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice", "mirror",
-                "artifacts-goservice", "githost-goservice", "docs", "containers", "ci", "orchestrator", "maintenance",
+                "artifacts-goservice", "githost-goservice", "docs", "containers", "ci", "orchestrator", "maintenance-goservice",
                 "system", "deployments", "certificates-goservice", "network-access",
                 // The direct-access chain's three, under their model names (qits-3256,
                 // qits-3259, qits-3262).
@@ -104,7 +104,7 @@ class BootOrderEstateTest {
     @Test
     void theReplaysAreThePushesAnotherRepositoryPinsAtARelease() {
         assertThat(order.replays()).as(PINNED_AT_A_CALVER).containsExactlyInAnyOrder(
-                "bootstrap-javalib", "spa-ui-components", "integrations-angular",
+                "spa-ui-components", "integrations-angular",
                 "integrations-quarkus", "eventstream", "containers-driver", "oci-workspace",
                 "workspace-daemon", "system-runner-daemon", "projects-daemon",
                 "registries", "userflows", "coding-agents", "runner", "ci-daemon", "oci",
@@ -147,12 +147,12 @@ class BootOrderEstateTest {
     private static final List<String[]> DEPLOY_PAIRS = List.of(
             // theDeployerIsLast / every subsequence ending in "deployments"
             pair("orchestrator", "deployments"),
-            pair("maintenance", "deployments"), pair("system", "deployments"),
+            pair("maintenance-goservice", "deployments"), pair("system", "deployments"),
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
             pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "mirror"), pair("idp", "artifacts-goservice"),
             pair("idp", "githost-goservice"), pair("idp", "docs"), pair("idp", "containers"),
-            pair("idp", "ci"), pair("idp", "orchestrator"), pair("idp", "maintenance"),
+            pair("idp", "ci"), pair("idp", "orchestrator"), pair("idp", "maintenance-goservice"),
             pair("idp", "system"), pair("idp", "deployments"),
             pair("idp", "certificates-goservice"),
             // mirror, artifacts, githost, ci
@@ -164,13 +164,13 @@ class BootOrderEstateTest {
             pair("artifacts-goservice", "containers"), pair("artifacts-goservice", "orchestrator"),
             pair("containers", "orchestrator"), pair("ci", "orchestrator"),
             // projects, mirror, artifacts, githost, ci, maintenance — each before maintenance
-            pair("projects-goservice", "maintenance"), pair("mirror", "maintenance"),
-            pair("artifacts-goservice", "maintenance"), pair("githost-goservice", "maintenance"),
-            pair("ci", "maintenance"),
+            pair("projects-goservice", "maintenance-goservice"), pair("mirror", "maintenance-goservice"),
+            pair("artifacts-goservice", "maintenance-goservice"), pair("githost-goservice", "maintenance-goservice"),
+            pair("ci", "maintenance-goservice"),
             // containers, ci, orchestrator, maintenance, system
-            pair("containers", "maintenance"), pair("orchestrator", "maintenance"),
+            pair("containers", "maintenance-goservice"), pair("orchestrator", "maintenance-goservice"),
             pair("containers", "system"), pair("ci", "system"),
-            pair("orchestrator", "system"), pair("maintenance", "system"));
+            pair("orchestrator", "system"), pair("maintenance-goservice", "system"));
 
     /** Pairs the current tests assert that the derived order does not keep, each with why. */
     private static final Map<String, String> DROPPED_DEPLOY_PAIRS = named(

@@ -166,9 +166,9 @@
 	ignore = all
 	update = merge
 	branch = main
-[submodule "qits-maintenance-service"]
-	path = components/qits-maintenance/qits-maintenance-service
-	url = ../qits-maintenance-service.git
+[submodule "qits-maintenance-goservice"]
+	path = components/qits-maintenance/qits-maintenance-goservice
+	url = ../qits-maintenance-goservice.git
 	ignore = all
 	update = merge
 	branch = main

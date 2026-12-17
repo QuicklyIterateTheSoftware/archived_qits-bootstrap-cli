@@ -127,7 +127,7 @@ public final class CutoverRules {
             system("containers"),
             system("ci"),
             system("orchestrator"),
-            system("maintenance"));
+            system(PlatformModel.MAINTENANCE));
 
     private CutoverRules() {
     }
@@ -142,7 +142,7 @@ public final class CutoverRules {
     }
 
     private static Rule maintenance(String before) {
-        return new Rule(before, "maintenance",
+        return new Rule(before, PlatformModel.MAINTENANCE,
                 "It reads the catalog from qits-projects, the manifests from qits-githost, the"
                         + " versions from qits-artifacts and qits-platform-mirror, and it asks"
                         + " qits-ci to apply a bump — five callees, every one of them above it"

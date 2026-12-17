@@ -91,6 +91,14 @@ public final class PlatformModel {
     public static final String CERTIFICATES = "certificates-goservice";
 
     /**
+     * <b>The dependency-maintenance service's model name: {@code maintenance-goservice}</b>
+     * (qits-4039). It is qits-maintenance-goservice, the Go service that replaced the retired Java
+     * qits-maintenance-service; it deploys as {@code qits-maintenance-goservice} (wire alias
+     * {@code <env>-qits-maintenance-goservice}) and serves the host {@code maintenance}.
+     */
+    public static final String MAINTENANCE = "maintenance-goservice";
+
+    /**
      * <b>The projects service's model name: {@code projects-goservice}</b> (qits-3398). It is
      * qits-projects-goservice, the Go service that replaced the retired Java
      * qits-projects-service; it deploys as the application its repository derives
@@ -259,8 +267,8 @@ public final class PlatformModel {
             "docs", "the documentation reader — nothing the boot brings up reads it",
             // Telemetry's sink: every service runs without it; its address only collects.
             "observability", "the telemetry sink — every service runs without it",
-            // A scheduled caller of five peers; nothing calls it, so nothing waits on it.
-            "maintenance", "the bump scanner — a scheduled caller nothing waits on",
+            // A scheduled caller of five peers; nothing calls it, so nothing waits on it (qits-4039).
+            MAINTENANCE, "the bump scanner — a scheduled caller nothing waits on",
             // Technical processes (the deletion run); a caller of four peers nothing calls.
             "orchestrator", "technical processes — a scheduled caller nothing waits on",
             // The apex browser app; no service depends on it. Its PACTS are packed in phase 1.
@@ -712,7 +720,9 @@ public final class PlatformModel {
             // qits-platform- prefix, so there is nothing left here to distinguish them from the
             // nine above. They are kept as a block only because the history is worth reading.
             Map.entry("idp", "qits-idp-service"),
-            Map.entry("maintenance", "qits-maintenance-service"),
+            // THE DEPENDENCY-MAINTENANCE SERVICE IS THE GO SERVICE (qits-4039):
+            // qits-maintenance-goservice, model MAINTENANCE by the plain derivation. The Java
+            // qits-maintenance-service is retired and no part of the boot's model any more.
             Map.entry("mirror", "qits-mirror-service"),
             Map.entry("orchestrator", "qits-orchestrator-service"),
             Map.entry("system", "qits-system-service"),
@@ -1100,6 +1110,7 @@ public final class PlatformModel {
                     CERTIFICATES, "certificates",
                     EGRESS, "egress",
                     PROJECTS, "projects",
+                    MAINTENANCE, "maintenance",
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     "platform-access-monorepo", "mcp");
 
