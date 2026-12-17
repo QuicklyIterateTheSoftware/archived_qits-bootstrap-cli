@@ -43,7 +43,7 @@
         <!-- Every docker argv and the process host that runs it (qits-2212): the library the
              platform's own docker callers use, so a docker behaviour fix lands once. Released by
              qits-containers-javalib; qits-maintenance bumps it. -->
-        <qits.containers-driver.version>2026.1215.204750</qits.containers-driver.version>
+        <qits.containers-driver.version>2026.1215.205453</qits.containers-driver.version>
 
         <!-- The v7 id generator (qits-2910): Ids.newId() mints a time-ordered UUID. qits-arch-rules
              (test scope) is this repository's first use of IdRules, the shared ArchUnit rule that
@@ -61,15 +61,15 @@
         <qits.projects-goservice-golden-masters.version>2026.1216.163203</qits.projects-goservice-golden-masters.version>
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <qits.ci-golden-masters.version>2026.1210.142431</qits.ci-golden-masters.version>
-        <qits.deployments-golden-masters.version>2026.1211.125436</qits.deployments-golden-masters.version>
+        <qits.deployments-golden-masters.version>2026.1216.174828</qits.deployments-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1215.110042</qits.idp-golden-masters.version>
-        <qits.githost-golden-masters.version>2026.1215.14125</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1213.221827</qits.artifacts-goservice-golden-masters.version>
         <!-- qits-system's (qits-1535): the targets doors the target-* phases call. The pinned
              release predates the targets module, so every row against it is pending until a
              qits-maintenance bump brings its states. qits-workspaces has no pin any more: the
              bootstrap calls none of its doors since the target replaced its runner. -->
-        <qits.system-golden-masters.version>2026.1211.114629</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1216.212008</qits.system-golden-masters.version>
         <qits.containers-golden-masters.version>2026.1210.152914</qits.containers-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
              as the providers' verifiers and every other consumer on the estate. -->
