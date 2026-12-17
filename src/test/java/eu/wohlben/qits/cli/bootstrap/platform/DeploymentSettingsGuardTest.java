@@ -61,7 +61,10 @@ class DeploymentSettingsGuardTest {
                 // The Go registry copies nothing from the Java one (qits-3560).
                 "qits-artifacts-goservice QITS_ARTIFACTS_JAVA_ORIGIN",
                 "qits-githost-goservice QITS_REPOSITORIES_GIT_PUSH_TOKEN",
-                "qits-projects QITS_REPOSITORIES_GIT_PUSH_TOKEN",
+                // The Go qits-projects owns its work and names its events plainly (qits-3398).
+                "qits-projects-goservice QITS_PROJECTS_DESKS_OWNED",
+                "qits-projects-goservice QITS_PROJECTS_DISPATCH_OWNED",
+                "qits-projects-goservice QITS_EVENTSTREAM_NAME_PREFIX",
                 "qits-oci-postgresql POSTGRES_PASSWORD");
     }
 
@@ -82,10 +85,17 @@ class DeploymentSettingsGuardTest {
                 "QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD"))
                 .isEqualTo(value(settings, "qits-oci-postgresql", "POSTGRES_PASSWORD"))
                 .isEqualTo("pg-superuser-secret");
-        // One push token, checked by the git host and presented by qits-projects.
+        // One push token, checked by the git host. The Go qits-projects presents none.
         assertThat(value(settings, "qits-githost-goservice", "QITS_REPOSITORIES_GIT_PUSH_TOKEN"))
-                .isEqualTo(value(settings, "qits-projects", "QITS_REPOSITORIES_GIT_PUSH_TOKEN"))
                 .isEqualTo("push-token-secret");
+        // The Go qits-projects owns the desks and the dispatch, and its events carry no prefix:
+        // one space, which it trims to nothing (qits-3398).
+        assertThat(value(settings, "qits-projects-goservice", "QITS_PROJECTS_DESKS_OWNED"))
+                .isEqualTo("true");
+        assertThat(value(settings, "qits-projects-goservice", "QITS_PROJECTS_DISPATCH_OWNED"))
+                .isEqualTo("true");
+        assertThat(value(settings, "qits-projects-goservice", "QITS_EVENTSTREAM_NAME_PREFIX"))
+                .isEqualTo(" ").isBlank();
         assertThat(value(settings, "qits-egress-goservice", "QITS_EGRESS_SECRET_HETZNER_DNS"))
                 .isEqualTo("hetzner-secret");
     }
@@ -101,10 +111,12 @@ class DeploymentSettingsGuardTest {
                         "qits-deployments QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                         "qits-egress-goservice QITS_EGRESS_SECRET_HETZNER_DNS",
                         "qits-githost-goservice QITS_REPOSITORIES_GIT_PUSH_TOKEN",
-                        "qits-projects QITS_REPOSITORIES_GIT_PUSH_TOKEN",
                         "qits-oci-postgresql POSTGRES_PASSWORD");
+        // A blank value names nothing to hide; the one blank, the event prefix, is no credential.
         for (DeploymentSettings.Setting setting : settings) {
-            assertThat(setting.toString()).doesNotContain(setting.value());
+            if (!setting.value().isBlank()) {
+                assertThat(setting.toString()).doesNotContain(setting.value());
+            }
         }
     }
 

@@ -32,6 +32,12 @@ public final class DeploymentSettings {
     /** Its value that turns the copy off. */
     public static final String JAVA_ORIGIN_OFF = "off";
 
+    /** The Go qits-projects' event name prefix (qits-3398). */
+    public static final String EVENT_PREFIX_KEY = "QITS_EVENTSTREAM_NAME_PREFIX";
+
+    /** Its value for no prefix: one space, which the service trims to nothing. */
+    public static final String NO_EVENT_PREFIX = " ";
+
     /** The deployer's own default for {@code QITS_PORT}, which a setting need not repeat. */
     public static final int DEFAULT_PORT = 8080;
 
@@ -137,11 +143,20 @@ public final class DeploymentSettings {
         // `off`.
         settings.add(plain(PlatformModel.application(PlatformModel.ARTIFACTS),
                 JAVA_ORIGIN_KEY, JAVA_ORIGIN_OFF));
-        // ONE PUSH TOKEN, TWO HOLDERS: the git host checks it and qits-projects presents it.
+        // THE PUSH TOKEN: the git host checks it. The Java qits-projects presented it too; the Go
+        // service (qits-3398) pushes nothing.
         settings.add(secret(PlatformModel.application(PlatformModel.GITHOST),
                 "QITS_REPOSITORIES_GIT_PUSH_TOKEN", in.pushToken()));
-        settings.add(secret(PlatformModel.application("projects"),
-                "QITS_REPOSITORIES_GIT_PUSH_TOKEN", in.pushToken()));
+        // THE GO qits-projects OWNS ITS WORK (qits-3398). Each switch below is off by default,
+        // because the Go service started beside the Java one. With the Java service retired, a
+        // fresh platform states what the live one has: it owns the desks and the dispatch, and its
+        // events carry no name prefix (unset, every name starts with "shadow.", which no consumer
+        // reads). The service trims the prefix, so one space is the empty prefix, as on the live
+        // platform.
+        String projects = PlatformModel.application(PlatformModel.PROJECTS);
+        settings.add(plain(projects, "QITS_PROJECTS_DESKS_OWNED", "true"));
+        settings.add(plain(projects, "QITS_PROJECTS_DISPATCH_OWNED", "true"));
+        settings.add(new Setting(projects, EVENT_PREFIX_KEY, NO_EVENT_PREFIX, false));
 
         // The superuser the deployer's admin password above logs in as. No phase of this boot
         // deploys postgres — it stays the seed service — so this row is for a deployer that ever

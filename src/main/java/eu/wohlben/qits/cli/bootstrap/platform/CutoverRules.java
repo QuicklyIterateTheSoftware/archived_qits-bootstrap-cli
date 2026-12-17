@@ -119,7 +119,7 @@ public final class CutoverRules {
             orchestrator(PlatformModel.ARTIFACTS),
             orchestrator("containers"),
             orchestrator("ci"),
-            maintenance("projects"),
+            maintenance(PlatformModel.PROJECTS),
             maintenance("mirror"),
             maintenance(PlatformModel.ARTIFACTS),
             maintenance(PlatformModel.GITHOST),

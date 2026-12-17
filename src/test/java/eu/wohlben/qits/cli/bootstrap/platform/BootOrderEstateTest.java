@@ -70,7 +70,7 @@ class BootOrderEstateTest {
     @Test
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
-                "observability", "idp", "stt", "projects", "workspaces-goservice", "events-goservice", "mirror",
+                "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice", "mirror",
                 "artifacts-goservice", "githost-goservice", "docs", "containers", "ci", "orchestrator", "maintenance",
                 "system", "deployments", "certificates-goservice", "network-access",
                 // The direct-access chain's three, under their model names (qits-3256,
@@ -127,7 +127,7 @@ class BootOrderEstateTest {
         assertThat(order.pushes()).doesNotContainAnyElementsOf(order.deploys());
         assertThat(order.pushes()).as("replays are a subset of pushes")
                 .containsAll(order.replays());
-        assertThat(order.pushes()).contains("oci", "oci-postgresql", "spa-projects",
+        assertThat(order.pushes()).contains("oci", "oci-postgresql", "spa-idp",
                 "bootstrap-javalib");
         assertThat(order.pushes())
                 .as("retired with their submodules: workspaces-runner-daemon (qits-1535) and"
@@ -149,7 +149,7 @@ class BootOrderEstateTest {
             pair("orchestrator", "deployments"),
             pair("maintenance", "deployments"), pair("system", "deployments"),
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
-            pair("idp", "stt"), pair("idp", "projects"), pair("idp", "workspaces-goservice"),
+            pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "mirror"), pair("idp", "artifacts-goservice"),
             pair("idp", "githost-goservice"), pair("idp", "docs"), pair("idp", "containers"),
             pair("idp", "ci"), pair("idp", "orchestrator"), pair("idp", "maintenance"),
@@ -164,7 +164,7 @@ class BootOrderEstateTest {
             pair("artifacts-goservice", "containers"), pair("artifacts-goservice", "orchestrator"),
             pair("containers", "orchestrator"), pair("ci", "orchestrator"),
             // projects, mirror, artifacts, githost, ci, maintenance — each before maintenance
-            pair("projects", "maintenance"), pair("mirror", "maintenance"),
+            pair("projects-goservice", "maintenance"), pair("mirror", "maintenance"),
             pair("artifacts-goservice", "maintenance"), pair("githost-goservice", "maintenance"),
             pair("ci", "maintenance"),
             // containers, ci, orchestrator, maintenance, system
@@ -235,7 +235,7 @@ class BootOrderEstateTest {
                 .isLessThan(deploys.indexOf("observability"));
         assertThat(deploys.indexOf("githost-goservice"))
                 .as(DROPPED_DEPLOY_PAIRS.get("projects before mirror, artifacts, githost, ci"))
-                .isLessThan(deploys.indexOf("projects"));
+                .isLessThan(deploys.indexOf("projects-goservice"));
     }
 
     @Test

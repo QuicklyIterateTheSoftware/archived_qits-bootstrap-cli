@@ -6,9 +6,10 @@ import java.util.function.Supplier;
 /**
  * qits-projects: the service that holds the platform's projects.
  * <p>
- * <b>This run asks it two things</b>: whether it is ready, and which projects it holds
+ * <b>This run asks it three things</b>: whether it is ready, which projects it holds
  * ({@link #projects()}) — the {@code qits} project's id and slug, which every platform
- * repository is registered under. The repositories themselves are no longer this service's: the
+ * repository is registered under — and, on a fresh platform, to create that project
+ * ({@link #createProject}). The repositories themselves are no longer this service's: the
  * registry that makes {@code /git/<projectId>/<repoName>} resolve is the git host's (epic
  * qits-3368), and the adopt and by-name calls go there ({@link GitHostApi}).
  * <p>
@@ -73,5 +74,22 @@ public class ProjectsApi {
     /** Every project this service holds. The bootstrap wants exactly one of them, by name. */
     public Http.Response projects() {
         return http.get(base() + "/projects/api/projects", headers());
+    }
+
+    /**
+     * Creates a project, {@code POST /projects/api/projects}. The service creates the project's
+     * wrapper repository ({@code <slug>-<slug>}) at the git host in the same call and announces
+     * {@code ProjectCreated}. It answers {@code {"project": {…}, "wrapper": {…}}}.
+     * <p>
+     * The service requires a dns record for every new project: the domain the project resolves
+     * through, its type ({@code A}, {@code AAAA} or {@code CNAME}) and its value.
+     */
+    public Http.Response createProject(String name, String slug, String description,
+            String dnsDomain, String dnsType, String dnsValue) {
+        String dns = Json.object("domain", dnsDomain, "type", dnsType, "value", dnsValue);
+        return http.postJson(base() + "/projects/api/projects",
+                Json.object("name", name, "slug", slug, "description", description,
+                        "dns", Json.verbatim(dns)),
+                headers());
     }
 }

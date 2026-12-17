@@ -359,6 +359,31 @@ final class BootstrapContract {
                                 .isEqualTo(qits ? Optional.of(project.path("id").asText())
                                         : Optional.empty());
                     }, "a listing of entries[*].project with id, name and slug"),
+            // THE GO SERVICE HAS NO SELF-SEED (qits-3398): on a fresh platform qits-project
+            // creates the qits project, its dns record a CNAME of the project's domain to the node.
+            new Case(PROJECTS, Trigger.phase("qits-project"), "no qits project exists",
+                    "createProject",
+                    Request.json("POST", "/projects/api/projects",
+                            "{\"name\":\"qits\",\"slug\":\"qits\",\"description\":\""
+                                    + PhaseReads.projectCreate("example.test")[0] + "\","
+                                    + "\"dns\":{\"domain\":\"{dnsDomain}\",\"type\":\"CNAME\","
+                                    + "\"value\":\"{dnsValue}\"}}"),
+                    200, List.of("$.project.id", "$.project.slug"),
+                    (base, params, recorded, op) -> {
+                        String[] create = PhaseReads.projectCreate("example.test");
+                        assertThat(create[2]).isEqualTo(params.get("dnsDomain"));
+                        assertThat(create[3]).isEqualTo(params.get("dnsValue"));
+                        Http.Response created = projects(base).createProject("qits", "qits",
+                                create[0], params.get("dnsDomain"), create[1],
+                                params.get("dnsValue"));
+                        assertThat(created.status()).isEqualTo(200);
+                        assertThat(PhaseReads.createdProject(created)).hasValueSatisfying(
+                                project -> assertThat(project).containsExactly(
+                                        recorded.path("project").path("id").asText(),
+                                        recorded.path("project").path("slug").asText()));
+                    },
+                    "params dnsDomain and dnsValue; the create answers 200 with"
+                            + " {project: {id, slug}}"),
             new Case(PROJECTS, Trigger.phase("environment"), "a project exists", "listProjects",
                     Request.get("/projects/api/projects"), 200,
                     List.of("$.entries[*].project.slug"), projectSlugs(),

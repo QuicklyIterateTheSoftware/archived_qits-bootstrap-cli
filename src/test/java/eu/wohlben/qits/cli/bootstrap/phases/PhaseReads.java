@@ -36,6 +36,18 @@ public final class PhaseReads {
     }
 
     /** {@code environment} and {@code summary}: every project slug in a listing. */
+    /** The id and slug of the project a create answer names (qits-3398). */
+    public static Optional<String[]> createdProject(Http.Response answer) {
+        return PipelinePhases.createdProject(answer)
+                .map(project -> new String[] {project.id(), project.slug()});
+    }
+
+    /** The project the bootstrap creates: description, dns type, domain and value for a domain. */
+    public static String[] projectCreate(String domain) {
+        return new String[] {PipelinePhases.PROJECT_DESCRIPTION, PipelinePhases.PROJECT_DNS_TYPE,
+                PipelinePhases.projectDnsDomain(domain), PipelinePhases.projectDnsValue(domain)};
+    }
+
     public static List<String> projectSlugs(Http.Response listing) {
         return PipelinePhases.projectSlugs(listing);
     }

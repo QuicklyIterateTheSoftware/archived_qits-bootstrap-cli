@@ -191,17 +191,15 @@ public final class ComposeTemplate {
               # opens this very cluster. A character of drift is an empty volume and a fresh initdb.
               qits-oci-postgresql-private-data:
                 name: qits-oci-postgresql-private-data
-              # Each one holds FILES that no database replaced: qits-projects' git mirrors and the
-              # credentials beside them, the workspaces service's transcripts and git mirrors,
-              # qits-stt's models. qits-githost's repositories joined them with the Go service
-              # (qits-3155).
+              # Each one holds FILES that no database replaced: the workspaces service's
+              # transcripts and git mirrors, qits-stt's models. qits-githost's repositories joined
+              # them with the Go service (qits-3155). The Java qits-projects' git mirrors went with
+              # it (qits-3398): the Go service keeps nothing on disk.
               #
-              # qits-projects' and the workspaces service's are ALSO mounted by seed services below,
-              # and each is the same volume the deployed container gets: the seed clones mirrors
-              # into it, and a cutover that handed its successor an empty one would clone them all
-              # again. qits-stt's is mounted by a deployed container alone.
-              qits-projects-data:
-                name: qits-projects-data
+              # The workspaces service's is ALSO mounted by a seed service below, and it is the
+              # same volume the deployed container gets: the seed clones mirrors into it, and a
+              # cutover that handed its successor an empty one would clone them all again. qits-stt's
+              # is mounted by a deployed container alone.
               # The Go workspaces service's (qits-3354): <application>-data from its
               # `volumes: private:data:/data`. Nothing of the Java service's storage is reused.
               ${WORKSPACES_VOLUME}:
@@ -736,16 +734,17 @@ public final class ComposeTemplate {
                   # from the domain, because the bus's public name is not served yet.
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
                   # WHAT TURNS /git/:projectId/:repoName INTO A REPOSITORY, AND NO VARIABLE SPELLS IT.
-                  # The git host keeps (projectId, repoName) -> repository in its own database;
-                  # qits-projects states it there with PUT /git/{repoId}/names after every name change
-                  # and reconciles the whole table every five minutes. qits-projects is a seed service,
-                  # which is what lets every push of this boot be name-addressed.
+                  # The git host keeps (projectId, repoName) -> repository in its own database, and
+                  # since epic qits-3368 it is the only writer of those rows: git-repos adopts every
+                  # repository there, under the qits project qits-projects holds.
                   #
-                  # THE STORAGE SCHEME /git/<repoId> belongs to qits-projects' client, and the Go
-                  # service has no open arm: it refuses to start without a storage client. The
-                  # bootstrap creates every bare over that scheme all the same, because its own token
-                  # holds qits:system, which the Go service admits to every API (owner ruling).
-                  QITS_GITHOST_STORAGE_CLIENT: ${ALIAS_PROJECTS}
+                  # THE STORAGE SCHEME /git/<repoId> belongs to a storage client, and the Go
+                  # service has no open arm: it refuses to start without one. The value is its own
+                  # default, the Java qits-projects' client, as on the live platform; the Go
+                  # qits-projects does not use the scheme. The bootstrap creates every bare over it
+                  # all the same, because its own token holds qits:system, which the Go service
+                  # admits to every API (owner ruling).
+                  QITS_GITHOST_STORAGE_CLIENT: ${ENV_NAME}-qits-projects
                   # NO QITS_BOOTSTRAP_INGRESS_GIT_*: the bootstrap ingress serves the progress page
                   # alone, so the git host's /bootstrap-git route keeps its shipped default — off.
                   # The default branch's escape hatch: a qits:system push carrying -o qits.token=<this>
@@ -770,122 +769,61 @@ public final class ComposeTemplate {
                     condition: any
                     delay: 5s
 
-              # THE ALIAS TABLE'S OWNER, and the reason a repository on this platform has a name at
-              # all. /git/<projectId>/<repoName> is the one clone url there is, and qits-githost keeps
-              # that table in its own database now; this service is what STATES it there, with PUT
-              # /git/{repoId}/names after every name change and a five-minute reconcile behind it, so
-              # the public url serves once this service has registered (adopted) the repository.
+              # THE PROJECTS, and the reason a repository on this platform has a name at all.
+              # /git/<projectId>/<repoName> is the one clone url there is, and the project in it is
+              # created in this service: the qits-project phase creates the qits project here, and
+              # the git host's registry holds every name under it (epic qits-3368).
               #
-              # In the seed since 2026-08-21, and the ruling of that day is why. A storage id is an
-              # opaque UUID now, so a name resolves through this service or nowhere: seeded, every
-              # repository this run creates is registered before it is pushed to, and every push of
-              # the boot carries the two name fields onto its event. Deployed sixth of seventeen
-              # instead, it answered nothing for the first half of the boot — which is why the ids
-              # used to be spelled like the names.
+              # In the seed since 2026-08-21, so the project exists before the first push. Since
+              # qits-3398 it is the Go service, qits-projects-goservice.
               #
-              # WHAT IT NEEDS AT SEED TIME, and each one is a boot that fails without it:
-              # three databases (below), a git host to create bares on, an idp to cut the bearer
-              # that git host demands, and somewhere to keep its mirrors. What it does NOT need is
-              # the container orchestrator: nothing on the seeding path starts a workload, and an
-              # unreachable one is a warning on a five-minute sweep.
-              ${ENV_NAME}-qits-projects:
-                image: qits/projects:latest
+              # WHAT IT NEEDS AT SEED TIME: two databases (below), an idp to cut its bearers, and a
+              # git host, where it creates the project's wrapper repository.
+              ${ALIAS_PROJECTS_GOSERVICE}:
+                image: qits/projects-goservice:latest
                 environment:
-                  # THREE STORES, THREE TRIPLES — the only service here with three, and its own
-                  # deployments.yml is where the count comes from: `resources: postgresql:db,
-                  # postgresql:epics:qits_epics, postgresql:eventstream:qits_projects_eventstream`.
-                  # Its domain rows, the epics beside them and the eventstream outbox are three
-                  # Flyway lineages and no two of them may share a database.
-                  #
-                  # SPELLED HERE, AND ONLY HERE, like the git host's six above: the seed stack starts
-                  # this container before any deployer exists. The urls are expressions with no
-                  # fallback behind them, so one missing variable is not a misconfiguration anybody
-                  # sees — it is a process that dies at Flyway naming it.
-                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_PROJECTS}:5432/qits_projects
-                  QITS_RESOURCE_DB_USERNAME: qits_projects
+                  # TWO STORES, TWO TRIPLES, from `resources: postgresql:db,
+                  # postgresql:eventstream:qits_projects_goservice_eventstream, idp:client`. The Go
+                  # service refuses to start without either URL. Its own names: nothing of the Java
+                  # service's databases is reused.
+                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_PROJECTS_GOSERVICE}:5432/qits_projects_goservice
+                  QITS_RESOURCE_DB_USERNAME: qits_projects_goservice
                   QITS_RESOURCE_DB_PASSWORD: "${PG_PROJECTS_PASSWORD}"
-                  QITS_RESOURCE_EPICS_URL: jdbc:postgresql://${PG_HOST_PROJECTS}:5432/qits_epics
-                  QITS_RESOURCE_EPICS_USERNAME: qits_epics
-                  QITS_RESOURCE_EPICS_PASSWORD: "${PG_EPICS_PASSWORD}"
-                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_PROJECTS}:5432/qits_projects_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_projects_eventstream
+                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_PROJECTS_GOSERVICE}:5432/qits_projects_goservice_eventstream
+                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_projects_goservice_eventstream
                   QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_PROJECTS_EVENTSTREAM_PASSWORD}"
-                  # THE SELF-SEED IS HELD, AND THE BOOTSTRAP RELEASES IT. This service creates the
-                  # `qits` project itself on a first boot — nothing else may, or one platform ends
-                  # up with two projects of one name — and that act clones the wrapper from the org
-                  # and creates its bare on the git host, which needs a bearer the idp mints. The
-                  # seed stack starts every service at once, so a self-seed that fired while the idp
-                  # was still coming up would fail, roll its own transaction back and NOT try again
-                  # until the container restarts. The `qits-project` phase turns this on once the
-                  # idp has answered, and then waits for the project.
-                  QITS_STARTUP_SEED_ENABLED: "false"
-                  # AND ITS SECOND HALF STAYS OFF FOR THE WHOLE SEED. The self-seed creates the
-                  # project and then RECONCILES the wrapper's .gitmodules: an entry it holds no row
-                  # for is looked up on the git host by NAME, and under the ruling of 2026-08-21 no
-                  # storage id is a name — so on a fresh platform every entry misses and the
-                  # reconcile takes its remaining arm, which is to mirror all 43 repositories in
-                  # from the org. That would run minutes before this bootstrap has created a single
-                  # bare, and the platform's history would come from the forge rather than from the
-                  # checkouts this boot was told to build. So the seed creates the project only, the
-                  # bootstrap registers every (uuid, name) pair itself, and the reconcile runs for
-                  # the first time on the DEPLOYED container — where every entry now matches a row
-                  # by alias and nothing is cloned.
-                  QITS_STARTUP_SEED_RECONCILE_REPOSITORIES: "false"
-                  # THE SLUGS NO PROJECT MAY TAKE, AND THERE ARE TWO KINDS OF THEM: this platform's
-                  # environment name, and every LABEL this platform already publishes.
-                  #
-                  # NEITHER KIND IS A MISROUTE ANY MORE, and the list is kept for what it still
-                  # buys. The edge reads <app>[.<env>].<project>.<domain> POSITIONALLY — a label's
-                  # meaning comes from where it sits — so a project called `prod` and a project
-                  # called `registry` both route correctly: the project label is read at the
-                  # project position and nowhere else. What a slug that spells a published label
-                  # still costs is a name people mistype and a door that reads like an app's, so
-                  # the refusal stands; it is the only moment the name can still be changed. The
-                  # `environment` phase refuses the mirror image, an environment named after a
-                  # project that already exists.
-                  #
-                  # DERIVED, NOT WRITTEN — PlatformModel.reservedSlugs builds it from the
-                  # deployables' own browser labels plus the edge's four app entries, so an
-                  # application this bootstrap gains reserves its label without anybody editing a
-                  # list. Environment first, then the labels sorted, so a rerun writes what the
-                  # last run wrote.
-                  QITS_PROJECTS_RESERVED_SLUGS: ${RESERVED_SLUGS}
-                  # Where its own git mirrors go. The image defaults it under ${user.home}, which is
-                  # the literal "?" for this passwd-less uid — the same trap the image's own default
-                  # avoids for a deployed container.
-                  QITS_PROJECTS_DATA_DIR: /data/mirrors
-                  # The git host, scheme host and port with no path: this service appends
-                  # /git/<repoId> itself, and it is the ONE caller allowed to speak that scheme.
-                  QITS_GITHOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
-                  # The same token the git host's hook checks: this service advances refs by
-                  # pushing, and the default branch is protected here.
-                  QITS_REPOSITORIES_GIT_PUSH_TOKEN: "${PUSH_TOKEN}"
-                  QITS_PROJECTS_OWN_HOST: ${ENV_NAME}-qits-projects
-                  QITS_CONTAINERS_URL: http://${ENV_NAME}-qits-containers:8080
-                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
-                  # Inbound: the bootstrap's own calls carry a bearer addressed to this service.
-                  # Outbound: ONE CREDENTIAL AND NO NAMED CLIENTS. Every git-host call this service
-                  # makes refuses to open a socket without a bearer, and what it mints them from is
-                  # the resource triple below — the image builds its oidc clients over
-                  # qits.resource.idp.*, so a named client per peer, spelled here in five env lines
-                  # each, would be a second copy of one identity with its own spelling of the
-                  # secret.
-                  QITS_AUTH_MACHINE_REQUIRED: "${MACHINE_REQUIRED}"
-                  QUARKUS_OIDC_AUTH_SERVER_URL: ${IDP_DIAL}
-                  # ITS OWN IDP CLIENT, as the resource triple — see the edge's block for why a
-                  # credential this program creates is spelled the way the deployer will inject it.
+                  # ITS OWN IDP CLIENT, as the resource triple. The Go service refuses to start
+                  # without the id and the secret: every peer call it makes carries a bearer minted
+                  # from it.
                   QITS_RESOURCE_IDP_URL: ${IDP_DIAL}
-                  QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_PROJECTS}
-                  QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_PROJECTS}"
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
-                # THE SAME VOLUME THE DEPLOYED CONTAINER GETS, and it is the only seed service that
-                # mounts one it shares with its successor. /data is not a database — it is the git
-                # mirrors this service clones and the credential file beside them — so a cutover
-                # onto an empty volume would re-clone the wrapper it already has.
-                volumes:
-                  - qits-projects-data:/data
+                  QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_PROJECTS_GOSERVICE}
+                  QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_PROJECTS_GOSERVICE}"
+                  # WHAT IT OWNS, as the deployment settings say (DeploymentSettings): the desks,
+                  # the dispatch, and event names with no prefix. Unset, every event name would
+                  # start with "shadow.", and no consumer reads those.
+                  QITS_PROJECTS_DESKS_OWNED: "true"
+                  QITS_PROJECTS_DISPATCH_OWNED: "true"
+                  QITS_EVENTSTREAM_NAME_PREFIX: ""
+                  # THE SLUGS NO PROJECT MAY TAKE: this platform's environment name, and every
+                  # label this platform already publishes. A slug that spells a published label is
+                  # a name people mistype and a door that reads like an app's, so the service
+                  # refuses it. DERIVED, NOT WRITTEN: PlatformModel.reservedSlugs builds it from
+                  # the deployables' own labels, environment first, then the labels sorted, so a
+                  # rerun writes what the last run wrote.
+                  QITS_PROJECTS_RESERVED_SLUGS: ${RESERVED_SLUGS}
+                  # ITS PEERS, AT THEIR ALIASES. Unset, the Go service derives
+                  # https://<app>.qits.<domain> for each, which this seed container does not
+                  # resolve. Each value is an origin with no path. qits-release is not in the
+                  # seed: its derived address answers once the train has deployed it.
+                  QITS_PROJECTS_GITHOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
+                  QITS_PROJECTS_WORKSPACES_URL: http://${DIAL_WORKSPACES_GOSERVICE}:8080
+                  QITS_PROJECTS_SYSTEM_URL: http://${DIAL_SYSTEM}:8080
+                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
+                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_PROJECTS_GOSERVICE}
+                # No volume: the Go service keeps nothing on disk.
+                #
                 # Private, so on qits-private as well — see qits-idp's block above.
-                ${SEED_NETWORKS_PROJECTS}
+                ${SEED_NETWORKS_PROJECTS_GOSERVICE}
                 deploy:
                   replicas: 1
                   restart_policy:
@@ -942,7 +880,7 @@ public final class ComposeTemplate {
                   # observability and platform-idp — asks for /git/<name> and gets a
                   # 404 (2026-09-05 trial boot, deploy phases 60–62). The deployed ci never had that
                   # problem; the seed now says the same thing.
-                  QITS_CI_PROJECTS_URL: http://${ENV_NAME}-qits-projects:8080
+                  QITS_CI_PROJECTS_URL: http://${DIAL_PROJECTS_GOSERVICE}:8080
                   # NOT the bound on a build. It is the step CONTAINER's limit; a `docker build` a
                   # step runs is served by the HOST daemon and is outside this cgroup entirely.
                   QITS_CI_MEMORY_LIMIT: 4g
@@ -1201,7 +1139,7 @@ public final class ComposeTemplate {
                   # container does not resolve it. Each value is an origin with no path; the service
                   # appends /system, /projects, /git, /ci and /events itself.
                   QITS_SYSTEM_URL: http://${DIAL_SYSTEM}:8080
-                  QITS_PROJECTS_URL: http://${DIAL_PROJECTS}:8080
+                  QITS_PROJECTS_URL: http://${DIAL_PROJECTS_GOSERVICE}:8080
                   QITS_GITHOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
                   QITS_CI_URL: http://${DIAL_CI}:8080
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080

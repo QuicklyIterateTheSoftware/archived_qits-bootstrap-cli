@@ -873,7 +873,10 @@ class PipelinePhasesTest {
                 // The Go registry copies nothing from the Java one (qits-3560).
                 "qits-artifacts-goservice/prod/QITS_ARTIFACTS_JAVA_ORIGIN",
                 "qits-githost-goservice/prod/QITS_REPOSITORIES_GIT_PUSH_TOKEN",
-                "qits-projects/prod/QITS_REPOSITORIES_GIT_PUSH_TOKEN",
+                // The Go qits-projects owns its work and names its events plainly (qits-3398).
+                "qits-projects-goservice/prod/QITS_PROJECTS_DESKS_OWNED",
+                "qits-projects-goservice/prod/QITS_PROJECTS_DISPATCH_OWNED",
+                "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX",
                 "qits-oci-postgresql/prod/POSTGRES_PASSWORD",
                 // qits-dns writes the zone (qits-3256, D6).
                 "qits-dns/prod/QITS_DNS_ZONE_MODE")) {
@@ -884,7 +887,10 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(12).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(14).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(http.bodies.get("PUT " + base
+                + "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX"))
+                .isEqualTo("{\"value\":\" \",\"secret\":false}");
         assertThat(http.bodies.get("PUT " + base
                 + "qits-artifacts-goservice/prod/QITS_ARTIFACTS_JAVA_ORIGIN"))
                 .isEqualTo("{\"value\":\"off\",\"secret\":false}");
@@ -907,7 +913,7 @@ class PipelinePhasesTest {
         assertThat(String.join("\n", ctx.lines)).doesNotContain("pg-superuser-secret")
                 .doesNotContain(boot.config.pushToken())
                 .contains("qits-oci-postgresql POSTGRES_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("12 settings");
+        assertThat(ctx.note).isEqualTo("14 settings");
     }
 
     /**
@@ -1327,12 +1333,68 @@ class PipelinePhasesTest {
         assertThat(PipelinePhases.qitsProject(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 200, "{\"entries\":[{\"project\":{\"id\":\"p-qits\",\"name\":\"qits\"}}]}")))
                 .contains(new PipelinePhases.QitsProject("p-qits", "qits"));
-        // A boot whose self-seed has not run yet gets no answer, and waits rather than inventing one.
+        // A platform without the project gets no answer: the phase creates it (qits-3398).
         assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 200, "{\"entries\":[]}"))).isEmpty();
         // And an answer that is not one is not read as an empty platform.
         assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 503, ""))).isEmpty();
+    }
+
+    /**
+     * <b>qits-project creates the qits project when qits-projects holds none</b> (qits-3398): the Go
+     * service has no startup self-seed. The create names the project qits, gives it a CNAME of
+     * qits.&lt;domain&gt; to node.&lt;domain&gt;, and its answer is the id and slug the run keeps.
+     */
+    @Test
+    void qitsProjectCreatesTheProjectWhenThereIsNone() throws Exception {
+        CannedHttp http = commissioning(new CannedHttp());
+        Boot boot = runnerBoot(new ScriptedRunner(command -> ScriptedRunner.ok()), http,
+                Map.of("QITS_DOMAIN", "qits-dev.eu"));
+        String base = boot.config.projectsUrl();
+        assertThat(base).isEqualTo("http://prod-qits-projects-goservice:8080");
+        http.answer("GET " + base + "/projects/q/health/ready", 200, "");
+        http.answer("GET " + base + "/projects/api/projects", 200, "{\"entries\":[]}");
+        http.answer("POST " + base + "/projects/api/projects", 200,
+                "{\"project\":{\"id\":\"p-new\",\"name\":\"qits\",\"slug\":\"qits\"},"
+                        + "\"wrapper\":{\"id\":\"w-1\",\"name\":\"qits-qits\"}}");
+        Ctx ctx = new Ctx();
+
+        new PipelinePhases(boot).qitsProject().action().run(ctx);
+
+        assertThat(eu.wohlben.qits.cli.bootstrap.api.Json.parse(
+                http.bodies.get("POST " + base + "/projects/api/projects")))
+                .isEqualTo(eu.wohlben.qits.cli.bootstrap.api.Json.parse("{\"name\":\"qits\","
+                        + "\"slug\":\"qits\",\"description\":\""
+                        + PipelinePhases.PROJECT_DESCRIPTION + "\",\"dns\":{"
+                        + "\"domain\":\"qits.qits-dev.eu\",\"type\":\"CNAME\","
+                        + "\"value\":\"node.qits-dev.eu\"}}"));
+        assertThat(boot.state.projectId).isEqualTo("p-new");
+        assertThat(boot.state.projectSlug).isEqualTo("qits");
+        assertThat(ctx.note).isEqualTo("p-new");
+    }
+
+    /** A platform that holds the project is asked for nothing more, and a failed listing creates none. */
+    @Test
+    void qitsProjectCreatesNothingWhenTheProjectIsThereOrTheListingFails() throws Exception {
+        CannedHttp http = commissioning(new CannedHttp());
+        Boot boot = runnerBoot(new ScriptedRunner(command -> ScriptedRunner.ok()), http,
+                Map.of("QITS_DOMAIN", "qits-dev.eu"));
+        String base = boot.config.projectsUrl();
+        http.answer("GET " + base + "/projects/q/health/ready", 200, "");
+        http.answer("GET " + base + "/projects/api/projects", 200,
+                "{\"entries\":[{\"project\":{\"id\":\"p-qits\",\"name\":\"qits\","
+                        + "\"slug\":\"qits\"}}]}");
+
+        new PipelinePhases(boot).qitsProject().action().run(new Ctx());
+
+        assertThat(boot.state.projectId).isEqualTo("p-qits");
+        assertThat(http.calls).noneMatch(call -> call.startsWith("POST " + base));
+
+        http.answer("GET " + base + "/projects/api/projects", 503, "");
+        assertThatThrownBy(() -> new PipelinePhases(boot).qitsProject().action().run(new Ctx()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("503");
+        assertThat(http.calls).noneMatch(call -> call.startsWith("POST " + base));
     }
 
     /**
@@ -2046,7 +2108,7 @@ class PipelinePhasesTest {
                 .map(List::getLast)).containsExactly(
                 "registry.qits.qits-dev.eu/qits/qits-idp:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-certificates-goservice:" + RELEASE,
-                "registry.qits.qits-dev.eu/qits/qits-projects:" + RELEASE,
+                "registry.qits.qits-dev.eu/qits/qits-projects-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-workspaces-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-events-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-dns:" + RELEASE,
@@ -2099,13 +2161,13 @@ class PipelinePhasesTest {
     @Test
     void aStoreThatDoesNotAnswerIsPushedNothing() throws Exception {
         ScriptedRunner runner = seedImagesDocker(true);
-        Boot boot = pushBoot(runner, seedStore(Map.of("projects", 503)),
+        Boot boot = pushBoot(runner, seedStore(Map.of(PlatformModel.PROJECTS, 503)),
                 Map.of("QITS_MACHINE_AUTH", "0"));
 
         assertThatThrownBy(() -> new PipelinePhases(boot).seedImagesPublish().action()
                 .run(new CiLogStreamTest.Recorder()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits/qits-projects:" + RELEASE)
+                .hasMessageContaining("qits/qits-projects-goservice:" + RELEASE)
                 .hasMessageContaining("503");
         assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker tag")
                 || line.contains(" push "));

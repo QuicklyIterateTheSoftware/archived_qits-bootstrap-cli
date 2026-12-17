@@ -148,16 +148,14 @@ public class RunState {
     public String pgWorkspacesPassword;
     public String pgWorkspacesEventstreamPassword;
     /**
-     * <b>qits-projects' THREE, and three is what its own deployments.yml declares</b>: its domain
-     * store, the epics store beside it, and the eventstream outbox. Three Flyway lineages, so three
-     * databases — the same rule that gives ci, the git host and the orchestrator two each.
+     * <b>qits-projects' two</b>: its domain store and the eventstream outbox, two Flyway lineages.
+     * Since qits-3398 the Go service's ({@code qits_projects_goservice} and its eventstream); the
+     * recorded keys kept their names. The Java service's third, the epics store, is gone with it.
      * <p>
      * They are here since the service joined the seed on 2026-08-21: its container boots from the
-     * seed stack, before any deployer exists to provision anything, and it dies at Flyway's first
-     * connect without all three.
+     * seed stack, before any deployer exists to provision anything.
      */
     public String pgProjectsPassword;
-    public String pgEpicsPassword;
     public String pgProjectsEventstreamPassword;
     /** The environment row the deployer reconciled. */
     public String environmentId;

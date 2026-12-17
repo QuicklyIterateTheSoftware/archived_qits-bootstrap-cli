@@ -251,7 +251,8 @@ class ComposeTemplateTest {
                 .contains("QITS_IDP_SEED_CLIENT_SECRET: \"secret-prod-qits-bootstrap\"");
 
         Map<String, String> byService = new LinkedHashMap<>();
-        byService.put(ENV + "-qits-projects", ENV + "-qits-projects");
+        // The Go qits-projects since qits-3398, under its own application.
+        byService.put(ENV + "-qits-projects-goservice", ENV + "-qits-projects-goservice");
         byService.put(ENV + "-qits-ci", ENV + "-qits-ci");
         byService.put(ENV + "-qits-containers", ENV + "-qits-containers");
         byService.put(ENV + "-qits-deployments", ENV + "-qits-deployments");
@@ -530,7 +531,7 @@ class ComposeTemplateTest {
     void qitsProjectsIsToldWhichSlugsAreReserved() {
         String reserved = PlatformModel.reservedSlugs(ENV, EstateFixture.estate().deploys());
         String projects = serviceBlock(ComposeTemplate.compose(tokens()),
-                ENV + "-qits-projects");
+                ENV + "-qits-projects-goservice");
 
         assertThat(reserved).startsWith(ENV + ",").contains(",registry,").contains(",githost,");
         assertThat(projects).contains("QITS_PROJECTS_RESERVED_SLUGS: " + reserved);
@@ -1270,9 +1271,12 @@ class ComposeTemplateTest {
      */
     @Test
     void theSeedProjectsServiceDrivesNoRelease() {
-        String seeded = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-projects");
+        String seeded = serviceBlock(ComposeTemplate.compose(tokens()),
+                ENV + "-qits-projects-goservice");
 
-        assertThat(seeded).doesNotContain("RELEASE_REQUESTS_GITHOST_URL")
+        // The Go service (qits-3398) is not told where qits-release is: the seed has none.
+        assertThat(seeded).doesNotContain("QITS_PROJECTS_RELEASE_URL")
+                .doesNotContain("RELEASE_REQUESTS_GITHOST_URL")
                 .doesNotContain("RELEASE_REQUESTS_CI_URL")
                 .doesNotContain("RELEASE_REQUESTS_MAINTENANCE_URL")
                 .doesNotContain("RELEASE_REQUESTS_WORKSPACES_URL")
@@ -1407,7 +1411,8 @@ class ComposeTemplateTest {
                 .contains("name: qits-artifacts-goservice-data");
         // What is left is FILES that no database replaced, plus the postgres those databases are in
         // — which is what proves the sweep took the byte plane and not every volume in the file.
-        assertThat(compose).contains("qits-projects-data:")
+        // The Java qits-projects' mirrors went with it (qits-3398): the Go service mounts nothing.
+        assertThat(compose).doesNotContain("qits-projects-data")
                 // The Go workspaces service's own (qits-3354); the Java service's is not mounted.
                 .contains("name: qits-workspaces-goservice-data")
                 .doesNotContain("qits-workspaces-data")
@@ -1480,71 +1485,52 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>THE ALIAS TABLE IS IN THE SEED, and this is everything it needs to answer there.</b>
-     * A repository's public address is {@code /git/<projectId>/<repoName>} and it resolves through
-     * qits-projects or nowhere, so a boot whose seed cannot start this service is a boot with no
-     * clone url at all — which is why the ids used to be spelled like the names.
+     * <b>THE PROJECTS ARE IN THE SEED, and this is everything the Go service needs there</b>
+     * (qits-3398). A repository's public address is {@code /git/<projectId>/<repoName>}, and the
+     * project in it is created here before the first push.
      */
     @Test
-    void theSeedCarriesTheAliasTableAndTheThreeStoresItNeeds() {
-        String block = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-projects");
+    void theSeedProjectsServiceIsTheGoServiceWithItsTwoStores() {
+        String compose = ComposeTemplate.compose(tokens());
+        String block = serviceBlock(compose, ENV + "-qits-projects-goservice");
 
-        // THREE STORES, THREE TRIPLES — its own rows, the epics beside them and the eventstream
-        // outbox, which its deployments.yml declares as three resources because they are three
-        // Flyway lineages. Spelled here and nowhere else, like the git host's six: the seed starts
-        // this container before any deployer exists, and the urls have no fallback behind them.
-        assertThat(block)
+        // TWO STORES, TWO TRIPLES — its own rows and the eventstream outbox, as its deployments.yml
+        // declares them. Its own names: nothing of the Java service's three is reused.
+        assertThat(block).contains("image: qits/projects-goservice:latest")
                 .contains("QITS_RESOURCE_DB_URL: jdbc:postgresql://" + ENV
-                        + "-qits-oci-postgresql-private:5432/qits_projects")
+                        + "-qits-oci-postgresql-private:5432/qits_projects_goservice")
+                .contains("QITS_RESOURCE_DB_USERNAME: qits_projects_goservice")
                 .contains("QITS_RESOURCE_DB_PASSWORD: \"7777888899990000\"")
-                .contains("QITS_RESOURCE_EPICS_URL: jdbc:postgresql://" + ENV
-                        + "-qits-oci-postgresql-private:5432/qits_epics")
-                .contains("QITS_RESOURCE_EPICS_PASSWORD: \"3333444455556666\"")
                 .contains("QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://" + ENV
-                        + "-qits-oci-postgresql-private:5432/qits_projects_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"abcdabcdabcdabcd\"");
-        // The git host it creates bares on, and the credential every one of those calls needs:
-        // this service refuses to open a socket to the git host without a bearer, so a seed on the
-        // shipped client-enabled=false could create no wrapper and therefore no project.
+                        + "-qits-oci-postgresql-private:5432/qits_projects_goservice_eventstream")
+                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_projects_goservice_eventstream")
+                .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"abcdabcdabcdabcd\"")
+                .doesNotContain("EPICS");
+        // Its own idp client, and its peers at their aliases: the names it derives from the
+        // domain are the edge's, which this seed container does not resolve.
         assertThat(block)
-                .contains("QITS_GITHOST_URL: http://" + ENV + "-qits-githost-goservice:8080")
                 .contains("QITS_RESOURCE_IDP_URL: http://prod-qits-idp:8080/idp")
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-projects")
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-projects-goservice")
                 .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-" + ENV
-                        + "-qits-projects\"")
-                // One credential, and no named client per peer: the image builds those over
-                // qits.resource.idp.*, so a quintet here would be a second copy of one identity.
-                .doesNotContain("QUARKUS_OIDC_CLIENT_");
-        // Its mirrors go on the volume its successor mounts, not into a container layer — and not
-        // under ${user.home}, which is the literal "?" for this image's passwd-less uid.
-        assertThat(block)
-                .contains("QITS_PROJECTS_DATA_DIR: /data/mirrors")
-                .contains("- qits-projects-data:/data");
-    }
-
-    /**
-     * <b>THE SEED'S TWO SWITCHES, and each one is a boot that fails without it.</b>
-     * <p>
-     * The self-seed is HELD because creating the wrapper origin needs a bearer the idp mints, and
-     * the idp is a seed service starting in the same second: a self-seed that fired first would
-     * fail, roll its own transaction back and not try again until the container restarted. The
-     * {@code qits-project} phase turns it on once the idp has answered.
-     * <p>
-     * The wrapper RECONCILE stays off for the whole seed window. Under the 2026-08-21 ruling no
-     * storage id is a name, so a reconcile against a platform whose repositories do not exist yet
-     * matches no entry and takes its remaining arm — mirroring every repository in from the org,
-     * minutes before this bootstrap has created a single bare.
-     * <p>
-     * The DEPLOYED container spells neither, so both are on at their shipped defaults: that
-     * reconcile is the first of the platform's life and every entry matches a row by alias.
-     */
-    @Test
-    void theSeedHoldsTheSelfSeedAndTheDeployedContainerDoesNot() {
-        String block = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-projects");
-
-        assertThat(block)
-                .contains("QITS_STARTUP_SEED_ENABLED: \"false\"")
-                .contains("QITS_STARTUP_SEED_RECONCILE_REPOSITORIES: \"false\"");
+                        + "-qits-projects-goservice\"")
+                .contains("QITS_PROJECTS_GITHOST_URL: http://" + ENV + "-qits-githost-goservice:8080")
+                .contains("QITS_PROJECTS_WORKSPACES_URL: http://" + ENV
+                        + "-qits-workspaces-goservice:8080")
+                .contains("QITS_PROJECTS_SYSTEM_URL: http://" + ENV + "-qits-system:8080")
+                .contains("QITS_EVENTS_URL: http://" + ENV + "-qits-events-goservice:8080")
+                .contains("networks: [qits-net, qits-private]");
+        // What it owns, as the deployment settings say, and event names with no prefix.
+        assertThat(block).contains("QITS_PROJECTS_DESKS_OWNED: \"true\"")
+                .contains("QITS_PROJECTS_DISPATCH_OWNED: \"true\"")
+                .contains("QITS_EVENTSTREAM_NAME_PREFIX: \"\"");
+        // No self-seed to hold, no mirrors to keep, no push token to present.
+        assertThat(block).doesNotContain("QITS_STARTUP_SEED")
+                .doesNotContain("QITS_PROJECTS_DATA_DIR")
+                .doesNotContain("volumes:")
+                .doesNotContain("QITS_REPOSITORIES_GIT_PUSH_TOKEN");
+        // The Java service has no block.
+        assertThat(compose).doesNotContain("qits/projects:latest")
+                .doesNotContain("  " + ENV + "-qits-projects:\n");
     }
 
     @Test
@@ -1689,7 +1675,7 @@ class ComposeTemplateTest {
      */
     @Test
     void theProjectsCatalogueIsOnTheSeed() {
-        String url = "http://" + ENV + "-qits-projects:8080";
+        String url = "http://" + ENV + "-qits-projects-goservice:8080";
         assertThat(serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-ci"))
                 .contains("QITS_CI_PROJECTS_URL: " + url);
     }
@@ -1715,7 +1701,7 @@ class ComposeTemplateTest {
                 .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_workspaces_goservice_eventstream")
                 .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"3c3c3c3c3c3c3c3c\"")
                 .contains("QITS_SYSTEM_URL: http://prod-qits-system:8080")
-                .contains("QITS_PROJECTS_URL: http://prod-qits-projects:8080")
+                .contains("QITS_PROJECTS_URL: http://prod-qits-projects-goservice:8080")
                 .contains("QITS_GITHOST_URL: http://prod-qits-githost-goservice:8080")
                 .contains("QITS_CI_URL: http://prod-qits-ci:8080")
                 .contains("QITS_EVENTS_URL: http://prod-qits-events-goservice:8080")

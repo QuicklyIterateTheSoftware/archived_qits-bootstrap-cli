@@ -99,7 +99,7 @@ class BootstrapPlanTest {
         // The repositories are created before the train is planned, and every push it plans comes
         // before every replay and every deploy.
         assertThat(ids(phases)).containsSubsequence(
-                "git-repos", "target-connected", "plan-train", "push-oci", "push-spa-projects",
+                "git-repos", "target-connected", "plan-train", "push-oci", "push-spa-idp",
                 "release-eventstream", "deploy-idp");
         // qits-network-access is built and seed-deployed, and the host joins its private network
         // once, between the target's declaration and its runner (qits-2830). The registry's seed
@@ -202,23 +202,22 @@ class BootstrapPlanTest {
     /**
      * <b>Every compile-scoped coordinate a seed image takes from another repository's release lands
      * before that image</b> (qits-889): qits-ci's pin of the {@code qits} binary beside its daemon
-     * contract, and qits-projects' two daemon contracts — the workspace daemon's at qits-system's
-     * pin too, in the same phase, because qits-projects is built first.
+     * contract, and qits-system's two daemon contracts. The Go qits-projects (qits-3398) compiles
+     * against no daemon contract, so qits-projects-daemon-protocol is seeded for nobody.
      */
     @Test
-    void theDaemonContractsQitsProjectsCompilesAgainstLandBeforeItsImage() {
+    void theDaemonContractsTheSeedImagesCompileAgainstLandBeforeThem() {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("maven-seed", "seed-qits-platform-access-cli-binary",
                 "seed-qits-ci-daemon-protocol", "seed-image-ci");
-        int projects = ids.indexOf("seed-image-projects");
-        assertThat(ids.subList(projects - 2, projects)).containsExactly(
-                "seed-qits-projects-daemon-protocol", "seed-qits-workspace-daemon-protocol");
-        assertThat(ids).containsSubsequence("seed-qits-workspace-daemon-protocol",
-                "seed-image-projects", "seed-image-system");
+        assertThat(ids).containsSubsequence("seed-image-projects-goservice",
+                "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol",
+                "seed-image-system");
+        assertThat(ids).doesNotContain("seed-qits-projects-daemon-protocol", "seed-image-projects");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1")))).doesNotContain(
-                "seed-qits-projects-daemon-protocol", "seed-qits-workspace-daemon-protocol",
-                "seed-qits-platform-access-cli-binary");
+                "seed-qits-workspace-daemon-protocol", "seed-qits-platform-access-cli-binary",
+                "seed-image-projects-goservice");
     }
 
     /**
@@ -457,7 +456,7 @@ class BootstrapPlanTest {
             List<String> seedDeploys = ids.stream().filter(id -> id.startsWith("seed-deploy-"))
                     .toList();
             assertThat(seedDeploys).containsExactly("seed-deploy-idp", "seed-deploy-certificates-goservice",
-                    "seed-deploy-projects", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
+                    "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
                     "seed-deploy-dns", "seed-deploy-mirror", "seed-deploy-githost-goservice",
                     "seed-deploy-containers", "seed-deploy-ci", "seed-deploy-system",
                     "seed-deploy-network-access", "seed-deploy-gateway", "seed-deploy-artifacts-goservice");
@@ -500,14 +499,13 @@ class BootstrapPlanTest {
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
                 "seed-qits-platform-access-cli-binary", "seed-qits-ci-daemon-protocol",
                 "seed-image-ci", "seed-image-deployments", "seed-image-idp",
-                "seed-image-containers", "seed-qits-projects-daemon-protocol",
-                "seed-qits-workspace-daemon-protocol", "seed-image-projects",
-                "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
+                "seed-image-containers", "seed-image-projects-goservice",
+                "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
                 "step-image-ci-slot", "seed-toolchain", "ci-daemon", "system-runner-image");
         // The ci image consumes the jars maven-seed builds, and the store holds them by then, from
         // store-seed.
         assertThat(ids).containsSubsequence("maven-seed", "seed-image-ci", "store-seed",
-                "deploy-projects");
+                "deploy-projects-goservice");
         assertThat(ids).containsSubsequence("store-seed", "deploy-githost-goservice");
         // No edge image: the edge is retired (qits-3273).
         assertThat(ids).doesNotContain("seed-image-edge");
@@ -684,7 +682,7 @@ class BootstrapPlanTest {
     @Test
     void aWarmRerunStillRegistersTheRepositories() {
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
-                .containsSubsequence("qits-project", "git-repos", "deploy-projects");
+                .containsSubsequence("qits-project", "git-repos", "deploy-projects-goservice");
     }
 
     /** A warm rerun writes the settings too: a PUT is an upsert, and a rerun asserts them. */
@@ -862,7 +860,7 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("seed-npm-packages",
-                "seed-qits-workspace-daemon-protocol", "seed-image-projects", "seed-image-system",
+                "seed-image-projects-goservice", "seed-qits-workspace-daemon-protocol", "seed-image-system",
                 "seed-image-workspaces-goservice", "idp-bootstrap-client");
         assertThat(ids).doesNotContain("seed-image-configuration", "seed-image-workspaces",
                 "seed-image-workspaces-service");
@@ -956,7 +954,7 @@ class BootstrapPlanTest {
             assertThat(ids).doesNotContain("certificates-writer", "seed-deploy-edge",
                     "seed-image-edge", "edge-cert");
             assertThat(ids).containsSubsequence("deployment-settings", "seed-deploy-idp",
-                    "seed-deploy-certificates-goservice", "seed-deploy-projects");
+                    "seed-deploy-certificates-goservice", "seed-deploy-projects-goservice");
         }
     }
 }

@@ -540,8 +540,7 @@ public class SeedPhases {
                 ctx.warn("--ship-mains (QITS_SHIP_MAINS) changes nothing on this platform and is "
                         + "ignored: a deployment is qits/<app>:<version> and an unreleased main "
                         + "has no version. Every checkout is stood at its newest release, seed "
-                        + "images included. Cut a release request in qits-projects to deploy your "
-                        + "commit");
+                        + "images included. Cut a release request to deploy your commit");
             }
             // Asked once: a wrapper whose submodules are all uninitialised is the cold start, and
             // every repository of it legitimately comes from the org.
@@ -2666,7 +2665,7 @@ public class SeedPhases {
         built.put("ci-daemon", "the ci-daemon binary and qits-ci-daemon-protocol");
         built.put("system-runner-daemon", "qits/qits-system-runner and its protocol");
         built.put("runner", "qits-runner-javalib into " + SEED_REPO_VOLUME);
-        built.put("projects-daemon", "qits/projects-daemon, qits/project-agent and its protocol");
+        built.put("projects-daemon", "qits/projects-daemon and qits/project-agent");
         built.put("workspace-daemon", "qits/workspace and qits-workspace-daemon-protocol");
         built.put("oci-workspace", "qits/workspace-base");
         built.put("platform-access-monorepo", "the qits binary, qits-platform-access-cli-binary, pacts");
@@ -2682,21 +2681,29 @@ public class SeedPhases {
     /** The pin every workspace-image consumer names {@code qits/workspace} by: the jar IS the tag. */
     static final String WORKSPACE_IMAGE_PIN = "qits.workspace-daemon-protocol.version";
 
-    /** The pin qits-projects names {@code qits/project-agent} by, on the same terms. */
-    static final String AGENT_IMAGE_PIN = "qits.projects-daemon-protocol.version";
+    /**
+     * <b>Where qits-projects pins {@code qits/project-agent}</b> (qits-3398): the default of this
+     * build argument in the Go service's {@link #AGENT_IMAGE_FILE}, a registry reference ending in
+     * {@code qits/project-agent:<version>}. The Java service pinned it in its root pom.
+     */
+    static final String AGENT_IMAGE_ARG = "PROJECT_AGENT_IMAGE";
+
+    /** The file of the Go qits-projects that holds {@link #AGENT_IMAGE_ARG}. */
+    static final String AGENT_IMAGE_FILE = "docker/Dockerfile";
 
     /** The pin qits-workspace-oci names the {@code qits} binary it bakes in by. */
     static final String CLI_PIN = "qits.platform-access-cli-binary.version";
 
     /**
      * The services that start a container from {@code qits/workspace} at the version they pin:
-     * qits-workspaces-goservice its workspaces, qits-projects its refinement rooms, qits-system the
-     * login probe of a target's workspace slot. Each lags independently. The two Java services pin
-     * it in their root pom ({@link #WORKSPACE_IMAGE_PIN}); the Go workspaces service has no pom and
-     * pins it in Go ({@link #GO_WORKSPACE_IMAGE_FILE}, qits-3354).
+     * qits-workspaces-goservice its workspaces, qits-system the login probe of a target's workspace
+     * slot. Each lags independently. qits-system pins it in its root pom
+     * ({@link #WORKSPACE_IMAGE_PIN}); the Go workspaces service has no pom and pins it in Go
+     * ({@link #GO_WORKSPACE_IMAGE_FILE}, qits-3354). The Java qits-projects pinned it for its
+     * refinement rooms; the Go one (qits-3398) pins none in its build, so it left this list.
      */
     static final List<String> WORKSPACE_IMAGE_CONSUMERS =
-            List.of(PlatformModel.WORKSPACES, "projects", "system");
+            List.of(PlatformModel.WORKSPACES, "system");
 
     /**
      * <b>Where the Go workspaces service pins the workspace image</b> (qits-3354): the constant
@@ -2758,7 +2765,7 @@ public class SeedPhases {
      * <ul>
      *   <li>{@code qits/workspace} at every {@link #WORKSPACE_IMAGE_PIN} a consumer pins, and
      *       {@code qits/project-agent} (with the {@code qits/projects-daemon} it copies its binary
-     *       from) at every {@link #AGENT_IMAGE_PIN} — the images the platform STARTS, under
+     *       from) at the version qits-projects pins in {@link #AGENT_IMAGE_ARG} — the images the platform STARTS, under
      *       {@code registry.qits.<domain>/qits/<image>:<pin>};
      *   <li>{@code qits/workspace-base} at every version those images' Dockerfiles name at their
      *       tags ({@code ARG WORKSPACE_BASE}, {@code ARG BASE});
@@ -2788,7 +2795,8 @@ public class SeedPhases {
      * A tag that is not in a checkout, or a Dockerfile that names no base, stops the boot by name:
      * an image built at anything else is not the image the platform asks for.
      */
-    static WorkspaceImages workspaceImages(Map<String, String> consumerPoms, ReleaseFiles files) {
+    static WorkspaceImages workspaceImages(Map<String, String> consumerPoms, String agentPinFile,
+                                           ReleaseFiles files) {
         java.util.LinkedHashMap<String, String> workspaces = new java.util.LinkedHashMap<>();
         java.util.LinkedHashMap<String, String> agents = new java.util.LinkedHashMap<>();
         for (String consumer : WORKSPACE_IMAGE_CONSUMERS) {
@@ -2800,10 +2808,9 @@ public class SeedPhases {
             workspaces.computeIfAbsent(version, v -> baseOf(files, "workspace-daemon", v,
                     WORKSPACE_DOCKERFILE, "WORKSPACE_BASE"));
         }
-        String projects = consumerPoms.get("projects");
-        if (projects != null && projects.contains("<" + AGENT_IMAGE_PIN + ">")) {
-            String version = protocolPin(projects, AGENT_IMAGE_PIN, PlatformModel.application("projects"));
-            agents.computeIfAbsent(version, v -> baseOf(files, "projects-daemon", v,
+        String agent = agentImagePin(agentPinFile);
+        if (agent != null) {
+            agents.computeIfAbsent(agent, v -> baseOf(files, "projects-daemon", v,
                     AGENT_DOCKERFILE, "BASE"));
         }
         java.util.LinkedHashMap<String, String> bases = new java.util.LinkedHashMap<>();
@@ -2824,6 +2831,30 @@ public class SeedPhases {
         return new WorkspaceImages(List.copyOf(cli),
                 bases.values().stream().distinct().toList(), Map.copyOf(bases),
                 Map.copyOf(workspaces), Map.copyOf(agents));
+    }
+
+    /**
+     * The {@code qits/project-agent} version qits-projects pins, or null when it pins none (no
+     * file, or a Dockerfile without {@link #AGENT_IMAGE_ARG}).
+     *
+     * @throws IllegalStateException for a pin that names no released version
+     */
+    static String agentImagePin(String dockerfile) {
+        if (dockerfile == null) {
+            return null;
+        }
+        String reference = SeedDockerfile.argDefault(dockerfile, AGENT_IMAGE_ARG);
+        if (reference == null) {
+            return null;
+        }
+        String version = SeedDockerfile.tagOf(reference);
+        if (version == null || !version.matches("[0-9][0-9.]*")) {
+            throw new IllegalStateException(PlatformModel.repo(PlatformModel.PROJECTS) + "'s "
+                    + AGENT_IMAGE_FILE + " pins `ARG " + AGENT_IMAGE_ARG + "=" + reference
+                    + "`, which names no released qits/project-agent. Release the image, bump the"
+                    + " pin and rerun");
+        }
+        return version;
     }
 
     /** The tag of the platform-built base a release's Dockerfile names in {@code ARG <arg>}. */
@@ -2855,7 +2886,10 @@ public class SeedPhases {
                 poms.put(consumer, Files.readString(pom, StandardCharsets.UTF_8));
             }
         }
-        return workspaceImages(poms,
+        Path agentPin = boot.state.repoDir(PlatformModel.PROJECTS).resolve(AGENT_IMAGE_FILE);
+        String agentPinFile = Files.isRegularFile(agentPin)
+                ? Files.readString(agentPin, StandardCharsets.UTF_8) : null;
+        return workspaceImages(poms, agentPinFile,
                 (repository, version, path) -> boot.git.fileAt(boot.state.repoDir(repository),
                         version, path));
     }
@@ -3438,6 +3472,15 @@ public class SeedPhases {
     static final String CERTIFICATES_EVENTSTREAM_DATABASE = "qits_certificates_goservice_eventstream";
 
     /**
+     * <b>The Go projects service's two databases</b> (qits-3398): the deployer's derivation from
+     * qits-projects-goservice, as its deployments.yml names them. Nothing of the Java service's
+     * three ({@code qits_projects}, {@code qits_epics}, {@code qits_projects_eventstream}) is
+     * reused.
+     */
+    static final String PROJECTS_DATABASE = "qits_projects_goservice";
+    static final String PROJECTS_EVENTSTREAM_DATABASE = "qits_projects_goservice_eventstream";
+
+    /**
      * Every database {@link #seedPostgres} creates, in the order it creates them.
      * <p>
      * <b>It is here so a test can hold it against the generated seed stack.</b> A seed container is
@@ -3455,7 +3498,7 @@ public class SeedPhases {
             // The Go git host's two, as its deployments.yml names them today; the seed reads the
             // names from that file (githostDeclaration), so this line is the test's copy (qits-3155).
             "qits_githost_goservice", "qits_githost_goservice_eventstream",
-            "qits_projects", "qits_epics", "qits_projects_eventstream",
+            PROJECTS_DATABASE, PROJECTS_EVENTSTREAM_DATABASE,
             "qits_containers", "qits_containers_eventstream",
             CERTIFICATES_DATABASE, CERTIFICATES_EVENTSTREAM_DATABASE,
             "qits_system", "qits_system_eventstream",
@@ -3482,8 +3525,8 @@ public class SeedPhases {
      * services that come up beside it — qits-ci (its database and its outbox),
      * qits-platform-idp (its database and, since qits-1977, its outbox),
      * qits-events, qits-artifacts, qits-platform-mirror, qits-githost (its
-     * database and its outbox), qits-projects (three: its own, the epics store beside it and its
-     * outbox) and qits-containers (the same pair). Five of them are
+     * database and its outbox), qits-projects (its own and its outbox, the Go service's since
+     * qits-3398) and qits-containers (the same pair). Five of them are
      * outboxes because the
      * eventstream library keeps its own Flyway lineage and cannot share a database with its host; ci
      * carried one from the start, the deployer joined the bus on 2026-08-10, and the git host and
@@ -3532,7 +3575,6 @@ public class SeedPhases {
                     "qits.pg.githost-eventstream-password");
             String projects = pgPassword(ctx, state, "PG_PROJECTS_PASSWORD",
                     "qits.pg.projects-password");
-            String epics = pgPassword(ctx, state, "PG_EPICS_PASSWORD", "qits.pg.epics-password");
             String projectsEventstream = pgPassword(ctx, state,
                     "PG_PROJECTS_EVENTSTREAM_PASSWORD",
                     "qits.pg.projects-eventstream-password");
@@ -3569,7 +3611,6 @@ public class SeedPhases {
             boot.state.pgGithostPassword = githost;
             boot.state.pgGithostEventstreamPassword = githostEventstream;
             boot.state.pgProjectsPassword = projects;
-            boot.state.pgEpicsPassword = epics;
             boot.state.pgProjectsEventstreamPassword = projectsEventstream;
             boot.state.pgContainersPassword = containers;
             boot.state.pgContainersEventstreamPassword = containersEventstream;
@@ -3603,7 +3644,6 @@ public class SeedPhases {
             state.put("PG_GITHOST_PASSWORD", githost);
             state.put("PG_GITHOST_EVENTSTREAM_PASSWORD", githostEventstream);
             state.put("PG_PROJECTS_PASSWORD", projects);
-            state.put("PG_EPICS_PASSWORD", epics);
             state.put("PG_PROJECTS_EVENTSTREAM_PASSWORD", projectsEventstream);
             state.put("PG_CONTAINERS_PASSWORD", containers);
             state.put("PG_CONTAINERS_EVENTSTREAM_PASSWORD", containersEventstream);
@@ -3698,10 +3738,9 @@ public class SeedPhases {
             githost = registry.getOrDefault(githostStorage.database(), githost);
             githostEventstream = registry.getOrDefault(githostStorage.eventstreamDatabase(),
                     githostEventstream);
-            projects = registry.getOrDefault("qits_projects", projects);
-            epics = registry.getOrDefault("qits_epics", epics);
+            projects = registry.getOrDefault(PROJECTS_DATABASE, projects);
             projectsEventstream =
-                    registry.getOrDefault("qits_projects_eventstream", projectsEventstream);
+                    registry.getOrDefault(PROJECTS_EVENTSTREAM_DATABASE, projectsEventstream);
             containers = registry.getOrDefault("qits_containers", containers);
             containersEventstream =
                     registry.getOrDefault("qits_containers_eventstream", containersEventstream);
@@ -3725,7 +3764,6 @@ public class SeedPhases {
                 boot.state.pgGithostPassword = githost;
                 boot.state.pgGithostEventstreamPassword = githostEventstream;
                 boot.state.pgProjectsPassword = projects;
-                boot.state.pgEpicsPassword = epics;
                 boot.state.pgProjectsEventstreamPassword = projectsEventstream;
                 boot.state.pgContainersPassword = containers;
                 boot.state.pgContainersEventstreamPassword = containersEventstream;
@@ -3746,7 +3784,6 @@ public class SeedPhases {
                 state.put("PG_GITHOST_PASSWORD", githost);
                 state.put("PG_GITHOST_EVENTSTREAM_PASSWORD", githostEventstream);
                 state.put("PG_PROJECTS_PASSWORD", projects);
-                state.put("PG_EPICS_PASSWORD", epics);
                 state.put("PG_PROJECTS_EVENTSTREAM_PASSWORD", projectsEventstream);
                 state.put("PG_CONTAINERS_PASSWORD", containers);
                 state.put("PG_CONTAINERS_EVENTSTREAM_PASSWORD", containersEventstream);
@@ -3842,16 +3879,14 @@ public class SeedPhases {
                         githost, false);
                 provision(ctx, on.apply(PlatformModel.GITHOST), githostStorage.eventstreamDatabase(),
                         githostEventstream, false);
-                // THE ALIAS TABLE'S OWNER, a seed service since 2026-08-21 and a THREE-database one
-                // — the only one here. Its own store, the epics store beside it and the eventstream
-                // outbox are three Flyway lineages, and its deployments.yml declares all three
-                // (`postgresql:db, postgresql:epics:qits_epics,
-                // postgresql:eventstream:qits_projects_eventstream`). Every name it is asked to
-                // resolve is a row in the first, so a boot with these missing is a boot where no
-                // clone url resolves at all.
-                provision(ctx, on.apply("projects"), "qits_projects", projects, false);
-                provision(ctx, on.apply("projects"), "qits_epics", epics, false);
-                provision(ctx, on.apply("projects"), "qits_projects_eventstream",
+                // THE PROJECTS, a seed service since 2026-08-21: the qits project every repository
+                // is registered under is created in it before the first push. The Go service
+                // (qits-3398) has two Flyway lineages, its own store and the eventstream outbox,
+                // and its deployments.yml declares both (`postgresql:db,
+                // postgresql:eventstream:qits_projects_goservice_eventstream`).
+                provision(ctx, on.apply(PlatformModel.PROJECTS), PROJECTS_DATABASE, projects,
+                        false);
+                provision(ctx, on.apply(PlatformModel.PROJECTS), PROJECTS_EVENTSTREAM_DATABASE,
                         projectsEventstream, false);
                 // THE ORCHESTRATOR, a seed service since 2026-08-11 and a two-database one for the
                 // same reason ci and the git host are: its registry of rows and the eventstream
@@ -3960,7 +3995,8 @@ public class SeedPhases {
         byApp.put("mirror", List.of("qits_platform_mirror"));
         byApp.put(PlatformModel.GITHOST,
                 List.of(githost.database(), githost.eventstreamDatabase()));
-        byApp.put("projects", List.of("qits_projects", "qits_epics", "qits_projects_eventstream"));
+        byApp.put(PlatformModel.PROJECTS,
+                List.of(PROJECTS_DATABASE, PROJECTS_EVENTSTREAM_DATABASE));
         byApp.put("containers", List.of("qits_containers", "qits_containers_eventstream"));
         byApp.put(PlatformModel.CERTIFICATES,
                 List.of(CERTIFICATES_DATABASE, CERTIFICATES_EVENTSTREAM_DATABASE));
@@ -4704,7 +4740,6 @@ public class SeedPhases {
         values.put("PG_GITHOST_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgGithostEventstreamPassword));
         values.put("PG_PROJECTS_PASSWORD", orEmpty(boot.state.pgProjectsPassword));
-        values.put("PG_EPICS_PASSWORD", orEmpty(boot.state.pgEpicsPassword));
         values.put("PG_PROJECTS_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgProjectsEventstreamPassword));
         values.put("PG_CONTAINERS_PASSWORD", orEmpty(boot.state.pgContainersPassword));

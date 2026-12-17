@@ -966,8 +966,8 @@ class SeedPhasesTest {
               <version>2026.1030.40907</version>
               <properties>
                 <qits.idp-golden-masters.version>2026.1027.165632</qits.idp-golden-masters.version>
-                <qits.projects-frontend-pacts-qits-edge-service.version>2026.1021.191659</qits.projects-frontend-pacts-qits-edge-service.version>
-                <qits.projects-service-pacts-qits-edge-service.version>2026.1028.12758</qits.projects-service-pacts-qits-edge-service.version>
+                <qits.idp-frontend-pacts-qits-edge-service.version>2026.1021.191659</qits.idp-frontend-pacts-qits-edge-service.version>
+                <qits.ci-service-pacts-qits-edge-service.version>2026.1028.12758</qits.ci-service-pacts-qits-edge-service.version>
                 <qits.nowhere-app-pacts-qits-edge-service.version>2026.1001.1</qits.nowhere-app-pacts-qits-edge-service.version>
                 <qits.eventstream.version>2026.1018.151251</qits.eventstream.version>
               </properties>
@@ -1000,14 +1000,14 @@ class SeedPhasesTest {
                         "6dbeb40a release(2026.1028.12758): qits-1690: a rolled-back deployment");
             }
             if (line.contains("ls-tree --name-only 2026.1021.191659:pacts")) {
-                return ScriptedRunner.ok("qits-projects-frontend_qits-ci-service.json",
-                        "qits-projects-frontend_qits-ui-components-jslib_qits-edge-service.json");
+                return ScriptedRunner.ok("qits-idp-frontend_qits-ci-service.json",
+                        "qits-idp-frontend_qits-ui-components-jslib_qits-edge-service.json");
             }
             if (line.contains("ls-tree --name-only 6dbeb40a:pacts")) {
-                return ScriptedRunner.ok("qits-projects-service_qits-edge-service.json");
+                return ScriptedRunner.ok("qits-ci-service_qits-edge-service.json");
             }
             if (line.contains("show 2026.1021.191659:.config/qits/release.yml")) {
-                return ScriptedRunner.ok("contracts:", "  application: qits-projects");
+                return ScriptedRunner.ok("contracts:", "  application: qits-idp");
             }
             if (line.contains("ls-tree --name-only 2026.1027.165632:golden-masters")) {
                 return ScriptedRunner.ok("index.json");
@@ -1061,27 +1061,27 @@ class SeedPhasesTest {
                 .containsSubsequence("-v", "qits-maven-seed:/repo");
         String script = create.getLast();
         assertThat(script)
-                .contains("-DartifactId=qits-projects-frontend-pacts-qits-edge-service"
+                .contains("-DartifactId=qits-idp-frontend-pacts-qits-edge-service"
                         + " -Dversion=2026.1021.191659")
-                .contains("'-DgeneratePom.description=qits-projects pacts with qits-edge-service"
+                .contains("'-DgeneratePom.description=qits-idp pacts with qits-edge-service"
                         + " (contracts)'")
-                .contains("-DartifactId=qits-projects-service-pacts-qits-edge-service"
+                .contains("-DartifactId=qits-ci-service-pacts-qits-edge-service"
                         + " -Dversion=2026.1028.12758")
                 // No release.yml read for that one: the description falls back to the repository.
-                .contains("'-DgeneratePom.description=qits-projects-service pacts with"
+                .contains("'-DgeneratePom.description=qits-ci-service pacts with"
                         + " qits-edge-service (contracts)'")
                 .doesNotContain("golden-masters").doesNotContain("nowhere");
         // The bytes are archives of the consumers' checkouts at the release — the commit, where
         // the tag is gone, and never the one that merely quotes it.
         assertThat(runner.lines()).anyMatch(line -> line.equals("git -C "
-                + boot.state.repoDir("spa-projects") + " archive --format=tar -o "
+                + boot.state.repoDir("spa-idp") + " archive --format=tar -o "
                 + boot.state.srcDir.resolve(".exports")
-                        .resolve("qits-projects-frontend-pacts-qits-edge-service@2026.1021.191659.tar")
+                        .resolve("qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar")
                 + " 2026.1021.191659 -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("git -C "
-                + boot.state.repoDir("projects") + " archive") && line.contains(" 6dbeb40a -- pacts"));
+                + boot.state.repoDir("ci") + " archive") && line.contains(" 6dbeb40a -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker cp ") && line.endsWith(
-                "cid-7:/tmp/qits-projects-frontend-pacts-qits-edge-service@2026.1021.191659.tar"));
+                "cid-7:/tmp/qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar"));
         assertThat(runner.lines()).contains("docker start -a cid-7");
         assertThat(ctx.logs).anyMatch(line -> line.contains("qits-nowhere-app-pacts-qits-edge-service")
                 && line.contains("no repository this boot clones"));
@@ -1246,8 +1246,8 @@ class SeedPhasesTest {
 
     /**
      * Only the seed images that are Maven builds are checked: the database image is a FROM line,
-     * and the git host, the workspaces service, the registry, the gateway and qits-dns Go builds
-     * (qits-3155, qits-3354, qits-3560, qits-3284, qits-3256).
+     * and the git host, the workspaces service, the registry, the gateway, qits-dns and the projects
+     * service Go builds (qits-3155, qits-3354, qits-3560, qits-3284, qits-3256, qits-3398).
      */
     @Test
     void theMavenSeedImagesAreTheCoreLessTheDatabaseAndTheGoBuilds() {
@@ -1258,6 +1258,7 @@ class SeedPhasesTest {
                         .filter(name -> !name.equals(PlatformModel.ARTIFACTS))
                         .filter(name -> !name.equals(PlatformModel.EVENTS))
                         .filter(name -> !name.equals(PlatformModel.CERTIFICATES))
+                        .filter(name -> !name.equals(PlatformModel.PROJECTS))
                         .filter(name -> !name.equals("gateway"))
                         .filter(name -> !name.equals("dns")).toList());
     }
@@ -1948,7 +1949,7 @@ class SeedPhasesTest {
     @Test
     void aBootstrapFromNothingPlacesPrivateApplicationsOnThePrivateServer() {
         for (String app : List.of("deployments", "idp", "ci", PlatformModel.EVENTS, PlatformModel.ARTIFACTS, "mirror",
-                PlatformModel.GITHOST, "projects", "containers", "system",
+                PlatformModel.GITHOST, PlatformModel.PROJECTS, "containers", "system",
                 PlatformModel.WORKSPACES)) {
             assertThat(SeedPhases.pgPlacement(app, false, false)).as(app)
                     .isEqualTo(PlatformModel.PRIVATE_POSTGRES);
@@ -2112,18 +2113,17 @@ class SeedPhasesTest {
 
     /**
      * <b>Every version of every workspace-side image, closed over its bases</b>: qits/workspace at
-     * each consumer's pin (two consumers sharing one version build it once), qits/project-agent at
-     * qits-projects', the workspace bases their Dockerfiles name at those tags, and the browser
+     * each consumer's pin, qits/project-agent at the version qits-projects' Dockerfile pins
+     * (qits-3398), the workspace bases their Dockerfiles name at those tags, and the browser
      * base and qits binary each base names.
      */
     @Test
     void theWorkspaceImagesAreClosedOverTheirBases() {
         Map<String, String> poms = Map.of(
                 PlatformModel.WORKSPACES, goPin("10"),
-                "projects", pom(SeedPhases.WORKSPACE_IMAGE_PIN, "10")
-                        .replace("</properties>", "<" + SeedPhases.AGENT_IMAGE_PIN + ">20</"
-                                + SeedPhases.AGENT_IMAGE_PIN + "></properties>"),
                 "system", pom(SeedPhases.WORKSPACE_IMAGE_PIN, "11"));
+        String agentPin = "ARG " + SeedPhases.AGENT_IMAGE_ARG
+                + "=registry.qits.${QITS_DOMAIN}/qits/project-agent:20\n";
         Map<String, String> files = new java.util.HashMap<>();
         files.put("workspace-daemon@10:docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:1\n");
@@ -2137,7 +2137,8 @@ class SeedPhasesTest {
             files.put("oci-workspace@" + base + ":pom.xml", pom(SeedPhases.CLI_PIN, "c" + base));
         }
 
-        SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(poms, releases(files));
+        SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(poms, agentPin,
+                releases(files));
 
         assertThat(closure.workspaces()).containsExactlyInAnyOrderEntriesOf(
                 Map.of("10", "1", "11", "2"));
@@ -2148,19 +2149,41 @@ class SeedPhasesTest {
         assertThat(closure.cli()).containsExactly("c1", "c2");
     }
 
+    /**
+     * <b>The Go qits-projects pins the agent image in its Dockerfile</b> (qits-3398): the tag of
+     * {@code ARG PROJECT_AGENT_IMAGE}. No file or no argument pins none; a tag that is no release
+     * stops the boot. The estate's own Dockerfile carries a release.
+     */
+    @Test
+    void theGoProjectsServicePinsTheAgentImageInItsDockerfile() throws IOException {
+        assertThat(SeedPhases.agentImagePin(
+                "ARG PROJECT_AGENT_IMAGE=registry.qits.${QITS_DOMAIN}/qits/project-agent:"
+                        + "2026.1217.94603\n")).isEqualTo("2026.1217.94603");
+        assertThat(SeedPhases.agentImagePin(null)).isNull();
+        assertThat(SeedPhases.agentImagePin("FROM scratch\n")).isNull();
+        assertThatThrownBy(() -> SeedPhases.agentImagePin(
+                "ARG PROJECT_AGENT_IMAGE=registry.qits.${QITS_DOMAIN}/qits/project-agent:${V}\n"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("qits-projects-goservice")
+                .hasMessageContaining(SeedPhases.AGENT_IMAGE_FILE);
+        assertThat(SeedPhases.agentImagePin(Files.readString(Path.of("src/test/resources/estate/"
+                + "qits-projects-goservice/files/docker/Dockerfile.fixture"))))
+                .matches("\\d{4}\\.\\d+\\.\\d+");
+    }
+
     /** A consumer that pins no workspace image is owed none; a tag that is not there stops the boot. */
     @Test
     void aMissingReleaseOfAPinnedImageStopsTheBoot() {
-        assertThat(SeedPhases.workspaceImages(Map.of("system", "<project/>"),
+        assertThat(SeedPhases.workspaceImages(Map.of("system", "<project/>"), null,
                 releases(Map.of())).workspaces()).isEmpty();
         assertThatThrownBy(() -> SeedPhases.workspaceImages(
-                Map.of(PlatformModel.WORKSPACES, goPin("10")),
+                Map.of(PlatformModel.WORKSPACES, goPin("10")), null,
                 releases(Map.of())))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-workspace-daemon 10")
                 .hasMessageContaining("git fetch --tags");
         assertThatThrownBy(() -> SeedPhases.workspaceImages(
-                Map.of(PlatformModel.WORKSPACES, goPin("10")),
+                Map.of(PlatformModel.WORKSPACES, goPin("10")), null,
                 releases(Map.of("workspace-daemon@10:docker/Dockerfile",
                         "ARG WORKSPACE_BASE=${BASE}\n"))))
                 .isInstanceOf(IllegalStateException.class)
@@ -2176,14 +2199,14 @@ class SeedPhasesTest {
     @Test
     void theGoWorkspacesServicePinsTheWorkspaceImageInGo() {
         assertThat(SeedPhases.WORKSPACE_IMAGE_CONSUMERS)
-                .containsExactly(PlatformModel.WORKSPACES, "projects", "system");
+                .containsExactly(PlatformModel.WORKSPACES, "system");
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
                 "package config\n\nconst WorkspaceImageVersion = \"2026.1206.233553\"\n"))
                 .isEqualTo("2026.1206.233553");
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES, null)).isNull();
-        assertThat(SeedPhases.workspaceImagePin("projects",
+        assertThat(SeedPhases.workspaceImagePin("system",
                 pom(SeedPhases.WORKSPACE_IMAGE_PIN, "7"))).isEqualTo("7");
-        assertThat(SeedPhases.workspaceImagePin("projects", "<project/>")).isNull();
+        assertThat(SeedPhases.workspaceImagePin("system", "<project/>")).isNull();
         assertThatThrownBy(() -> SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
                 pom(SeedPhases.WORKSPACE_IMAGE_PIN, "7")))
                 .isInstanceOf(IllegalStateException.class)

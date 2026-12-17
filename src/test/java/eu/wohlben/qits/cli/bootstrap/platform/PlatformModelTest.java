@@ -68,8 +68,8 @@ class PlatformModelTest {
         // as well as its component — spa-<x> and platform-spa-<x> — and the plane is gone from the
         // model keys, so the second arm went with it. A name that starts with neither lands under
         // services/, which is the default arm and is what an unknown name has always got.
-        assertThat(PlatformModel.repoPath("spa-projects"))
-                .isEqualTo("frontends/qits-projects-frontend");
+        assertThat(PlatformModel.repoPath("spa-idp"))
+                .isEqualTo("frontends/qits-idp-frontend");
         // Framework glue is a lib; the wrapper has no integrations/ directory.
         assertThat(PlatformModel.repoPath("integrations-angular"))
                 .isEqualTo("libs/qits-integrations-angular-jslib");
@@ -321,7 +321,8 @@ class PlatformModelTest {
         // The Go service since qits-3155; the Java one is read no more (qits-3299).
         expected.put("githost-goservice", "qits-githost-goservice");
         expected.put("observability", "qits-observability-service");
-        expected.put("projects", "qits-projects-service");
+        // The Go service since qits-3398; the Java one is retired and no part of the model.
+        expected.put("projects-goservice", "qits-projects-goservice");
         expected.put("stt", "qits-stt-service");
         // The Go service since qits-3354; the Java one is no part of the model.
         expected.put("workspaces-goservice", "qits-workspaces-goservice");
@@ -336,7 +337,6 @@ class PlatformModelTest {
         expected.put("system", "qits-system-service");
         // The frontends. Both model spellings collapse into one grammar: a client takes its
         // service's component and plane.
-        expected.put("spa-projects", "qits-projects-frontend");
         expected.put("spa-idp", "qits-idp-frontend");
         // The libraries and the image builds, renamed on 2026-08-30.
         expected.put("eventstream", "qits-eventstream-javalib");
@@ -500,7 +500,7 @@ class PlatformModelTest {
     @Test
     void everyDeployableIsAnOrdinaryServiceOfTheOneEnvironment() {
         assertThat(ESTATE.deploys()).containsExactlyInAnyOrder(
-                "observability", "idp", "stt", "projects",
+                "observability", "idp", "stt", "projects-goservice",
                 "workspaces-goservice", "events-goservice", "mirror", "artifacts-goservice",
                 "githost-goservice", "docs",
                 "containers", "ci", "orchestrator", "maintenance", "system",
@@ -576,7 +576,7 @@ class PlatformModelTest {
         // The registry is the Go service since qits-3560; the Java one left the seed, and the
         // train deploys it.
         assertThat(PlatformModel.CORE).containsExactlyInAnyOrder(
-                "mirror", "artifacts-goservice", "githost-goservice", "projects", "ci",
+                "mirror", "artifacts-goservice", "githost-goservice", "projects-goservice", "ci",
                 "containers", "deployments", "idp", "certificates-goservice", "events-goservice", "system",
                 "workspaces-goservice", "network-access", "gateway", "dns", "oci-postgresql");
         assertThat(PlatformModel.SEED_DEPLOY_ONLY)
@@ -605,7 +605,7 @@ class PlatformModelTest {
     @Test
     void theSeedDeployedAreTheCoreLessTheDeployerInTrainOrder() {
         assertThat(PlatformModel.SEED_DEPLOYED).containsExactly(
-                "idp", "certificates-goservice", "projects", "workspaces-goservice", "events-goservice", "dns", "mirror",
+                "idp", "certificates-goservice", "projects-goservice", "workspaces-goservice", "events-goservice", "dns", "mirror",
                 "githost-goservice", "containers", "ci", "system", "network-access",
                 "gateway", "artifacts-goservice");
         // The registry's seed deploy waits for host-join (qits-3273), and it is the last.
@@ -648,10 +648,8 @@ class PlatformModelTest {
         // The idp's login/register client landed on 2026-08-14, prebuilt-dist shape like the rest.
         assertThat(PlatformModel.seedUiPath("idp"))
                 .isEqualTo("service/src/main/webui/dist/qits-platform-spa-idp/browser");
-        // qits-projects joined the seed on 2026-08-21 and has had its client all along: its
-        // Dockerfile stops the build at a `test -f` on this path before the native compile.
-        assertThat(PlatformModel.seedUiPath("projects"))
-                .isEqualTo("service/src/main/webui/dist/qits-spa-projects/browser");
+        // The Java qits-projects had its client in the seed; the Go service (qits-3398) has none.
+        assertThat(PlatformModel.seedUiPath(PlatformModel.PROJECTS)).isEmpty();
         // No client, and empty is the answer that says so: a seed build must not be made to
         // require a bundle that does not exist. qits-containers serves machines and has no SPA at
         // all; qits-orchestrator is not in the seed. The services whose clients were retired with
@@ -674,13 +672,14 @@ class PlatformModelTest {
      */
     @Test
     void aSeedClientIsBuiltFromTheWebuiAboveItsBundle() {
-        assertThat(PlatformModel.seedWebuiPath("projects")).isEqualTo("service/src/main/webui");
-        assertThat(PlatformModel.seedBundlePath("projects"))
-                .isEqualTo("dist/qits-spa-projects/browser");
+        assertThat(PlatformModel.seedWebuiPath("idp")).isEqualTo("service/src/main/webui");
+        assertThat(PlatformModel.seedBundlePath("idp"))
+                .isEqualTo("dist/qits-platform-spa-idp/browser");
         assertThat(PlatformModel.seedWebuiPath("edge")).isEmpty();
         assertThat(PlatformModel.seedBundlePath("edge")).isEmpty();
-        // Two seed images carry a client since epic qits-3038 retired the rest.
-        assertThat(PlatformModel.seedClients()).containsExactly("projects", "idp");
+        // One seed image carries a client: epic qits-3038 retired the rest, and the Java
+        // qits-projects' left with it (qits-3398).
+        assertThat(PlatformModel.seedClients()).containsExactly("idp");
         assertThat(PlatformModel.seedUiPath(PlatformModel.WORKSPACES)).isEmpty();
     }
 
@@ -989,7 +988,7 @@ class PlatformModelTest {
      */
     @Test
     void theDependencyInventoryIsDeployedAfterEveryPeerItReads() {
-        deploysBefore(List.of("projects", "mirror", PlatformModel.ARTIFACTS, PlatformModel.GITHOST, "ci"),
+        deploysBefore(List.of(PlatformModel.PROJECTS, "mirror", PlatformModel.ARTIFACTS, PlatformModel.GITHOST, "ci"),
                 "maintenance",
                 "its scheduler reads those five");
         // NOT A SEED SERVICE, and that is the whole difference from the orchestrator's rollout:
@@ -1100,13 +1099,13 @@ class PlatformModelTest {
         // invalid_client nobody could explain.
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS.stream()
                 .map(app -> PlatformModel.wireAlias(app, "prod")).toList())
-                .containsExactly("prod-qits-projects", "prod-qits-ci", "prod-qits-containers",
+                .containsExactly("prod-qits-projects-goservice", "prod-qits-ci", "prod-qits-containers",
                         "prod-qits-deployments", "prod-qits-certificates-goservice", "prod-qits-system",
                         "prod-qits-workspaces-goservice", "prod-qits-githost-goservice",
                         "prod-qits-artifacts-goservice", "prod-qits-events-goservice");
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS.stream()
                 .map(app -> PlatformModel.wireAlias(app, "preprod")).toList())
-                .containsExactly("preprod-qits-projects", "preprod-qits-ci",
+                .containsExactly("preprod-qits-projects-goservice", "preprod-qits-ci",
                         "preprod-qits-containers", "preprod-qits-deployments",
                         "preprod-qits-certificates-goservice", "preprod-qits-system",
                         "preprod-qits-workspaces-goservice", "preprod-qits-githost-goservice",
@@ -1115,7 +1114,7 @@ class PlatformModelTest {
         // placeholder cannot be spelled with an environment name the template does not know yet.
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS.stream()
                 .map(PlatformModel::application).toList())
-                .containsExactly("qits-projects", "qits-ci", "qits-containers", "qits-deployments",
+                .containsExactly("qits-projects-goservice", "qits-ci", "qits-containers", "qits-deployments",
                         "qits-certificates-goservice", "qits-system", "qits-workspaces-goservice",
                         "qits-githost-goservice", "qits-artifacts-goservice",
                         "qits-events-goservice");
@@ -1199,7 +1198,7 @@ class PlatformModelTest {
         assertThat(ESTATE.carriesVersionIdentity("oci-workspace")).isTrue();
         // Pushed, and neither deployed nor pinned at a release: the SPA seed sources and the
         // editor image.
-        assertThat(ESTATE.carriesVersionIdentity("spa-projects")).isFalse();
+        assertThat(ESTATE.carriesVersionIdentity("spa-idp")).isFalse();
         assertThat(ESTATE.carriesVersionIdentity("oci-workspace-editor")).isFalse();
         // Replays since qits-3, so they stand at their release too: qits-workspace-oci pins the
         // step images' node-browser-base at a calver, and qits-ci pins qits-ci-daemon-protocol.
@@ -1253,7 +1252,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.reservedSlugs("dev", ESTATE.deploys())).isEqualTo("dev,"
                 + "access-mcp-service,agents,artifacts-goservice,certificates,certificates-goservice,ci,containers,deployments,dns,docs,edge,egress,egress-goservice,"
                 + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,mcp,mirror,network-access,"
-                + "observability,orchestrator,projects,public,registry,release,"
+                + "observability,orchestrator,projects,projects-goservice,public,registry,release,"
                 + "stt,system,toggles,workspaces,workspaces-goservice");
     }
 
@@ -1324,7 +1323,7 @@ class PlatformModelTest {
         assertThat(ESTATE.repos()).doesNotContainAnyElementsOf(
                 PlatformModel.READ_ONLY_REPOS);
         assertThat(PlatformModel.sourceNameOf("qits-landing-app")).isEqualTo("landing-app");
-        assertThat(PlatformModel.sourceNameOf("qits-projects-frontend")).isEqualTo("spa-projects");
+        assertThat(PlatformModel.sourceNameOf("qits-idp-frontend")).isEqualTo("spa-idp");
         assertThat(PlatformModel.sourceNameOf("nowhere-else")).isNull();
         assertThat(ESTATE.sourceRepos()).doesNotContain(PlatformModel.sourceNameOf("qits-nowhere"));
         assertThat(PlatformModel.repo("platform-access-monorepo")).isEqualTo("qits-platform-access-monorepo");

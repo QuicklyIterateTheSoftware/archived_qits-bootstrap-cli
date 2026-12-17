@@ -92,6 +92,141 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
+            "operationId": "createProject"
+          },
+          "qits-trigger": {
+            "app": "qits-bootstrap-cli",
+            "command": "qits-bootstrap bootstrap: qits-project",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "qits-bootstrap bootstrap: qits-project: createProject",
+      "key": "b3eeaf65",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no qits project exists",
+          "params": {
+            "dnsDomain": "qits.example.test",
+            "dnsValue": "node.example.test"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "description": "The qits repositories themselves, created by the bootstrap.",
+            "dns": {
+              "domain": "qits.example.test",
+              "type": "CNAME",
+              "value": "node.example.test"
+            },
+            "name": "qits",
+            "slug": "qits"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.dns.domain": {
+              "dataType": "STRING",
+              "expression": "${dnsDomain}",
+              "type": "ProviderState"
+            },
+            "$.dns.value": {
+              "dataType": "STRING",
+              "expression": "${dnsValue}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "content-type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.dns.domain": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.dns.value": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/projects/api/projects"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "project": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "slug": "qits"
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.project.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.project.slug": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
             "operationId": "listProjects"
           },
           "qits-trigger": {

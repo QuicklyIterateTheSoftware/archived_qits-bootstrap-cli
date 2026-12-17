@@ -310,10 +310,11 @@ public class PipelinePhases {
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.GITHOST, env)
                             + " (the git host, on qits-net)",
                     boot.githost::health);
-            // THE PROJECTS, waited for beside the git host. Its readiness is its three databases,
-            // which is what qits-project needs to ask it for the qits project — the project every
-            // (storage id, name) pair is then registered under at the git host's registry.
-            boot.awaitHealth(ctx, env + "-qits-projects (the projects, on qits-net)",
+            // THE PROJECTS, waited for beside the git host. Its readiness is its two databases,
+            // which is what qits-project needs to find or create the qits project — the project
+            // every (storage id, name) pair is then registered under at the git host's registry.
+            boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.PROJECTS, env)
+                            + " (the projects, on qits-net)",
                     boot.projects::health);
             boot.awaitHealth(ctx, env + "-qits-ci (on qits-net)", boot.ci::health);
             boot.awaitHealth(ctx, PlatformModel.wireAlias("deployments", env) + " (on qits-net)",
@@ -1241,7 +1242,7 @@ public class PipelinePhases {
                 if (response.status() == 403) {
                     throw new IllegalStateException("create of " + repo + " at /git/" + id
                             + " was refused: the git host serves its storage scheme only to "
-                            + "qits-projects' client now, and the git host's registry holds no "
+                            + "its storage client now, and the git host's registry holds no "
                             + "repository named " + repo + " under project " + projectSlug
                             + ". Add it through the platform, or unwrap and bootstrap again.");
                 }
@@ -2762,15 +2763,6 @@ public class PipelinePhases {
 
     // --- what the platform's applications are called ----------------------------------------------
 
-    /**
-     * The application that owns the projects — a SEED service since 2026-08-21, which is what
-     * lets {@code git-repos} give every repository its public address before the first push: the
-     * {@code qits} project exists to register it under. Spelled here because two phases name the
-     * same service for two different reasons: the seed one's self-seed is released by
-     * {@code qits-project}, and its own deployment is where the successor takes the projects over.
-     */
-    public static final String PROJECTS = "projects";
-
     // --- the platform's own door, before the target dials it -------------------------------------
 
     /**
@@ -4182,43 +4174,48 @@ public class PipelinePhases {
      * Nothing this run seeds has a public address until there is a project to hold it: the clone url
      * is {@code /git/<projectId>/<repoName>} and the id in it is this project's.
      * <p>
-     * <b>The project is qits-projects' OWN to create, and this phase releases it rather than making
-     * one.</b> Two seeds of one project are two projects with one name, so the service's startup
-     * self-seed is the single writer — it mints the id, names the project after the wrapper and
-     * creates the wrapper's own origin on the git host.
+     * <b>This phase creates the project when qits-projects holds none of that name</b> (qits-3398).
+     * The Java qits-projects created it itself at its first start; the Go service has no such
+     * self-seed, so the bootstrap asks its API, with its own bearer ({@code qits:system}). The
+     * service mints the id, creates the wrapper repository ({@code qits-qits}) at the git host in
+     * the same call and announces {@code ProjectCreated}. A rerun, or a platform whose projects
+     * already hold it, finds it in the listing and creates nothing.
      * <p>
-     * <b>The seed service starts with that self-seed HELD, and the reason is a race with no other
-     * cure.</b> Creating the wrapper origin needs a bearer for the git host, and the idp is a seed
-     * service starting in the same second. A self-seed that fired first would fail, roll its own
-     * transaction back — project row included — and not try again until the container restarted. So
-     * the stack file spells {@code QITS_STARTUP_SEED_ENABLED=false}, this phase turns it on once
-     * {@code seed-health} has watched the idp answer, and the wait below is then a wait on work
-     * that can succeed.
+     * <b>The service requires a dns record for every new project.</b> This one says that the
+     * project's domain, {@code qits.<domain>}, is a CNAME of {@code node.<domain>}: every public
+     * name of this platform resolves to the node ({@link PublicIp}).
      * <p>
-     * <b>Only the seed service is ever released.</b> On a platform whose qits-projects is deployed,
-     * there is no seed service to update and the project already exists — the phase is then the wait
-     * alone, which is what a rerun costs.
-     * <p>
-     * <b>It creates the project and NOT the catalogue.</b> The seed's other switch
-     * ({@code QITS_STARTUP_SEED_RECONCILE_REPOSITORIES=false}, see the stack file) keeps the wrapper
-     * reconcile out of the seed window: under the 2026-08-21 ruling no storage id is a name, so a
-     * reconcile against a platform whose repositories do not exist yet would mirror all of them in
-     * from the org. This run creates them, and the reconcile first runs on the DEPLOYED container,
-     * where every entry matches a row by alias.
+     * <b>The wrapper is the git host's greenfield one</b>: its main holds the project template, not
+     * the wrapper checkout this run reads. {@code git-repos} registers every other repository.
      */
     public Phase qitsProject() {
         return new Phase("qits-project", "the '" + PlatformModel.PROJECT
-                + "' project qits-projects seeds itself", ctx -> {
+                + "' project in qits-projects", ctx -> {
             boot.awaitHealth(ctx, "qits-projects at " + boot.projects.base(),
                     boot.projects::health);
-            releaseSelfSeed(ctx);
-            QitsProject project = Waiter.await(ctx, "the '" + PlatformModel.PROJECT
-                            + "' project in " + boot.projects.base(),
-                    boot.config.healthTimeout(), boot.config.pollInterval(),
-                    () -> qitsProject(boot.projects.projects())
-                            .map(found -> Waiter.Poll.done(found, found.id()))
-                            .orElseGet(() -> Waiter.Poll.pending(
-                                    "the self-seed has not created it yet")));
+            // A listing that failed is no empty platform: creating on it could make a second
+            // project of the name.
+            Http.Response listing = boot.projects.projects();
+            if (!listing.ok()) {
+                throw new IllegalStateException("listing the projects at " + boot.projects.base()
+                        + " answered " + listing.describe());
+            }
+            Optional<QitsProject> found = qitsProject(listing);
+            QitsProject project;
+            if (found.isPresent()) {
+                project = found.get();
+                ctx.log("  qits-projects already holds the '" + PlatformModel.PROJECT + "' project");
+            } else {
+                String domain = boot.config.requiredDomain();
+                ctx.status("creating the '" + PlatformModel.PROJECT + "' project");
+                Http.Response created = boot.projects.createProject(PlatformModel.PROJECT,
+                        PlatformModel.PROJECT, PROJECT_DESCRIPTION,
+                        projectDnsDomain(domain), PROJECT_DNS_TYPE, projectDnsValue(domain));
+                project = createdProject(created).orElseThrow(() -> new IllegalStateException(
+                        "creating the '" + PlatformModel.PROJECT + "' project in "
+                                + boot.projects.base() + " answered " + created.describe()));
+                ctx.log("  created the '" + PlatformModel.PROJECT + "' project and its wrapper");
+            }
             // THE SLUG BESIDE THE ID: the git host's registry resolves a name under the slug
             // (git-repos), while every clone url and event this run writes keeps the id.
             boot.state.projectId = project.id();
@@ -4229,31 +4226,38 @@ public class PipelinePhases {
         });
     }
 
-    /** The key the seed stack holds qits-projects' startup self-seed with. */
-    static final String SELF_SEED_ENABLED = "QITS_STARTUP_SEED_ENABLED";
+    /** The description the bootstrap gives the project it creates. */
+    static final String PROJECT_DESCRIPTION =
+            "The qits repositories themselves, created by the bootstrap.";
+
+    /** The type of the project's dns record: an alias of the node's name. */
+    static final String PROJECT_DNS_TYPE = "CNAME";
+
+    /** The project's domain: {@code qits.<domain>}. */
+    static String projectDnsDomain(String domain) {
+        return PlatformModel.PROJECT + "." + domain;
+    }
+
+    /** What the project's domain is an alias of: {@code node.<domain>}, the node's own name. */
+    static String projectDnsValue(String domain) {
+        return "node." + domain;
+    }
 
     /**
-     * Turns the seed qits-projects' self-seed on, or says why there was nothing to turn on.
-     * <p>
-     * The seed SERVICE only: a deployed qits-projects was started by the deployer from settings
-     * that spell no such key, so its self-seed has been on since it booted and the project is
-     * already there. The stack-qualified name is asked first and the bare alias second because the
-     * deployer names its own service after the bare alias once it has taken the application over.
+     * The project a create answer names, or none when the create failed. Kept static and pure so
+     * the shape of qits-projects' answer is provable without one.
      */
-    private void releaseSelfSeed(PhaseContext ctx) {
-        String alias = PlatformModel.wireAlias(PROJECTS, boot.config.envName());
-        List<String> services = boot.docker.serviceNames();
-        String service = Docker.stackService(Docker.STACK, alias);
-        if (!services.contains(service)) {
-            ctx.log("  no seed " + service + " — qits-projects is the deployer's, and its self-seed "
-                    + "has been on since it booted");
-            return;
+    static Optional<QitsProject> createdProject(Http.Response answer) {
+        if (!answer.ok()) {
+            return Optional.empty();
         }
-        ctx.log("  releasing the self-seed on " + service + ": the idp answers now, so the wrapper "
-                + "origin it creates can be authorised");
-        Boot.must(boot.docker.serviceEnvAdd(service, List.of(SELF_SEED_ENABLED + "=true"),
-                        Duration.ofMinutes(10), ctx::log),
-                "releasing the self-seed on " + service + " failed");
+        JsonNode project = Json.parse(answer.body()).path("project");
+        String id = Json.text(project, "id");
+        if (id.isBlank()) {
+            return Optional.empty();
+        }
+        String slug = Json.text(project, "slug");
+        return Optional.of(new QitsProject(id, slug.isBlank() ? PlatformModel.PROJECT : slug));
     }
 
     /**
@@ -4536,7 +4540,7 @@ public class PipelinePhases {
             report.add("           and the second is the repository's name. That pair is the only "
                     + "clone url there is:");
             report.add("           /git/<repoId> is the storage scheme, and the git host serves it "
-                    + "to qits-projects alone.");
+                    + "to its storage client alone.");
             report.add("           EVERY method needs a bearer here, reads included — as on the "
                     + "two registry names");
             report.add("           since the flip. Mint one and clone with it:");

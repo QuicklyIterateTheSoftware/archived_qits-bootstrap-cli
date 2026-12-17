@@ -123,23 +123,19 @@ public final class BootstrapPlan {
             // repository. It has no client bundle to place: the service serves machines and there
             // is no SPA to stand in for.
             phases.add(seed.seedImage("containers"));
-            // THE PROJECTS' OWNER: its reactor resolves qits-eventstream,
-            // qits-auth-core and the qits-containers client out of the file repository. It has a
-            // client, so the seed builds it where its Dockerfile's `test -f` looks — see
-            // PlatformModel.seedUiPath.
-            // ITS TWO DAEMONS' WIRE CONTRACTS, on qits-ci's terms (qits-889): qits-projects
-            // compiles against qits-projects-daemon-protocol and qits-workspace-daemon-protocol at
-            // the versions its root pom pins, built from those release tags. qits-system compiles
-            // against the workspace daemon's contract too, at its own pin, so that one phase seeds
-            // both consumers' versions, here before the first of them. The Go workspaces service
-            // (qits-3354) compiles against no jar: it reads the daemon's golden masters as a Go
-            // module, which its own seed image copies in.
-            phases.add(seed.protocolSeed("projects", "projects-daemon",
-                    "qits-projects-daemon-protocol", "qits.projects-daemon-protocol.version"));
-            phases.add(seed.protocolSeed(List.of("projects", "system"),
+            // THE PROJECTS' OWNER, the Go service since qits-3398: a Go build, like the git
+            // host's. Its platform libraries come from their release trees, its golden-masters
+            // modules from the providers' golden-masters/, the rest from proxy.golang.org. It
+            // compiles against no daemon contract jar and serves no client.
+            phases.add(seed.seedImage(PlatformModel.PROJECTS));
+            // THE WORKSPACE DAEMON'S WIRE CONTRACT, on qits-ci's terms (qits-889): qits-system
+            // compiles against qits-workspace-daemon-protocol at the version its root pom pins,
+            // built from that release tag. The Java qits-projects compiled against it too, and
+            // against qits-projects-daemon-protocol; the Go services (qits-3354, qits-3398)
+            // compile against no jar.
+            phases.add(seed.protocolSeed("system",
                     "workspace-daemon", "qits-workspace-daemon-protocol",
                     "qits.workspace-daemon-protocol.version"));
-            phases.add(seed.seedImage("projects"));
             // THE TARGETS' OWNER, a seed service since qits-1547 because every CI run is a lease on
             // one of its targets. Its reactor resolves qits-eventstream, qits-db-core and
             // qits-auth-core out of the file repository, and the runner's wire contract, which the

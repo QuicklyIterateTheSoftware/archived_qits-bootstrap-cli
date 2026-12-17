@@ -606,9 +606,11 @@ public interface BootstrapConfig {
      * It is dialled from {@code seed-health} on, because qits-projects is a seed service: the
      * {@code qits} project has to exist before this run registers the first repository under it,
      * not after that service's own deployment fourteen phases later.
+     * <p>
+     * The Go service since qits-3398: {@code <env>-qits-projects-goservice}.
      */
     default String projectsUrl() {
-        return "http://" + envName() + "-qits-projects:8080";
+        return "http://" + PlatformModel.wireAlias(PlatformModel.PROJECTS, envName()) + ":8080";
     }
 
     /**
