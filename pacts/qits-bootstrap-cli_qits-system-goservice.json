@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "greenlightTarget"
           },
           "qits-trigger": {
@@ -48,7 +48,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listTargets"
           },
           "qits-trigger": {
@@ -166,7 +166,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "createTarget"
           },
           "qits-trigger": {
@@ -273,7 +273,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "listTargets"
           },
           "qits-trigger": {
@@ -391,7 +391,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-system-service",
+            "app": "qits-system-goservice",
             "operationId": "rotateTargetRegistrationToken"
           },
           "qits-trigger": {
@@ -481,6 +481,6 @@
     "plugins": []
   },
   "provider": {
-    "name": "qits-system-service"
+    "name": "qits-system-goservice"
   }
 }

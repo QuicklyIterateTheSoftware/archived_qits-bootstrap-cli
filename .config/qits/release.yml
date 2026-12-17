@@ -16,6 +16,6 @@ contracts:
     qits-idp-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
     qits-artifacts-goservice: { packages: [maven] }
-    qits-system-service: { packages: [maven] }
+    qits-system-goservice: { packages: [maven] }
     qits-containers-service: { packages: [maven] }
 
