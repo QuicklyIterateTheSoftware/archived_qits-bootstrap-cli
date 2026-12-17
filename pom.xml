@@ -58,7 +58,7 @@
              (qits-1149). One pin per provider that publishes golden masters; qits-maintenance
              bumps them, and a changed answer the bootstrap cannot read goes red here before it
              ships. Do not hand-edit them to chase a release. -->
-        <qits.projects-golden-masters.version>2026.1209.200940</qits.projects-golden-masters.version>
+        <qits.projects-goservice-golden-masters.version>2026.1216.163203</qits.projects-goservice-golden-masters.version>
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <qits.ci-golden-masters.version>2026.1210.142431</qits.ci-golden-masters.version>
         <qits.deployments-golden-masters.version>2026.1211.125436</qits.deployments-golden-masters.version>
@@ -236,8 +236,8 @@
         <dependency>
             <!-- Recordings a test reads, never code: test scope only. -->
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-projects-golden-masters</artifactId>
-            <version>${qits.projects-golden-masters.version}</version>
+            <artifactId>qits-projects-goservice-golden-masters</artifactId>
+            <version>${qits.projects-goservice-golden-masters.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

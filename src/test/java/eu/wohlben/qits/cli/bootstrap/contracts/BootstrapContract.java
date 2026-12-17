@@ -94,7 +94,7 @@ final class BootstrapContract {
         }
     }
 
-    static final Provider PROJECTS = new Provider("qits-projects-service", "qits-projects");
+    static final Provider PROJECTS = new Provider("qits-projects-goservice", "qits-projects");
     static final Provider EVENTS = new Provider("qits-events-service", "qits-events");
     static final Provider CI = new Provider("qits-ci-service", "qits-ci");
     static final Provider DEPLOYMENTS = new Provider("qits-deployments-service", "qits-deployments");

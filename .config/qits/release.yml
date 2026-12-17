@@ -9,7 +9,7 @@ archetype: cli
 contracts:
   application: qits-bootstrap-cli
   pacts:
-    qits-projects-service: { packages: [maven] }
+    qits-projects-goservice: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-ci-service: { packages: [maven] }
     qits-deployments-service: { packages: [maven] }
