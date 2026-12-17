@@ -16,7 +16,7 @@ import java.util.List;
  * only this run knows — a domain, a password it generated, the port it was told, the ACME account.
  * <p>
  * <b>Only what applies is stated.</b> {@code QITS_PORT} names only when the port is not the
- * images' default of 8080, the daemon override only when this run built one, the DNS token
+ * images' default of 8080, the DNS token
  * (qits-egress's route secret) and qits-dns's node address beside it only when there is a token,
  * the additional certificate names only when there are any. A key a run has
  * nothing to say about is left unwritten rather than written empty.
@@ -62,7 +62,7 @@ public final class DeploymentSettings {
     /** What this run knows that the settings are made of. */
     public record Inputs(String envName, String domain, int port, boolean acmeEnabled,
             String acmeMode, String acmeEmail, String hetznerToken, String nodeAddress,
-            List<String> extraSans, String postgresPassword, String pushToken, String daemonSha) {
+            List<String> extraSans, String postgresPassword, String pushToken) {
     }
 
     /**
@@ -127,15 +127,7 @@ public final class DeploymentSettings {
         // and until then the zone keeps those two.
         settings.add(plain(PlatformModel.application("dns"), "QITS_DNS_ZONE_MODE", "write"));
 
-        String ci = PlatformModel.application("ci");
-        // THE DAEMON EVERY STEP CONTAINER DOWNLOADS, as the override: a freshly bootstrapped
-        // platform has released no daemon, and its only binary is the digest this run uploaded and
-        // named nothing else — while qits-ci's ordinary answer is the version its protocol jar
-        // pins, which no store here holds. Deleting this row once a released daemon's version is
-        // pinned hands the decision back to the pin.
-        if (present(in.daemonSha())) {
-            settings.add(plain(ci, "QITS_CI_DAEMON_VERSION_OVERRIDE", in.daemonSha()));
-        }
+        // No qits-ci row (qits-4058): its QITS_CI_DAEMON_VERSION_OVERRIDE went with it.
         // THE REGISTRY COPIES NOTHING FROM THE JAVA ONE (qits-3560). Unset, the Go registry asks
         // the Java qits-artifacts for every miss and before every release publish, and fails a
         // publish it cannot check. On a fresh platform the Java store is empty or not deployed, so

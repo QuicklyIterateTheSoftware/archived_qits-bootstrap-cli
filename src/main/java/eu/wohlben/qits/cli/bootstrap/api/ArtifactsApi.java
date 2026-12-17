@@ -178,7 +178,8 @@ public class ArtifactsApi {
     }
 
     /**
-     * <b>The cold-start publish of the ci-daemon binary, and the one publish this class makes.</b>
+     * <b>The cold-start publish of the qits binaries, and the one publish this class makes.</b>
+     * It published the qits-ci-daemon binary too until qits-ci left the seed (qits-4058).
      * <p>
      * It presents the credential it is GIVEN rather than the one the reads use, and the difference
      * is the whole of the "only CI may publish" ruling (2026-09-13): the store's anonymous

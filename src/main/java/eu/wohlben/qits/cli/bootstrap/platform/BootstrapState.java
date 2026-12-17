@@ -11,7 +11,9 @@ import java.util.Optional;
 
 /**
  * {@code .qits-bootstrap.env}: what a previous bootstrap generated and this one must not change —
- * the ci-daemon digest, the bootstrap's own idp client secret, the postgres passwords.
+ * the bootstrap's own idp client secret, the postgres passwords. An older file may still hold a
+ * {@code DAEMON_SHA} line, the qits-ci-daemon digest; nothing reads it since qits-ci left the seed
+ * (qits-4058), and the merge keeps it.
  * <p>
  * It is read before anything needs it, so a full rerun keeps what it issued last time. Regenerating
  * the bootstrap's secret would leave this program unable to authenticate to the idp it seeded.
@@ -158,10 +160,6 @@ public class BootstrapState {
         put(REPO_ID_PREFIX + PlatformModel.clientKey(repo), storageId);
     }
 
-    public Optional<String> daemonSha() {
-        return Optional.ofNullable(values.get("DAEMON_SHA")).filter(s -> !s.isBlank());
-    }
-
     /** What a previous run minted, if it minted one. */
     public Optional<String> registerToken() {
         return value(REGISTER_TOKEN_KEY);
@@ -197,16 +195,13 @@ public class BootstrapState {
     }
 
     /**
-     * Writes the digest and the bootstrap's own client secret, keeping every other key the file
-     * holds.
+     * Writes the bootstrap's own client secret, keeping every other key the file holds.
      * <p>
      * ONE secret, where this used to take a map of them. The seed services' secrets are the idp's
      * to issue and qits-deployments' registry's to keep; the only credential that has nowhere else
      * to live is the one this program authenticates to the idp with.
      */
-    public void write(String daemonSha, String bootstrapClientId, String bootstrapSecret)
-            throws IOException {
-        values.put("DAEMON_SHA", daemonSha == null ? "" : daemonSha);
+    public void write(String bootstrapClientId, String bootstrapSecret) throws IOException {
         // The client id is the caller's, not a list this class holds its own copy of: it is a wire
         // alias and so follows the environment name, which only the run knows.
         values.put("IDP_SECRET_" + PlatformModel.clientKey(bootstrapClientId),

@@ -71,7 +71,7 @@ class BootOrderEstateTest {
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice", "mirror",
-                "artifacts-goservice", "githost-goservice", "docs", "containers", "ci", "orchestrator", "maintenance-goservice",
+                "artifacts-goservice", "githost-goservice", "docs", "containers", "orchestrator", "maintenance-goservice",
                 "system", "deployments", "certificates-goservice", "network-access",
                 // The direct-access chain's three, under their model names (qits-3256,
                 // qits-3259, qits-3262).
@@ -107,7 +107,7 @@ class BootOrderEstateTest {
                 "spa-ui-components", "integrations-angular",
                 "integrations-quarkus", "eventstream", "containers-driver", "oci-workspace",
                 "workspace-daemon", "system-runner-daemon", "projects-daemon",
-                "registries", "userflows", "coding-agents", "runner", "ci-daemon", "oci",
+                "registries", "userflows", "coding-agents", "runner", "oci",
                 // The Go githost's go.mod pins both at a release (qits-3155).
                 "integrations-golib", "eventstream-golib",
                 // The Go workspaces service's go.mod pins it at a release (qits-3354).
@@ -152,24 +152,22 @@ class BootOrderEstateTest {
             pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "mirror"), pair("idp", "artifacts-goservice"),
             pair("idp", "githost-goservice"), pair("idp", "docs"), pair("idp", "containers"),
-            pair("idp", "ci"), pair("idp", "orchestrator"), pair("idp", "maintenance-goservice"),
+            pair("idp", "orchestrator"), pair("idp", "maintenance-goservice"),
             pair("idp", "system"), pair("idp", "deployments"),
             pair("idp", "certificates-goservice"),
-            // mirror, artifacts, githost, ci
-            pair("mirror", "artifacts-goservice"), pair("mirror", "githost-goservice"), pair("mirror", "ci"),
-            pair("artifacts-goservice", "githost-goservice"), pair("artifacts-goservice", "ci"), pair("githost-goservice", "ci"),
-            pair("containers", "ci"),
+            // mirror, artifacts, githost (qits-ci left the train with qits-4058)
+            pair("mirror", "artifacts-goservice"), pair("mirror", "githost-goservice"),
+            pair("artifacts-goservice", "githost-goservice"),
             pair("artifacts-goservice", "docs"),
-            // artifacts, containers, ci, orchestrator
+            // artifacts, containers, orchestrator
             pair("artifacts-goservice", "containers"), pair("artifacts-goservice", "orchestrator"),
-            pair("containers", "orchestrator"), pair("ci", "orchestrator"),
-            // projects, mirror, artifacts, githost, ci, maintenance — each before maintenance
+            pair("containers", "orchestrator"),
+            // projects, mirror, artifacts, githost, maintenance — each before maintenance
             pair("projects-goservice", "maintenance-goservice"), pair("mirror", "maintenance-goservice"),
             pair("artifacts-goservice", "maintenance-goservice"), pair("githost-goservice", "maintenance-goservice"),
-            pair("ci", "maintenance-goservice"),
-            // containers, ci, orchestrator, maintenance, system
+            // containers, orchestrator, maintenance, system
             pair("containers", "maintenance-goservice"), pair("orchestrator", "maintenance-goservice"),
-            pair("containers", "system"), pair("ci", "system"),
+            pair("containers", "system"),
             pair("orchestrator", "system"), pair("maintenance-goservice", "system"));
 
     /** Pairs the current tests assert that the derived order does not keep, each with why. */

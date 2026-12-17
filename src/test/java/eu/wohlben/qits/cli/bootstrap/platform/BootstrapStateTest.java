@@ -61,7 +61,8 @@ class BootstrapStateTest {
 
         BootstrapState reread = new BootstrapState(file);
         reread.read();
-        assertThat(reread.daemonSha()).contains("8d0f1a2b3c4d5e6f");
+        // An old file's qits-ci-daemon digest is kept, though nothing reads it (qits-4058).
+        assertThat(reread.value("DAEMON_SHA")).contains("8d0f1a2b3c4d5e6f");
         assertThat(reread.bootstrapSecret("qits-ci")).contains("aaa");
         assertThat(reread.repositoryId("qits-ci")).contains("qits-ci");
         assertThat(reread.repositoryId("qits-events")).contains("qits-events");
@@ -79,7 +80,6 @@ class BootstrapStateTest {
         BootstrapState state = new BootstrapState(file);
         state.read();
 
-        assertThat(state.daemonSha()).contains("8d0f1a2b3c4d5e6f");
         assertThat(state.bootstrapSecret("qits-ci")).contains("aaa");
         assertThat(state.bootstrapSecret("qits-cd")).contains("bbb");
         assertThat(state.bootstrapSecret("qits-gateway")).isEmpty();
@@ -91,7 +91,6 @@ class BootstrapStateTest {
         state.read();
 
         assertThat(state.exists()).isFalse();
-        assertThat(state.daemonSha()).isEmpty();
         assertThat(state.bootstrapSecret("qits-ci")).isEmpty();
     }
 
@@ -104,10 +103,10 @@ class BootstrapStateTest {
     void writesTheOneClientSecretTheRunResolved() throws Exception {
         Path file = temp.resolve(BootstrapState.FILE_NAME);
 
-        new BootstrapState(file).write("digest", "prod-qits-bootstrap", "one");
+        new BootstrapState(file).write("prod-qits-bootstrap", "one");
 
         String text = Files.readString(file);
-        assertThat(text).contains("DAEMON_SHA=digest");
+        assertThat(text).doesNotContain("DAEMON_SHA");
         assertThat(text).contains("IDP_SECRET_PROD_QITS_BOOTSTRAP=one");
     }
 
@@ -124,7 +123,7 @@ class BootstrapStateTest {
                 IDP_SECRET_PROD_QITS_BOOTSTRAP=old-bootstrap
                 """);
 
-        new BootstrapState(file).write("digest", "prod-qits-bootstrap", "kept");
+        new BootstrapState(file).write("prod-qits-bootstrap", "kept");
 
         String text = Files.readString(file);
         assertThat(text).contains("IDP_SECRET_PROD_QITS_CI=old-ci");
@@ -162,7 +161,7 @@ class BootstrapStateTest {
         postgres.put("PG_DEPLOYMENTS_PASSWORD", "cccc3333dddd4444");
         postgres.write();
 
-        new BootstrapState(file).write("digest", "prod-qits-bootstrap", "one");
+        new BootstrapState(file).write("prod-qits-bootstrap", "one");
 
         BootstrapState afterSecrets = new BootstrapState(file);
         afterSecrets.read();
@@ -170,7 +169,7 @@ class BootstrapStateTest {
         assertThat(afterSecrets.value("PG_DEPLOYMENTS_PASSWORD")).contains("cccc3333dddd4444");
         assertThat(afterSecrets.bootstrapSecret("prod-qits-bootstrap")).contains("one");
 
-        // And the other way: a later postgres write keeps the digest and the secrets.
+        // And the other way: a later postgres write keeps the secrets.
         BootstrapState again = new BootstrapState(file);
         again.read();
         again.put("PG_SUPERUSER_PASSWORD", "eeee5555ffff6666");
@@ -178,7 +177,6 @@ class BootstrapStateTest {
 
         BootstrapState last = new BootstrapState(file);
         last.read();
-        assertThat(last.daemonSha()).contains("digest");
         assertThat(last.bootstrapSecret("prod-qits-bootstrap")).contains("one");
         assertThat(last.value("PG_SUPERUSER_PASSWORD")).contains("eeee5555ffff6666");
     }
@@ -197,7 +195,7 @@ class BootstrapStateTest {
         first.put(BootstrapState.REGISTER_TOKEN_KEY, "rt-0123456789");
         first.write();
 
-        new BootstrapState(file).write("digest", "prod-qits-bootstrap", "one");
+        new BootstrapState(file).write("prod-qits-bootstrap", "one");
 
         BootstrapState rerun = new BootstrapState(file);
         rerun.read();
@@ -209,12 +207,11 @@ class BootstrapStateTest {
     void aWrittenFileReadsBackTheSame() throws Exception {
         Path file = temp.resolve(BootstrapState.FILE_NAME);
         String client = PlatformModel.bootstrapClientId("prod");
-        new BootstrapState(file).write("abc", client, "secret-" + client);
+        new BootstrapState(file).write(client, "secret-" + client);
 
         BootstrapState reread = new BootstrapState(file);
         reread.read();
 
-        assertThat(reread.daemonSha()).contains("abc");
         assertThat(reread.bootstrapSecret(client)).contains("secret-" + client);
     }
 }

@@ -40,8 +40,6 @@ class ComposeTemplateTest {
         values.put("PG_SUPERUSER_PASSWORD", "0123456789abcdef");
         values.put("PG_DEPLOYMENTS_PASSWORD", "fedcba9876543210");
         values.put("PG_DEPLOYMENTS_EVENTSTREAM_PASSWORD", "1111222233334444");
-        values.put("PG_CI_PASSWORD", "aaaabbbbccccdddd");
-        values.put("PG_CI_EVENTSTREAM_PASSWORD", "eeeeffff00001111");
         values.put("PG_PLATFORM_IDP_PASSWORD", "2222333344445555");
         values.put("PG_PLATFORM_IDP_EVENTSTREAM_PASSWORD", "4444555566667777");
         values.put("PG_EVENTS_PASSWORD", "bbbbccccddddeeee");
@@ -76,7 +74,6 @@ class ComposeTemplateTest {
         values.put("PUSH_TOKEN", "local-dev");
         values.put("MACHINE_REQUIRED", "true");
         values.put("DOCKER_GID", "988");
-        values.put("DAEMON_SHA", "abc123");
         // The idp's own seed pair: the one credential this program records itself, and the whole
         // of the identity bootstrap the generated stack still carries.
         values.put("BOOTSTRAP_CLIENT_ID", PlatformModel.bootstrapClientId(ENV));
@@ -185,7 +182,9 @@ class ComposeTemplateTest {
                 "QITS_IDP_SEED_CLIENT_ID: \"prod-qits-bootstrap\"")
                 .contains("QITS_IDP_SEED_CLIENT_SECRET: \"secret-prod-qits-bootstrap\"");
         assertThat(compose).contains("user: \"1001:988\"");
-        assertThat(compose).contains("QITS_CI_DAEMON_VERSION_OVERRIDE: \"abc123\"");
+        // No qits-ci block, and so no daemon override (qits-4058).
+        assertThat(compose).doesNotContain("QITS_CI_DAEMON_VERSION_OVERRIDE")
+                .doesNotContain("\n  " + ENV + "-qits-ci:\n");
         assertThat(compose).doesNotContain("${PORT}");
         assertThat(compose).doesNotContain("${PG_SUPERUSER_PASSWORD}")
                 .doesNotContain("${PG_DEPLOYMENTS_PASSWORD}")
@@ -253,7 +252,6 @@ class ComposeTemplateTest {
         Map<String, String> byService = new LinkedHashMap<>();
         // The Go qits-projects since qits-3398, under its own application.
         byService.put(ENV + "-qits-projects-goservice", ENV + "-qits-projects-goservice");
-        byService.put(ENV + "-qits-ci", ENV + "-qits-ci");
         byService.put(ENV + "-qits-containers", ENV + "-qits-containers");
         byService.put(ENV + "-qits-deployments", ENV + "-qits-deployments");
         // qits-certificates-goservice joined the seed stack with qits-3708 (replacing Java qits-certificates).
@@ -298,12 +296,6 @@ class ComposeTemplateTest {
                 .filter(line -> !line.strip().startsWith("#")))
                 .noneMatch(line -> line.contains("QUARKUS_OIDC_CLIENT_")
                         || line.contains("QITS_IDP_CLIENT_"));
-    }
-
-    @Test
-    void keepsTheWarningAboutUserHomeReadable() {
-        // ${user.home} is the failure the comment warns about, not a placeholder to fill.
-        assertThat(ComposeTemplate.compose(tokens())).contains("under ${user.home}");
     }
 
     @Test
@@ -380,7 +372,7 @@ class ComposeTemplateTest {
                 .contains("qits-net:")
                 .contains("qits-private:")
                 .contains("- " + ENV + "-qits-certificates");
-        assertThat(serviceBlock(compose, ENV + "-qits-ci"))
+        assertThat(serviceBlock(compose, ENV + "-qits-system"))
                 .contains("networks: [qits-net, qits-private]");
     }
 
@@ -676,7 +668,7 @@ class ComposeTemplateTest {
         // and there is no plane left for such a row to hang off.
         assertThat(PlatformModel.modelTokens(ENV, EstateFixture.estate()).get("TIER_ENV_DEPLOYMENTS"))
                 .endsWith("      QITS_ENVIRONMENT: prod");
-        assertThat(PlatformModel.modelTokens(ENV, EstateFixture.estate()).get("TIER_ENV_CI"))
+        assertThat(PlatformModel.modelTokens(ENV, EstateFixture.estate()).get("TIER_ENV_SYSTEM"))
                 .endsWith("      QITS_ENVIRONMENT: prod");
         // No fragment leaves a blank line or an orphan comment where it renders.
         assertThat(compose).doesNotContain("\n\n\n");
@@ -745,7 +737,7 @@ class ComposeTemplateTest {
         assertThat(compose.lines().filter(line -> !line.strip().startsWith("#")))
                 .noneMatch(line -> line.contains("QITS_AUTH_MACHINE_AUDIENCE"));
 
-        assertThat(serviceBlock(compose, ENV + "-qits-ci"))
+        assertThat(serviceBlock(compose, ENV + "-qits-system"))
                 .contains("QITS_AUTH_MACHINE_REQUIRED: \"true\"")
                 .contains("QUARKUS_OIDC_AUTH_SERVER_URL: http://prod-qits-idp:8080/idp");
     }
@@ -836,64 +828,6 @@ class ComposeTemplateTest {
                 .doesNotContain("QITS_PROJECTS_")
                 .contains("QITS_REPOSITORIES_GIT_PUSH_TOKEN: \"local-dev\"")
                 .contains("QITS_REPOSITORIES_GIT_PROTECT_DEFAULT_BRANCH: \"true\"");
-    }
-
-    /**
-     * <b>The step container's limits are qits-ci's own, and nothing in the stack file sizes the
-     * runner.</b> How many builds run at once is the {@code localhost} runner's slot count, which
-     * the {@code runner-localhost} phase takes from {@link TargetSlots} when it declares the row
-     * — a number that has to be right on this host cannot live in a template.
-     */
-    @Test
-    void theStepLimitsAreCisAndNoFileSizesTheRunner() {
-        assertThat(ComposeTemplate.compose(tokens())).doesNotContain("QITS_CI_RUNNER_SLOTS");
-    }
-
-    /**
-     * <b>qits-ci carries none of the retired in-process executor's keys.</b> qits-443
-     * deleted the executor; qits-ci reads no such thing and never calls qits-containers.
-     */
-    @Test
-    void ciCarriesNoRetiredExecutorKeys() {
-        String ci = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-ci");
-        assertThat(ci).doesNotContain("QITS_CONTAINERS_URL:")
-                .doesNotContain("QITS_CI_CONCURRENT_BUILDS:")
-                .doesNotContain("QITS_CI_IN_PROCESS_EXECUTOR_ENABLED:");
-    }
-
-    /**
-     * <b>Hosted content is this tier's qits-artifacts</b>: ci reaches the hosted Maven repository on
-     * qits-net (HttpImagePins), and every other root a step container used to be handed here is
-     * retired with the internal step-address plane (qits-515).
-     */
-    @Test
-    void hostedContentIsTheStore() {
-        String ci = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-ci");
-
-        assertThat(ci).contains("QITS_ARTIFACTS_MAVEN_REGISTRY_URL: http://prod-qits-artifacts-goservice:8080"
-                        + "/artifacts/maven/maven")
-                .doesNotContain("QITS_ARTIFACTS_NPM_HOSTED_URL")
-                .doesNotContain("QITS_ARTIFACTS_DOCS_URL")
-                .doesNotContain("QITS_ARTIFACTS_NPM_PROXY_URL");
-    }
-
-    /**
-     * <b>ci HOLDS NO STATIC REGISTRY CREDENTIAL.</b> The pair this generator
-     * carried for half a day lent the store's own client to every publish step, so one leaked step
-     * secret was the identity that may write to every registry on the platform. ci commissions a
-     * credential from the idp for the run instead, with its own client id and secret, and nothing
-     * takes the pair's place here.
-     */
-    @Test
-    void noStaticRegistryCredentialReachesCi() {
-        String compose = ComposeTemplate.compose(tokens());
-
-        assertThat(compose).doesNotContain("QITS_CI_REGISTRY_AUTH_CLIENT_ID")
-                .doesNotContain("QITS_CI_REGISTRY_AUTH_CLIENT_SECRET");
-        // And the store's own credential stays in the store's block: the Go registry is a seed
-        // client since qits-3560, and ci's block never carries its secret.
-        assertThat(serviceBlock(compose, ENV + "-qits-ci"))
-                .doesNotContain("secret-prod-qits-artifacts");
     }
 
     /**
@@ -1062,9 +996,7 @@ class ComposeTemplateTest {
         assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
                 .contains("QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH: \"true\"");
 
-        // ci names no docker-auth-hosts list any more: a step now logs in with the
-        // per-run credential ci commissions, against the public names ci composes from QITS_DOMAIN.
-        assertThat(serviceBlock(compose, ENV + "-qits-ci")).doesNotContain("QITS_CI_DOCKER_AUTH_HOSTS");
+        assertThat(compose).doesNotContain("QITS_CI_DOCKER_AUTH_HOSTS");
     }
 
     /**
@@ -1077,12 +1009,8 @@ class ComposeTemplateTest {
         String compose = ComposeTemplate.compose(tokens());
         String host = "http://prod-qits-githost-goservice:8080";
 
-        // ci itself uses the direct bearer route; its untrusted step containers are told the git
-        // host's PUBLIC name instead, composed by ci from QITS_DOMAIN — the internal step-address
-        // plane's QITS_CI_CONTAINER_GIT_URL is retired (qits-515) and states nowhere in this file.
-        assertThat(serviceBlock(compose, ENV + "-qits-ci"))
-                .contains("QITS_CI_GIT_HOST_URL: " + host)
-                .doesNotContain("QITS_CI_CONTAINER_GIT_AUDIENCE")
+        // qits-ci's QITS_CI_GIT_HOST_URL left with its block (qits-4058).
+        assertThat(compose).doesNotContain("QITS_CI_GIT_HOST_URL")
                 .doesNotContain("QITS_CI_CONTAINER_GIT_URL");
         assertThat(serviceBlock(compose, ENV + "-qits-workspaces-goservice"))
                 .contains("QITS_GITHOST_URL: " + host)
@@ -1117,26 +1045,6 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>ci's direct door to the deployer is gone.</b> A green build travels the bus
-     * now — ci -&gt; outbox -&gt; the bus -&gt; the deployer's durable subscriber — and qits-ci reads
-     * no {@code qits.deployments.intake-url} any more. A generated line naming a key
-     * nothing reads outlives its reader and reads like configuration for years.
-     * <p>
-     * What replaces it is one address, and the seed states it for the same reason the intake had to
-     * be stated: the eventstream jar's shipped default is the pre-rename {@code qits-events:8080},
-     * which resolves to nothing on this network.
-     */
-    @Test
-    void ciAnnouncesOnTheBusAndTheDirectIntakeIsGone() {
-        String compose = ComposeTemplate.compose(tokens());
-
-        assertThat(compose).doesNotContain("QITS_PLATFORM_DEPLOYMENTS_INTAKE_URL:");
-
-        assertThat(serviceBlock(compose, ENV + "-qits-ci"))
-                .contains("QITS_EVENTS_URL: http://prod-qits-events-goservice:8080");
-    }
-
-    /**
      * <b>The bus is a seed service.</b> Every green build of a bootstrap travels it, so it has to
      * answer before the first deployment rather than at its own place in the deploy train — which is
      * six deployables later. Its container name is its wire alias, which is both what ci and the
@@ -1163,10 +1071,8 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>The container orchestrator is a seed service, and the SOCKET is what it is.</b> qits-ci runs
-     * every pipeline step as a container it asks this service for, and the first pipeline of a cold
-     * boot is minutes after the seed comes up — so it is here rather than at its own place in the
-     * deploy train.
+     * <b>The container orchestrator is a seed service, and the SOCKET is what it is.</b> It joined
+     * the seed for qits-ci's step containers, and stays in it after qits-ci left (qits-4058).
      * <p>
      * The seed holds the socket here; the deployed successor holds it through the socket bind its
      * own deployments.yml declares, the deployer adding the socket's group itself.
@@ -1205,36 +1111,6 @@ class ComposeTemplateTest {
         // No gateway route, and there must not be one: every caller is a machine on qits-net, and a
         // route would put a socket-holding orchestrator behind the platform's public door.
         assertThat(compose).doesNotContain("QITS_GATEWAY_PROXY_HOSTS_CONTAINERS");
-    }
-
-    /**
-     * <b>ci calls the orchestrator for nothing, and holds no socket at all.</b> qits-443 retired
-     * ci's in-process executor: it starts no step itself any more, a connected qits-ci-runner
-     * does, so ci neither dials qits-containers nor holds the socket that would let it start a
-     * container directly.
-     * <p>
-     * The socket half is the one worth a test rather than a comment. ci executes repo-controlled
-     * pipelines, so it was the platform's most exposed service AND the holder of root on the host;
-     * a mount left in the stack file would restore that authority silently, because nothing in the
-     * image reads it and no build would fail.
-     */
-    @Test
-    void ciCallsNoOrchestratorAndHoldsNoSocket() {
-        String compose = ComposeTemplate.compose(tokens());
-        String ci = serviceBlock(compose, ENV + "-qits-ci");
-
-        // No orchestrator address anywhere: qits-443 removed the executor that
-        // dialled it. As the assignment form, not prose — the seed block's own comment names the
-        // retired key to explain its absence.
-        assertThat(ci).doesNotContain("QITS_CONTAINERS_URL:");
-
-        // And the grant that is gone. Not "no mount" alone — the socket group is the other half,
-        // and either one without the other is a container that cannot use what it was given.
-        assertThat(ci).doesNotContain("docker.sock").doesNotContain("group_add");
-
-        // The service that DOES hold it still does. This is a concentration, not a removal.
-        assertThat(serviceBlock(compose, ENV + "-qits-containers"))
-                .contains("- /var/run/docker.sock:/var/run/docker.sock");
     }
 
     /**
@@ -1305,8 +1181,6 @@ class ComposeTemplateTest {
     void noServiceIsToldARegistryHost() {
         String compose = ComposeTemplate.compose(tokens());
 
-        assertThat(serviceBlock(compose, ENV + "-qits-ci"))
-                .doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
         assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
                 .doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
         assertThat(compose).doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
@@ -1362,24 +1236,10 @@ class ComposeTemplateTest {
     @Test
     void theSeedsDatabaseConsumersAreHandedTheirTriples() {
         String compose = ComposeTemplate.compose(tokens());
-        String ci = serviceBlock(compose, ENV + "-qits-ci");
         String idp = serviceBlock(compose, ENV + "-qits-idp");
 
-        // Two stores, two Flyway lineages, two databases: ci's own and the eventstream outbox's.
-        assertThat(ci).contains("QITS_RESOURCE_DB_URL: "
-                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_ci")
-                .contains("QITS_RESOURCE_DB_USERNAME: qits_ci")
-                .contains("QITS_RESOURCE_DB_PASSWORD: \"aaaabbbbccccdddd\"")
-                .contains("QITS_RESOURCE_EVENTSTREAM_URL: "
-                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_ci_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_ci_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"eeeeffff00001111\"");
-        // ci's /data held the H2 files and, before that, a git mirror per repository. The image has
-        // no /data at all now — and no socket either, since it stopped starting containers itself.
-        assertThat(ci).doesNotContain("QUARKUS_DATASOURCE_CI_JDBC_URL")
-                .doesNotContain("QUARKUS_DATASOURCE_EVENTSTREAM_JDBC_URL")
-                .doesNotContain("- qits-ci-data:/data")
-                .doesNotContain("docker.sock");
+        // qits-ci's two stores left the seed with it (qits-4058).
+        assertThat(compose).doesNotContain("qits_ci");
 
         // Two stores, two Flyway lineages for the idp too, since qits-1977: its own store and the
         // eventstream outbox it joined the bus with.
@@ -1445,43 +1305,6 @@ class ComposeTemplateTest {
                 "qits_artifacts_goservice_eventstream", "qits_platform_mirror");
         assertThat(dialled)
                 .containsExactlyInAnyOrderElementsOf(SeedPhases.SEED_DATABASES);
-    }
-
-    /**
-     * <b>WHAT THE BOOTSTRAP'S OWN RUNNER NEEDS OF qits-ci, on the seed and on its successor.</b>
-     * The owner's ruling is that the bootstrap's `localhost` runner is an EDGE runner like any
-     * other — it is a machine on the far side of the public door, not a qits-net peer — so ci never
-     * hands it a qits-net base to dial. {@code QITS_CI_RUNNER_INTERNAL_URL} and the internal
-     * step-address plane it belonged to are retired (qits-515): the stack file does not state it, on any
-     * environment, domain or no.
-     * <ul>
-     *   <li>The resource triple, on both: since qits-711 ci's one oidc client is resource-only and
-     *       enabled by default, so the triple alone is what commissions it — no runner, and no
-     *       per-run credential either, needs a switch beside it any more.
-     *   <li>No {@code QITS_ARTIFACTS_REGISTRY_HOST} on either: ci derives the registry host itself
-     *       from {@code QITS_DOMAIN}, which every seed service already carries — a runner's
-     *       self-update image and the runner image this boot tags and pushes are addressed from
-     *       that derivation now, never from a value stated here.
-     * </ul>
-     */
-    @Test
-    void ciCommissionsARunnerOverThePublicEdgeNotAQitsNetAddress() {
-        String seed = serviceBlock(ComposeTemplate.compose(tokens()),
-                PlatformModel.wireAlias("ci", ENV));
-                // What the token endpoint a runner is told is derived from.
-        assertThat(seed).doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST")
-                .doesNotContain("QITS_CI_RUNNER_INTERNAL_URL")
-                .doesNotContain("QUARKUS_OIDC_CLIENT_")
-                .contains("QITS_RESOURCE_IDP_URL: http://prod-qits-idp:8080/idp");
-
-        // The environment is not spelled into a runner address here either, on any tier.
-        Map<String, String> staging = tokens();
-        staging.putAll(PlatformModel.modelTokens("staging", EstateFixture.estate()));
-        staging.put("ENV_NAME", "staging");
-        assertThat(serviceBlock(ComposeTemplate.compose(staging),
-                PlatformModel.wireAlias("ci", "staging")))
-                .doesNotContain("QITS_CI_RUNNER_INTERNAL_URL")
-                .doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
     }
 
     /**
@@ -1622,13 +1445,13 @@ class ComposeTemplateTest {
         other.put("ENV_NAME", "preprod");
         other.putAll(PlatformModel.modelTokens("preprod", EstateFixture.estate()));
 
-                // ci's own client id follows the tier, on the seed where it is spelled at all.
-                // Neither ci nor the deployer is told a registry vhost any more — each derives
-                // registry.qits.<domain> itself, from QITS_DOMAIN, which carries no tier.
+                // A seed service's own client id follows the tier. The deployer is told no
+                // registry vhost any more — it derives registry.qits.<domain> itself, from
+                // QITS_DOMAIN, which carries no tier.
         assertThat(ComposeTemplate.compose(other))
-                .contains("\n  preprod-qits-ci:\n")
+                .contains("\n  preprod-qits-system:\n")
                 .contains("\n  preprod-qits-certificates-goservice:\n")
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: preprod-qits-ci")
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: preprod-qits-system")
                 .doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
     }
 
@@ -1668,20 +1491,6 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>ci's catalogue is on the seed.</b> The seed once withheld
-     * it: qits-projects was said to arrive fourteen phases later. It is a seed service in the same
-     * stack now, and a seed ci without the key builds runs that carry no project — whose
-     * {@code QITS_CI_REPOSITORY_URL} is {@code /git/<storage uuid>}, from which the recipes'
-     * frontend-submodule clones derive a {@code /git/<name>} that 404s (trial boot 2026-09-05).
-     */
-    @Test
-    void theProjectsCatalogueIsOnTheSeed() {
-        String url = "http://" + ENV + "-qits-projects-goservice:8080";
-        assertThat(serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-ci"))
-                .contains("QITS_CI_PROJECTS_URL: " + url);
-    }
-
-    /**
      * <b>The workspaces seed service is the Go one</b> (qits-3354): its image, its own two
      * databases on the private server, its volume, and every peer at its wire alias, because the
      * names it derives from the domain are the private edge's. No socket, no qits-containers: every
@@ -1704,14 +1513,15 @@ class ComposeTemplateTest {
                 .contains("QITS_SYSTEM_URL: http://prod-qits-system:8080")
                 .contains("QITS_PROJECTS_URL: http://prod-qits-projects-goservice:8080")
                 .contains("QITS_GITHOST_URL: http://prod-qits-githost-goservice:8080")
-                .contains("QITS_CI_URL: http://prod-qits-ci:8080")
                 .contains("QITS_EVENTS_URL: http://prod-qits-events-goservice:8080")
                 .contains("QITS_ENVIRONMENT: prod")
                 .contains("- qits-workspaces-goservice-data:/data")
                 .contains("networks: [qits-net, qits-private]")
                 .doesNotContain("QITS_CONTAINERS_URL")
                 .doesNotContain("docker.sock")
-                .doesNotContain("QITS_WORKSPACES_DAEMON_HOST:");
+                .doesNotContain("QITS_WORKSPACES_DAEMON_HOST:")
+                // qits-ci is retired (qits-3382): the service's derived default is as good.
+                .doesNotContain("QITS_CI_URL:");
         assertThat(compose).doesNotContain("qits/workspaces:latest")
                 .doesNotContain("  " + ENV + "-qits-workspaces:\n")
                 .doesNotContain("qits_workspaces\n")

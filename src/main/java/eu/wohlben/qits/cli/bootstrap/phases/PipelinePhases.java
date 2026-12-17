@@ -316,11 +316,11 @@ public class PipelinePhases {
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.PROJECTS, env)
                             + " (the projects, on qits-net)",
                     boot.projects::health);
-            boot.awaitHealth(ctx, env + "-qits-ci (on qits-net)", boot.ci::health);
+            // No qits-ci: it is retired (qits-3382) and no part of the seed (qits-4058).
             boot.awaitHealth(ctx, PlatformModel.wireAlias("deployments", env) + " (on qits-net)",
                     boot.pd::health);
             // THE BUS, and it is waited for here rather than trusted to arrive: every green build
-            // of this run travels ci -> outbox -> this service -> the deployer's subscriber, and
+            // of this run travels outbox -> this service -> the deployer's subscriber, and
             // the first push is two phases away. Its fixed alias is available before the edge has
             // projected any deployment endpoint.
             //
@@ -328,9 +328,8 @@ public class PipelinePhases {
             // to warm.
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.EVENTS, env) + " (the bus, on qits-net)",
                     () -> boot.http.get(boot.config.eventsUrl() + "/q/health/ready", Map.of()));
-            // THE CONTAINER ORCHESTRATOR, and it is waited for BEFORE the first pipeline of this
-            // boot rather than trusted to arrive: qits-ci runs every step as a container it asks
-            // this service for, so a pipeline that starts first has nowhere to run a step.
+            // THE CONTAINER ORCHESTRATOR, waited for rather than trusted to arrive. It joined the
+            // seed for qits-ci's step containers; qits-ci left the seed (qits-4058) and this stays.
             //
             // At its OWN alias, the one exception to "everything through the edge", and for one
             // reason: there is no public route to this service and there must not be one. Every caller is a machine on qits-net, and a route would put a
@@ -338,11 +337,8 @@ public class PipelinePhases {
             // /containers/q because that is the service's own non-application root path, and
             // readiness includes the two databases it refuses to boot without.
             //
-            // Its auth plane IS warmed below, and that note used to say the opposite: "nothing in
-            // THIS run calls the orchestrator, so there is no first request to warm the tenant for
-            // — the probe belongs with the change that makes ci a caller." This run is that change.
-            // ci asks this service for every pipeline step now, and the first pipeline of this boot
-            // is two phases away, so the first request to touch its OIDC tenant would be a build's.
+            // Its auth plane is warmed below, so the first request to touch its OIDC tenant is
+            // not a caller's.
             boot.awaitHealth(ctx, PlatformModel.wireAlias("containers", env)
                             + " (on qits-net, no public route)",
                     () -> boot.http.get("http://" + PlatformModel.wireAlias("containers", env)
@@ -375,10 +371,8 @@ public class PipelinePhases {
             // unauthenticated body is rejected at validation (400) by a service whose auth plane is
             // still stone cold, and the probe passes having proved nothing. A junk bearer answers
             // 401 once the tenant is warm and 5xx before it. Measured, not assumed: `{}` with no
-            // header answers 400 on both services, `{}` with one answers 401.
-            boot.awaitHealth(ctx, env + "-qits-ci auth plane (junk bearer -> 401)",
-                    () -> warmWhenGuardRefused(boot.http.postJson(
-                            boot.config.ciUrl() + "/api/events/trigger", "{}", PROBE_BEARER)));
+            // header answers 400, `{}` with one answers 401. qits-ci had the same probe until it
+            // left the seed (qits-4058).
             // THE DOOR THIS RUN ACTUALLY USES, and that is why it is the probe: /events/
             // build-succeeded is gone from the deployer and answers 404, which reads as "not warm"
             // and would spin here for the phase's whole timeout.
@@ -387,8 +381,8 @@ public class PipelinePhases {
                     () -> warmWhenGuardRefused(boot.http.postJson(
                             boot.config.platformDeploymentsUrl() + "/api/events/software-released",
                             "{}", PROBE_BEARER)));
-            // THE ORCHESTRATOR'S, and it is the one probe here that is READ-shaped. The two above
-            // are writes because a read on those services is unguarded and therefore never touches
+            // THE ORCHESTRATOR'S, and it is the one probe here that is READ-shaped. The one above
+            // is a write because a read on that service is unguarded and therefore never touches
             // the tenant; every route of qits-containers is guarded, reads included — a row says
             // which containers another module has running — so a listing presents the bearer and
             // initializes the tenant exactly as a write would. It is also the safer shape by a
@@ -398,14 +392,14 @@ public class PipelinePhases {
             // off, and creates nothing either way.
             //
             // At its own alias, like its health poll above: there is no gateway route to this
-            // service and there must not be one. The owner in the path is ci's, because that is
-            // whose inventory this stands in for.
+            // service and there must not be one. The owner in the path is the deployer's; any
+            // owner answers 401 with a junk bearer.
             boot.awaitHealth(ctx, PlatformModel.wireAlias("containers", env)
                             + " auth plane (junk bearer -> 401)",
                     () -> warmWhenGuardRefused(boot.http.get(
                             "http://" + PlatformModel.wireAlias("containers", env)
                                     + ":8080/containers/api/containers/"
-                                    + PlatformModel.wireAlias("ci", env),
+                                    + PlatformModel.wireAlias("deployments", env),
                             PROBE_BEARER)));
         });
     }
@@ -1054,42 +1048,27 @@ public class PipelinePhases {
     /** The name the qits binary is published under in the store's daemon area. */
     static final String QITS_CLI_DAEMON = "qits-platform-access-cli";
 
+    /**
+     * THE LAST PUBLISH OF THE BOOT: the qits binaries into the store's daemon area. Like
+     * store-seed and the image pushes above it, it meets the stack's store, gated where the machine
+     * gate is on. It presents the publishing credential store-seed commissioned — the same
+     * commission, minted afresh — and the phase below hands that credential back. It published the
+     * qits-ci-daemon binary too until qits-ci left the seed (qits-4058).
+     */
     public Phase daemonPublish() {
-        return new Phase("daemon-publish", "publish the ci-daemon and qits binaries to the registry", ctx -> {
-            String sha = boot.state.daemonSha;
-            if (sha == null || sha.isBlank()) {
-                throw new IllegalStateException("no ci-daemon digest to publish");
-            }
+        return new Phase("daemon-publish", "publish the qits binaries to the registry", ctx -> {
             int cli = publishCliBinaries(ctx);
-            if (boot.artifacts.daemonPublished("qits-ci-daemon", sha)) {
-                ctx.skip("qits-ci-daemon " + SeedPhases.shortSha(sha) + " already published"
-                        + (cli > 0 ? ", " + cli + " qits binaries published" : ""));
+            if (cli == 0) {
+                ctx.skip("every qits binary is already published");
             }
-            Path binary = boot.state.daemonBinary;
-            if (binary == null || !Files.isRegularFile(binary)) {
-                throw new IllegalStateException("the daemon binary is neither on disk nor published"
-                        + " — rerun without QITS_SKIP_BUILD");
-            }
-            ctx.status("uploading " + (Files.size(binary) / (1024 * 1024)) + " MB to "
-                    + boot.artifacts.base() + "/daemons/qits-ci-daemon/" + SeedPhases.shortSha(sha));
-            // THE LAST PUBLISH OF THE BOOT. Like store-seed and the image pushes above it, it meets
-            // the stack's store, gated where the machine gate is on. It presents the publishing
-            // credential store-seed commissioned — the same commission, minted afresh — and the
-            // phase below hands that credential back.
-            Http.Response response = boot.artifacts.publishDaemon("qits-ci-daemon", sha, binary,
-                    boot.publishAuthorization(ctx));
-            if (response.status() != 201) {
-                throw new IllegalStateException("daemon publish answered " + response.describe());
-            }
-            ctx.log("  published qits-ci-daemon " + sha);
-            ctx.note(SeedPhases.shortSha(sha) + (cli > 0 ? ", " + cli + " qits binaries" : ""));
+            ctx.note(cli + " qits binaries");
         });
     }
 
     /**
      * THE qits BINARIES phase 1 built for the workspace bases (qits-889), where a base's release
-     * build downloads its own: {@code artifacts/daemons/qits-platform-access-cli/<version>}. Same
-     * credential as the ci-daemon's, HEAD before PUT; a version the store holds is left alone.
+     * build downloads its own: {@code artifacts/daemons/qits-platform-access-cli/<version>}. HEAD
+     * before PUT; a version the store holds is left alone.
      *
      * @return how many were published
      */
@@ -1700,8 +1679,7 @@ public class PipelinePhases {
                             mode != Acme.Mode.OFF, mode.word(), Acme.email(boot.config, domain),
                             boot.config.dnsHetznerToken().map(String::strip).orElse(""),
                             PublicIp.of(boot.config), ExtraSans.of(boot.config, domain),
-                            boot.state.pgSuperuserPassword, boot.config.pushToken(),
-                            boot.state.daemonSha));
+                            boot.state.pgSuperuserPassword, boot.config.pushToken()));
             for (DeploymentSettings.Setting setting : settings) {
                 ctx.status("writing " + setting + " in " + env);
                 Http.Response answer = boot.pd.putSetting(setting.application(), env,
@@ -2038,9 +2016,9 @@ public class PipelinePhases {
      */
     public Phase deploy(String name) {
         String repo = PlatformModel.repo(name);
-        // THE DEPLOYER'S OWN KEY, and it is not the repository's name. qits-ci is built from
-        // qits-ci-service, the row is written under the application, and the image is
-        // qits/qits-ci — so a lookup by repository name matches no row and waits out its timeout.
+        // THE DEPLOYER'S OWN KEY, and it is not the repository's name. qits-containers is built
+        // from qits-containers-service, the row is written under the application — so a lookup
+        // by repository name matches no row and waits out its timeout.
         String application = PlatformModel.application(name);
         return new Phase("deploy-" + name, repo + ": push -> release build -> deploy", ctx -> {
             Path src = boot.state.repoDir(name);
@@ -2777,7 +2755,6 @@ public class PipelinePhases {
     /** The paths each label is asked at, in the order the probes are listed. */
     private static final List<String[]> EDGE_PROBES = List.of(
             new String[] {"system", "/system/api/targets/install.sh"},
-            new String[] {"ci", "/ci/q/health/ready"},
             new String[] {"idp", "/idp/token"}, new String[] {"registry", "/v2/"},
             new String[] {Boot.PROJECTS_LABEL, "/projects/q/health/ready"});
 
@@ -2787,16 +2764,16 @@ public class PipelinePhases {
      * The public names {@code https://<host>.qits.<domain>} — the platform project's applications,
      * with no environment label — each at a path the dialler uses: qits-system's target install
      * script (the door the target's runner registers through), the idp's token endpoint, the
-     * registry's {@code /v2/} the runner and every CI slot pull from, and qits-ci's readiness,
-     * which the ci-daemon inside a slot dials by the same name. The probe of qits-ci's retired
-     * runner install script went with that door (qits-1547). And qits-projects' readiness, because
+     * registry's {@code /v2/} the runner and every lease pull from. qits-ci's readiness was probed
+     * too, for the ci-daemon inside a slot, until qits-ci left the seed (qits-4058); the probe of
+     * its retired runner install script went earlier (qits-1547). And qits-projects' readiness, because
      * a pass here is also what the latch records ({@link eu.wohlben.qits.cli.bootstrap.api.EdgeAddresses}):
      * every name it records has to be one the edge was seen to serve. Over HTTPS with the JVM's own
      * trust store, so an answer at all is a certificate a machine trusts; a placeholder or a staging
      * certificate is a failed handshake, which is no answer.
      * <p>
      * <b>A PRIVATE application's name is asked through qits-dns</b> (qits-2811) — today
-     * that is every one of the five. A container on this host resolves its name to the service's
+     * that is every one of the four. A container on this host resolves its name to the service's
      * VIP only through qits-dns's VIP on {@code qits-private}; that is how the runner and every lease it starts reach it, so that is
      * how it is proved ({@link #askThroughResolverEdge}). Only a PUBLIC application's name
      * ({@link PlatformModel#publicLabel}) is asked of the public edge, from this process.
@@ -2827,14 +2804,14 @@ public class PipelinePhases {
      * runner is started.</b>
      * <p>
      * The runner reaches qits-system, the idp and the registry by name and nothing else, and so
-     * does the ci-daemon in every CI slot it starts; a certificate it does not trust is a target
+     * does every lease it starts; a certificate it does not trust is a target
      * that never connects, and waiting that out in {@code target-connected} would say "not
      * connected" about a TLS problem. So this waits, bounded ({@code QITS_EDGE_READY_TIMEOUT}), and
      * names each host's last answer while it does. Since qits-3273 no edge serves these names:
      * each service serves its own ({@code ingress: direct}) with what qits-certificates holds, the
      * temporary platform-CA certificate first, which this run trusts after {@code docker-anchor}.
      * <p>
-     * <b>Private hosts are proved through the resolver</b> (qits-2811). Every one of the five
+     * <b>Private hosts are proved through the resolver</b> (qits-2811). Every one of the four
      * names is a private application's, which a container here reaches only through a resolver
      * VIP on {@code qits-private}. So the wait first waits for the resolver to answer the lookup
      * ({@link PrivateEdgeResolvers}, from the same budget) — qits-dns, up since

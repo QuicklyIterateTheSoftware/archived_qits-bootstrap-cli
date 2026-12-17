@@ -31,16 +31,16 @@ class RunStateTest {
     @Test
     void theWrapperSaysWhereARepositorySits() throws IOException {
         RunState state = wrapperDeclaring("""
-                [submodule "qits-ci-service"]
-                	path = components/qits-ci/qits-ci-service
+                [submodule "qits-agents-service"]
+                	path = components/qits-agents/qits-agents-service
                 [submodule "qits-idp-frontend"]
                 	path = components/qits-idp/qits-idp-frontend
                 """);
 
-        assertThat(state.wrapperPath("ci")).isEqualTo("components/qits-ci/qits-ci-service");
+        assertThat(state.wrapperPath("agents")).isEqualTo("components/qits-agents/qits-agents-service");
         assertThat(state.wrapperCheckout("spa-idp"))
                 .isEqualTo(temp.resolve("components/qits-idp/qits-idp-frontend"));
-        assertThat(state.wrapperDeclares("ci")).isTrue();
+        assertThat(state.wrapperDeclares("agents")).isTrue();
         assertThat(state.wrapperDeclares("docs")).isFalse();
     }
 
@@ -52,9 +52,9 @@ class RunStateTest {
     @Test
     void theWrapperSaysWhichRepositoriesThePlatformHas() throws IOException {
         RunState state = wrapperDeclaring("""
-                [submodule "qits-ci-service"]
-                	path = components/qits-ci/qits-ci-service
-                	url = ../qits-ci-service.git
+                [submodule "qits-agents-service"]
+                	path = components/qits-agents/qits-agents-service
+                	url = ../qits-agents-service.git
                 [submodule "qits-bootstrap-cli"]
                 	path = components/qits-bootstrap/qits-bootstrap-cli
                 	url = ../qits-bootstrap-cli.git
@@ -66,8 +66,8 @@ class RunStateTest {
                 	url = ../qits-coding-agents.git
                 """);
 
-        assertThat(state.platformRepos()).containsExactly("ci", "coding-agents", "spa-idp");
-        assertThat(state.sourceRepos()).containsExactly("ci", "coding-agents", "spa-idp",
+        assertThat(state.platformRepos()).containsExactly("agents", "coding-agents", "spa-idp");
+        assertThat(state.sourceRepos()).containsExactly("agents", "coding-agents", "spa-idp",
                 "bootstrap-cli", "landing-app");
         RunState none = new RunState();
         none.wrapperDir = temp.resolve("no-wrapper-yet");
@@ -78,12 +78,12 @@ class RunStateTest {
     @Test
     void anArchetypeWrapperIsFollowedJustAsLiterally() throws IOException {
         RunState state = wrapperDeclaring("""
-                [submodule "qits-ci-service"]
-                	path = services/qits-ci-service
+                [submodule "qits-agents-service"]
+                	path = services/qits-agents-service
                 """);
 
-        assertThat(state.wrapperCheckout("ci"))
-                .isEqualTo(temp.resolve("services/qits-ci-service"));
+        assertThat(state.wrapperCheckout("agents"))
+                .isEqualTo(temp.resolve("services/qits-agents-service"));
     }
 
     /**
@@ -93,8 +93,8 @@ class RunStateTest {
     @Test
     void anUndeclaredRepositoryFallsBackToTheNamesLayout() throws IOException {
         RunState state = wrapperDeclaring("""
-                [submodule "qits-ci-service"]
-                	path = components/qits-ci/qits-ci-service
+                [submodule "qits-agents-service"]
+                	path = components/qits-agents/qits-agents-service
                 """);
 
         assertThat(state.wrapperPath("spa-idp"))
@@ -102,7 +102,7 @@ class RunStateTest {
 
         RunState bare = new RunState();
         bare.wrapperDir = temp.resolve("not-cloned-yet");
-        assertThat(bare.wrapperPath("ci")).isEqualTo("services/qits-ci-service");
+        assertThat(bare.wrapperPath("agents")).isEqualTo("services/qits-agents-service");
     }
 
     /**
@@ -114,14 +114,14 @@ class RunStateTest {
     void aWrapperThatArrivesMidRunIsPickedUp() throws IOException {
         RunState state = new RunState();
         state.wrapperDir = temp;
-        assertThat(state.wrapperPath("ci")).isEqualTo("services/qits-ci-service");
+        assertThat(state.wrapperPath("agents")).isEqualTo("services/qits-agents-service");
 
         Files.writeString(temp.resolve(GitModules.FILE),
-                "[submodule \"qits-ci-service\"]\n"
-                        + "\tpath = components/qits-ci/qits-ci-service\n",
+                "[submodule \"qits-agents-service\"]\n"
+                        + "\tpath = components/qits-agents/qits-agents-service\n",
                 StandardCharsets.UTF_8);
 
-        assertThat(state.wrapperPath("ci")).isEqualTo("components/qits-ci/qits-ci-service");
+        assertThat(state.wrapperPath("agents")).isEqualTo("components/qits-agents/qits-agents-service");
     }
 
     /**
@@ -132,9 +132,9 @@ class RunStateTest {
     @Test
     void archivedRepositoriesInGitmodulesAreExcludedFromBuildList() throws IOException {
         RunState state = wrapperDeclaring("""
-                [submodule "qits-ci-service"]
-                	path = components/qits-ci/qits-ci-service
-                	url = ../qits-ci-service.git
+                [submodule "qits-agents-service"]
+                	path = components/qits-agents/qits-agents-service
+                	url = ../qits-agents-service.git
                 [submodule "archived_qits-old-service"]
                 	path = components/qits-old/archived_qits-old-service
                 	url = ../archived_qits-old-service.git
@@ -149,8 +149,8 @@ class RunStateTest {
                 	url = ../qits-coding-agents.git
                 """);
 
-        assertThat(state.platformRepos()).containsExactly("ci", "coding-agents");
-        assertThat(state.sourceRepos()).containsExactly("ci", "coding-agents",
+        assertThat(state.platformRepos()).containsExactly("agents", "coding-agents");
+        assertThat(state.sourceRepos()).containsExactly("agents", "coding-agents",
                 "bootstrap-cli", "landing-app");
     }
 
@@ -161,12 +161,12 @@ class RunStateTest {
     @Test
     void aWrapperWithNoSubmoduleCheckedOutSaysSo() throws IOException {
         RunState state = wrapperDeclaring("""
-                [submodule "qits-ci-service"]
-                	path = components/qits-ci/qits-ci-service
+                [submodule "qits-agents-service"]
+                	path = components/qits-agents/qits-agents-service
                 """);
 
         assertThat(state.wrapperInitialised(path -> false)).isFalse();
         assertThat(state.wrapperInitialised(path ->
-                path.equals(temp.resolve("components/qits-ci/qits-ci-service")))).isTrue();
+                path.equals(temp.resolve("components/qits-agents/qits-agents-service")))).isTrue();
     }
 }

@@ -39,12 +39,11 @@ public final class DomainName {
     /**
      * <b>A bootstrap without a domain can never pass, and says so before it starts.</b>
      * <p>
-     * The platform addresses its services by subdomain, and CI reaches it only through its public
-     * names: qits-ci composes every address it hands a runner or a step from {@code QITS_DOMAIN},
-     * and without it hands out none — the register door answers 503 and every step fails
-     * {@code LAUNCH_FAILED EDGE_PLANE_UNCONFIGURED}. There is no internal plane to fall back to any
-     * more (qits-444), so a domain-less boot would pass the whole local build and then stop at the
-     * first thing CI has to do.
+     * The platform addresses its services by subdomain, and this host's runner reaches it only
+     * through its public names, composed from {@code QITS_DOMAIN}. There is no internal plane to
+     * fall back to any more (qits-444), so a domain-less boot would pass the whole local build and
+     * then stop at the first thing the runner has to do. (qits-ci composed the same names until it
+     * retired.)
      *
      * @return the refusal, or null when there is nothing to refuse
      */
@@ -53,10 +52,10 @@ public final class DomainName {
             return null;
         }
         return "QITS_DOMAIN (--domain) is not set, and a bootstrap needs it. The platform addresses "
-                + "its services by subdomain, and CI reaches it only through its public names — "
-                + "https://ci.qits.<domain>, idp.qits.<domain>, registry.qits.<domain> — which "
-                + "qits-ci composes from this one value. Without it qits-ci gives this host's runner "
-                + "no address and launches no step, so the boot could never pass. Set QITS_DOMAIN "
+                + "its services by subdomain, and this host's runner reaches it only through its "
+                + "public names — https://system.qits.<domain>, idp.qits.<domain>, "
+                + "registry.qits.<domain> — which are composed from this one value. Without it the "
+                + "runner has no address and runs nothing, so the boot could never pass. Set QITS_DOMAIN "
                 + "(and QITS_PUBLIC_IP and QITS_DNS_HETZNER_TOKEN beside it) to a domain whose zone "
                 + "is at Hetzner — the edge writes its records — and rerun.";
     }

@@ -74,9 +74,9 @@ class CheckoutProjectSourceTest {
     @Test
     void archivedSubmodulesAreExcludedFromProjectSourceAndEstate() {
         String gitmodules = """
-                [submodule "qits-ci-service"]
-                	path = components/qits-ci/qits-ci-service
-                	url = ../qits-ci-service.git
+                [submodule "qits-agents-service"]
+                	path = components/qits-agents/qits-agents-service
+                	url = ../qits-agents-service.git
                 [submodule "archived_qits-legacy-service"]
                 	path = components/qits-legacy/archived_qits-legacy-service
                 	url = ../archived_qits-legacy-service.git
@@ -91,7 +91,7 @@ class CheckoutProjectSourceTest {
                 	url = ../qits-coding-agents.git
                 """;
         Map<String, RepositoryFiles> emptyFiles = Map.of(
-                "qits-ci-service", emptyRepositoryFiles(),
+                "qits-agents-service", emptyRepositoryFiles(),
                 "qits-coding-agents", emptyRepositoryFiles());
         CheckoutProjectSource.Checkouts checkouts = new CheckoutProjectSource.Checkouts() {
             @Override
@@ -112,9 +112,9 @@ class CheckoutProjectSourceTest {
         CheckoutProjectSource source = CheckoutProjectSource.read(checkouts);
         Estate estate = Estate.derive(checkouts);
 
-        assertThat(source.repositories()).containsExactly("qits-ci-service", "qits-coding-agents");
-        assertThat(estate.repos()).containsExactlyInAnyOrder("ci", "coding-agents");
-        assertThat(estate.order().pushes()).containsExactlyInAnyOrder("ci", "coding-agents");
+        assertThat(source.repositories()).containsExactly("qits-agents-service", "qits-coding-agents");
+        assertThat(estate.repos()).containsExactlyInAnyOrder("agents", "coding-agents");
+        assertThat(estate.order().pushes()).containsExactlyInAnyOrder("agents", "coding-agents");
         assertThat(estate.order().deploys()).isEmpty();
         assertThat(estate.order().unnamed()).isEmpty();
     }

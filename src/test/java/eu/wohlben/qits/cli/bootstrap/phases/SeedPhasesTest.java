@@ -438,16 +438,7 @@ class SeedPhasesTest {
         assertThat(SeedPhases.seedTree("eventstream", null)).isEqualTo("/src-eventstream");
     }
 
-    // --- the wire contracts qits-ci and qits-system compile against ------------------------------
-
-    private static final String CI_POM = """
-            <project>
-              <properties>
-                <qits.ci-daemon-protocol.version>2026.929.103640</qits.ci-daemon-protocol.version>
-                <qits.eventstream.version>2026.929.142419</qits.eventstream.version>
-              </properties>
-            </project>
-            """;
+    // --- the wire contract qits-system compiles against -------------------------------------------
 
     /** qits-system's root pom, which pins the target's runner — whitespace and all. */
     private static final String SYSTEM_POM = """
@@ -462,10 +453,9 @@ class SeedPhasesTest {
 
     /** The pin is the consumer checkout's own property, whitespace and all. */
     @Test
-    void theProtocolVersionIsTheOneTheCiCheckoutPins() {
-        assertThat(SeedPhases.protocolPin(CI_POM, "qits.ci-daemon-protocol.version"))
-                .isEqualTo("2026.929.103640");
-        assertThat(SeedPhases.protocolPin(SYSTEM_POM, "qits.system-runner-protocol.version"))
+    void theProtocolVersionIsTheOneTheConsumerCheckoutPins() {
+        assertThat(SeedPhases.protocolPin(SYSTEM_POM, "qits.system-runner-protocol.version",
+                "qits-system"))
                 .isEqualTo("2026.930.132340");
     }
 
@@ -478,19 +468,20 @@ class SeedPhasesTest {
     void aPinThatIsNotAReleaseStopsTheBootWithItsName() {
         assertThatThrownBy(() -> SeedPhases.protocolPin(
                 "<qits.system-runner-protocol.version>1.0.0-SNAPSHOT</qits.system-runner-protocol.version>",
-                "qits.system-runner-protocol.version"))
+                "qits.system-runner-protocol.version", "qits-system"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits.system-runner-protocol.version")
                 .hasMessageContaining("1.0.0-SNAPSHOT")
                 .hasMessageContaining("not a released version");
         assertThatThrownBy(() -> SeedPhases.protocolPin(
                 "<qits.system-runner-protocol.version>${revision}</qits.system-runner-protocol.version>",
-                "qits.system-runner-protocol.version"))
+                "qits.system-runner-protocol.version", "qits-system"))
                 .hasMessageContaining("not a released version");
         assertThatThrownBy(() -> SeedPhases.protocolPin("<project/>",
-                "qits.ci-daemon-protocol.version"))
+                "qits.system-runner-protocol.version", "qits-system"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("carries no <qits.ci-daemon-protocol.version>");
+                .hasMessageContaining("qits-system's root pom")
+                .hasMessageContaining("carries no <qits.system-runner-protocol.version>");
     }
 
     /**
@@ -520,16 +511,16 @@ class SeedPhasesTest {
         // Never the working tree: the checkout's own /src is not in the script at all.
         assertThat(script).doesNotContain("cd /src &&");
         // And the daemon's contract is the daemon's module.
-        assertThat(phases.protocolScript("ci-daemon", List.of("2026.929.103640")))
-                .contains("-pl ci-daemon-protocol -am");
+        assertThat(phases.protocolScript("system-runner-daemon", List.of("2026.929.103640")))
+                .contains("-pl system-runner-protocol -am");
     }
 
     private static final String RUNNER_PROTOCOL_JAR = "eu/wohlben/qits/qits-system-runner-protocol/"
             + "2026.930.132340/qits-system-runner-protocol-2026.930.132340.jar";
 
     /**
-     * A boot whose sources directory is this test's, holding a ci checkout and a system checkout
-     * that pin the two contracts.
+     * A boot whose sources directory is this test's, holding a system checkout that pins the
+     * runner's contract.
      */
     private Boot protocolBoot(ScriptedRunner runner, CannedHttp http) throws IOException {
         Boot boot = new Boot(TestConfig.from(Map.of("QITS_MACHINE_AUTH", "0",
@@ -539,8 +530,6 @@ class SeedPhasesTest {
         boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
         boot.state.srcDir = temp.resolve("src");
         boot.state.wrapperDir = temp;
-        Path ci = Files.createDirectories(boot.state.repoDir("ci"));
-        Files.writeString(ci.resolve("pom.xml"), CI_POM, StandardCharsets.UTF_8);
         Path system = Files.createDirectories(boot.state.repoDir("system"));
         Files.writeString(system.resolve("pom.xml"), SYSTEM_POM, StandardCharsets.UTF_8);
         return boot;
@@ -967,7 +956,7 @@ class SeedPhasesTest {
               <properties>
                 <qits.idp-golden-masters.version>2026.1027.165632</qits.idp-golden-masters.version>
                 <qits.idp-frontend-pacts-qits-edge-service.version>2026.1021.191659</qits.idp-frontend-pacts-qits-edge-service.version>
-                <qits.ci-service-pacts-qits-edge-service.version>2026.1028.12758</qits.ci-service-pacts-qits-edge-service.version>
+                <qits.containers-service-pacts-qits-edge-service.version>2026.1028.12758</qits.containers-service-pacts-qits-edge-service.version>
                 <qits.nowhere-app-pacts-qits-edge-service.version>2026.1001.1</qits.nowhere-app-pacts-qits-edge-service.version>
                 <qits.eventstream.version>2026.1018.151251</qits.eventstream.version>
               </properties>
@@ -1004,7 +993,7 @@ class SeedPhasesTest {
                         "qits-idp-frontend_qits-ui-components-jslib_qits-edge-service.json");
             }
             if (line.contains("ls-tree --name-only 6dbeb40a:pacts")) {
-                return ScriptedRunner.ok("qits-ci-service_qits-edge-service.json");
+                return ScriptedRunner.ok("qits-containers-service_qits-edge-service.json");
             }
             if (line.contains("show 2026.1021.191659:.config/qits/release.yml")) {
                 return ScriptedRunner.ok("contracts:", "  application: qits-idp");
@@ -1065,10 +1054,10 @@ class SeedPhasesTest {
                         + " -Dversion=2026.1021.191659")
                 .contains("'-DgeneratePom.description=qits-idp pacts with qits-edge-service"
                         + " (contracts)'")
-                .contains("-DartifactId=qits-ci-service-pacts-qits-edge-service"
+                .contains("-DartifactId=qits-containers-service-pacts-qits-edge-service"
                         + " -Dversion=2026.1028.12758")
                 // No release.yml read for that one: the description falls back to the repository.
-                .contains("'-DgeneratePom.description=qits-ci-service pacts with"
+                .contains("'-DgeneratePom.description=qits-containers-service pacts with"
                         + " qits-edge-service (contracts)'")
                 .doesNotContain("golden-masters").doesNotContain("nowhere");
         // The bytes are archives of the consumers' checkouts at the release — the commit, where
@@ -1079,7 +1068,7 @@ class SeedPhasesTest {
                         .resolve("qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar")
                 + " 2026.1021.191659 -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("git -C "
-                + boot.state.repoDir("ci") + " archive") && line.contains(" 6dbeb40a -- pacts"));
+                + boot.state.repoDir("containers") + " archive") && line.contains(" 6dbeb40a -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker cp ") && line.endsWith(
                 "cid-7:/tmp/qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar"));
         assertThat(runner.lines()).contains("docker start -a cid-7");
@@ -1771,13 +1760,13 @@ class SeedPhasesTest {
     /**
      * THE BOOT'S IDENTITY for a DEPLOYABLE, and the reason it exists: a seed built from main
      * applies main's migrations, and the released successor the train deploys minutes later
-     * refuses to start against a schema ahead of it. qits-ci is both seeded and deployed, and it
-     * is the one this cost. Same answer as the version the deploy phase asks for, by construction
+     * refuses to start against a schema ahead of it. qits-ci, seeded and deployed until
+     * qits-4058, is the one this cost. Same answer as the version the deploy phase asks for, by construction
      * — both go through PlatformModel.newestRelease over the version-sorted merged tags.
      */
     @Test
     void aDeployableStandsAtItsNewestRelease() {
-        assertThat(SeedPhases.bootIdentity("ci", ESTATE, TAGS)).isEqualTo("2026.812.153438");
+        assertThat(SeedPhases.bootIdentity("containers", ESTATE, TAGS)).isEqualTo("2026.812.153438");
     }
 
     /** A release publisher's output is a coordinate consumers pin, so it follows its tag too. */
@@ -1805,9 +1794,9 @@ class SeedPhasesTest {
     /** In scope but never released: main, which is what an empty answer means to the caller. */
     @Test
     void aRepositoryWithNoReleaseStaysOnMain() {
-        assertThat(SeedPhases.bootIdentity("ci", ESTATE, List.of())).isEmpty();
+        assertThat(SeedPhases.bootIdentity("containers", ESTATE, List.of())).isEmpty();
         // A stray tag is not a release.
-        assertThat(SeedPhases.bootIdentity("ci", ESTATE, List.of("latest"))).isEmpty();
+        assertThat(SeedPhases.bootIdentity("containers", ESTATE, List.of("latest"))).isEmpty();
     }
 
     /**
@@ -1819,7 +1808,7 @@ class SeedPhasesTest {
      */
     @Test
     void nothingButTheNameAndTheTagsDecidesWhatACheckoutStandsAt() {
-        assertThat(SeedPhases.bootIdentity("ci", ESTATE, TAGS)).isEqualTo("2026.812.153438");
+        assertThat(SeedPhases.bootIdentity("containers", ESTATE, TAGS)).isEqualTo("2026.812.153438");
         assertThat(SeedPhases.bootIdentity("eventstream", ESTATE, TAGS)).isEqualTo("2026.812.153438");
         assertThat(SeedPhases.bootIdentity("spa-projects", ESTATE, TAGS)).isEmpty();
     }
@@ -1948,7 +1937,7 @@ class SeedPhasesTest {
      */
     @Test
     void aBootstrapFromNothingPlacesPrivateApplicationsOnThePrivateServer() {
-        for (String app : List.of("deployments", "idp", "ci", PlatformModel.EVENTS, PlatformModel.ARTIFACTS, "mirror",
+        for (String app : List.of("deployments", "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS, "mirror",
                 PlatformModel.GITHOST, PlatformModel.PROJECTS, "containers", "system",
                 PlatformModel.WORKSPACES)) {
             assertThat(SeedPhases.pgPlacement(app, false, false)).as(app)

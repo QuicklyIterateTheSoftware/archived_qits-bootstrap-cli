@@ -112,8 +112,8 @@ public final class PlatformModel {
      * a qits-deployments deployment is skipped at compose-up, and the deploy loop hands the rest
      * over.
      * <p>
-     * qits-platform-idp is in here because every service that enforces machine auth is: a seed ci
-     * that cannot reach an issuer refuses this bootstrap's very first authenticated call.
+     * qits-platform-idp is in here because every service that enforces machine auth is: a seed
+     * service that cannot reach an issuer refuses this bootstrap's very first authenticated call.
      * qits-deployments is in here because it owns the topology AND the docker socket — nothing can
      * create the environment or deploy anything until it answers. It is one component: it replaces
      * the qits-cd and qits-serviceregistry pair the seed used to carry.
@@ -131,8 +131,8 @@ public final class PlatformModel {
      * dependency that crash-loops it. It is no deploy for that reason ({@link BootOrder#SEED_HELD_RESOURCES}).
      * <p>
      * <b>qits-events joined on 2026-08-10, because it is the BUS and the bus is now the only road a
-     * green build takes.</b> The direct ci -&gt; deployer announcement is retired; what is left is
-     * ci -&gt; outbox -&gt; qits-events -&gt; the deployer's durable subscriber. Every hop of that
+     * green build takes.</b> The direct build -&gt; deployer announcement is retired; what is left
+     * is outbox -&gt; qits-events -&gt; the deployer's durable subscriber. Every hop of that
      * chain has to exist before the FIRST deploy phase, and the pipeline used to bring the bus up
      * at phase 46 — six deployables after the first one announced. A seeded bus is one more seed
      * image and one more database; the alternative is a bootstrap whose first six deployments are
@@ -145,12 +145,10 @@ public final class PlatformModel {
      * why it starts before the first one. qits-githost is the git host, and the first push of the
      * boot is a push to it: nothing can be built from a repository nothing hosts.
      * <p>
-     * <b>qits-containers joined on 2026-08-11, and it is in the seed because qits-ci is.</b> It is
-     * the platform's container orchestrator: one service holds the docker socket and every module
-     * that needs a workload asks it, instead of each one shelling {@code docker run} with a
-     * vocabulary of its own. qits-ci hands it the step containers, so a ci that starts a pipeline
-     * before the orchestrator answers has nowhere to run a step — which is why this service is
-     * HEALTHY BEFORE THE FIRST PIPELINE, in the seed and in the deploy order both.
+     * <b>qits-containers joined on 2026-08-11.</b> It is the platform's container orchestrator: one
+     * service holds the docker socket and every module that needs a workload asks it, instead of
+     * each one shelling {@code docker run} with a vocabulary of its own. It joined for qits-ci's
+     * step containers; qits-ci is retired (qits-3382) and left the seed (qits-4058).
      * <p>
      * <b>qits-projects joined on 2026-08-21, and it is in the seed because a repository has a
      * NAME.</b> It owns the projects, and {@code /git/<projectId>/<repoName>} — the one clone url
@@ -225,7 +223,7 @@ public final class PlatformModel {
      * seed's 443 and every publish of the boot goes to it. The Java qits-artifacts left the seed.
      */
     public static final List<String> CORE = List.of(
-            "mirror", ARTIFACTS, GITHOST, PROJECTS, "ci",
+            "mirror", ARTIFACTS, GITHOST, PROJECTS,
             "containers", "deployments", "idp", CERTIFICATES, EVENTS, "system",
             WORKSPACES, "network-access", "gateway", "dns", "oci-postgresql");
 
@@ -331,7 +329,7 @@ public final class PlatformModel {
      * <p>
      * <b>qits-certificates sits directly after the idp</b> (qits-2524, qits-2645): it is the
      * platform's own certificate authority, and every application that hands its trust bundle to
-     * the containers it creates (the deployer, workspaces, ci, agents, projects) finds it already
+     * the containers it creates (the deployer, workspaces, agents, projects) finds it already
      * deployed. Unlike
      * the rest it has no hand-started container in the seed stack to be adopted from: the deployer
      * creates it fresh here, the same way it would for any ordinary application with nothing
@@ -352,7 +350,7 @@ public final class PlatformModel {
      */
     public static final List<String> SEED_DEPLOYED = List.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns", "mirror",
-            GITHOST, "containers", "ci", "system", "network-access", "gateway", ARTIFACTS);
+            GITHOST, "containers", "system", "network-access", "gateway", ARTIFACTS);
 
     /**
      * <b>The seed deploy that waits for {@code host-join}</b> (qits-3273). The seed registry
@@ -403,14 +401,14 @@ public final class PlatformModel {
      * coordinates are cut from repositories that are no part of the platform's pipeline:
      * <ul>
      *   <li>{@code qits-bootstrap-cli} and {@code qits-landing-app} are pact CONSUMERS — nine seed
-     *       services pin {@code qits-bootstrap-cli-pacts-<provider>}, qits-ci, qits-projects and
+     *       services pin {@code qits-bootstrap-cli-pacts-<provider>}, qits-projects and
      *       qits-system pin {@code qits-landing-app-pacts-<provider>} — so their {@code pacts/} at
      *       the pinned release is the only source of those jars;
      * </ul>
      * {@code qits-platform-access-monorepo} was the third until qits-3494. It is still a pact
-     * consumer and the producer of {@code qits-platform-access-cli-binary}, which qits-ci COMPILES
-     * against (the pin of the {@code qits} binary its release steps download), and phase 1 still
-     * seeds both from its pinned release. But it also deploys an application —
+     * consumer and the producer of {@code qits-platform-access-cli-binary}, the {@code qits}
+     * binary qits-workspace-oci pins, and phase 1 still seeds both from their pinned releases. But
+     * it also deploys an application —
      * qits-platform-access-mcp-service, from its {@code deployments.yml} — and a read-only
      * repository derives no deploy, so a cold boot left the MCP service down. A train deploy
      * pushes main and the release tag to the platform git host and replays the release there, so
@@ -520,7 +518,7 @@ public final class PlatformModel {
      */
     public static String repoPath(String name) {
         return switch (name) {
-            case "ci-daemon", "workspace-daemon", "workspaces-runner-daemon",
+            case "workspace-daemon", "workspaces-runner-daemon",
                  "system-runner-daemon", "projects-daemon" ->
                     "daemons/" + repo(name);
             case "oci", "oci-postgresql", "oci-workspace", "oci-workspace-editor" ->
@@ -597,10 +595,10 @@ public final class PlatformModel {
      * qits-eventstream's terms rather than published by this method — see {@link BootOrder}.
      * <p>
      * <b>The daemons are the same shape again, with the wire contract as the module.</b>
-     * qits-ci compiles against {@code qits-ci-daemon-protocol} and qits-system against
-     * {@code qits-system-runner-protocol} — plain jars — and the other module of each reactor is a
-     * native binary nobody resolves. {@code qits-ci-runner-protocol} was the third until the CI
-     * runner retired (qits-1547).
+     * qits-system compiles against {@code qits-system-runner-protocol} — a plain jar — and the
+     * other module of the reactor is a native binary nobody resolves. {@code qits-ci-runner-protocol}
+     * left with the CI runner (qits-1547), and {@code qits-ci-daemon-protocol} with qits-ci
+     * (qits-4058).
      * <p>
      * {@code SeedPhases} turns this into {@code -pl <modules> -am}, and {@code -am} is not optional:
      * it carries the ROOT POM with the modules, and an artifact whose parent the registry does not
@@ -609,10 +607,9 @@ public final class PlatformModel {
     public static String mavenModule(String name) {
         return switch (name) {
             case "containers" -> "client";
-            case "ci-daemon" -> "ci-daemon-protocol";
             case "system-runner-daemon" -> "system-runner-protocol";
-            // qits-system compiles against the workspace daemon's contract, and qits-ci against the
-            // binary pin — see READ_ONLY_REPOS. The Java qits-projects compiled against both
+            // qits-system compiles against the workspace daemon's contract. qits-ci compiled
+            // against the binary pin until it retired. The Java qits-projects compiled against both
             // daemons' contracts; the Go service (qits-3398) compiles against no jar.
             case "projects-daemon" -> "projects-daemon-protocol";
             case "workspace-daemon" -> "workspace-daemon-protocol";
@@ -660,9 +657,8 @@ public final class PlatformModel {
      * key is now simply the component and nothing decides a plane. The application name is still
      * the wire alias, the container name and the client id — it just has one shape.
      * <p>
-     * <b>Three applications keep one name</b>, and it is the same reason for all three: the daemons
-     * are already in the grammar ({@code qits-ci-daemon}, {@code qits-workspace-daemon},
-     * {@code qits-projects-daemon}).
+     * <b>The daemons keep one name</b>: they are already in the grammar
+     * ({@code qits-workspace-daemon}, {@code qits-projects-daemon}).
      */
     private static final Map<String, String> REPOSITORIES = Map.ofEntries(
             Map.entry("oci", "qits-build-images-oci"),
@@ -683,7 +679,6 @@ public final class PlatformModel {
             // THE CERTIFICATES SERVICE IS THE GO SERVICE (qits-3708): qits-certificates-goservice,
             // model CERTIFICATES by the plain derivation. The Java qits-certificates-service is
             // retired and no part of the boot's model any more.
-            Map.entry("ci", "qits-ci-service"),
             Map.entry("containers", "qits-containers-service"),
             Map.entry("docs", "qits-docs-service"),
             Map.entry("network-access", "qits-network-access-service"),
@@ -834,8 +829,8 @@ public final class PlatformModel {
      * <b>What made a UUID reachable is qits-projects being in the seed</b> ({@link #CORE}). It
      * answers before the first push, so {@code git-repos} registers each (uuid, name) pair the
      * moment it creates the bare and every push of the run is name-addressed — which is what puts
-     * {@code repoName} on each push's event, and therefore what lets qits-ci's trigger selection
-     * match the release replays by name rather than falling back to the id.
+     * {@code repoName} on each push's event, so a consumer matches it by name rather than by the
+     * id.
      * <p>
      * It takes no repository name, and the absence is the point: a mint that read one would be a
      * derivation someone could repeat.
@@ -848,9 +843,9 @@ public final class PlatformModel {
      * The <b>wire alias</b>: the address peers dial, and the name a cutover finds its predecessor
      * by. It is the deployer's {@code PdNetworks.alias}, restated here because the seed containers
      * have to answer to the same names the deployed ones will — a run-arg that injects
-     * {@code http://prod-qits-ci:8080} is wrong for the seven minutes before ci is deployed unless
-     * the seed ci is already reachable under that name.
-     * <p>It is {@code <env>-<app>} for every application — {@code prod-qits-ci}, {@code
+     * {@code http://prod-qits-system:8080} is wrong for the minutes before qits-system is deployed
+     * unless the seed qits-system is already reachable under that name.
+     * <p>It is {@code <env>-<app>} for every application — {@code prod-qits-system}, {@code
      * dev-qits-idp} — and the qualifier is what lets two tiers hold one application's address on
      * the network they share.
      *
@@ -902,7 +897,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "mirror", ARTIFACTS,
-            GITHOST, "containers", "ci", "system", "deployments", "network-access", "gateway",
+            GITHOST, "containers", "system", "deployments", "network-access", "gateway",
             "dns");
 
     /** Whether the application named is {@code exposure: private} — see {@link #PRIVATE_EXPOSURE}. */
@@ -1072,8 +1067,8 @@ public final class PlatformModel {
      * <b>The label an application publishes itself at</b> — the leftmost label of
      * {@code <app>[.<env>].<project>.<domain>}, which is how every browser name is read. It is the
      * application name with the {@code qits-} and {@code platform-} prefixes stripped, so
-     * {@code platform-idp} is reached at {@code idp.<env>.<project>.<domain>} and {@code ci} at
-     * {@code ci.<env>.<project>.<domain>}.
+     * {@code platform-idp} is reached at {@code idp.<env>.<project>.<domain>} and {@code system} at
+     * {@code system.<env>.<project>.<domain>}.
      * <p>
      * <b>The derivation is qits-deployments', restated.</b> {@code DeployService.browserHost} builds
      * the host the deployer projects for an application and strips exactly these two prefixes; this
@@ -1273,7 +1268,7 @@ public final class PlatformModel {
      * resource in its own {@code deployments.yml}, and qits-deployments creates the client, records
      * the secret in its {@code pd_resource} registry and injects the triple at deploy. That path
      * needs a deployer, a registry and a running idp, which is exactly what these five come up
-     * BEFORE. qits-projects, qits-ci, qits-containers and qits-deployments boot from the seed stack
+     * BEFORE. qits-projects, qits-containers and qits-deployments boot from the seed stack
      * and speak to each other from their first second; qits-platform-edge is the door, and a door
      * with no session client refuses every browser that arrives while the train is still running.
      * <p>
@@ -1303,7 +1298,7 @@ public final class PlatformModel {
      * fetches its certificate with it. The Java registry it replaced held no client in the seed.
      */
     public static final List<String> SEED_IDP_CLIENT_APPS =
-            List.of(PROJECTS, "ci", "containers", "deployments", CERTIFICATES, "system",
+            List.of(PROJECTS, "containers", "deployments", CERTIFICATES, "system",
                     WORKSPACES, GITHOST, ARTIFACTS, EVENTS);
 
     /**

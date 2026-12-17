@@ -43,9 +43,9 @@ import java.util.Set;
  *   <li><b>The byte plane: mirror, then artifacts, then githost.</b> Every image build and every
  *       dependency resolution after the mirror goes through it, so its cutover belongs before the
  *       services whose builds it feeds rather than in the middle of them. qits-githost comes after
- *       qits-artifacts and before qits-ci, because ci reads pipeline config out of the git host and
- *       clones from it — and because the githost's own deployment re-hosts the repository this
- *       train pushes to, the same self-referential class as the deployer. "artifacts" here is
+ *       qits-artifacts, because the githost's own deployment re-hosts the repository this
+ *       train pushes to, the same self-referential class as the deployer. It came before qits-ci
+ *       too, until qits-ci was retired (qits-3382, qits-4058). "artifacts" here is
  *       the registry, the Go qits-artifacts-goservice since qits-3560; the Java service it
  *       replaced is bound by no rule.
  *   <li><b>qits-docs after qits-artifacts, because it reads from it.</b> It used to be forced:
@@ -53,23 +53,21 @@ import java.util.Set;
  *       plane and refused the deployment before qits-artifacts had one (the wohlben.eu bootstrap of
  *       2026-09-10). That store is retired, so the order is now the general rule — an application
  *       that addresses another deploys after it. After qits-githost, and before qits-containers.
- *   <li><b>qits-containers before qits-ci, forced.</b> ci runs every pipeline step as a container
- *       it asks this service for, so a ci cutover landing while the orchestrator is mid-cutover is
- *       a pipeline with nowhere to run. Deploying the orchestrator first puts its window before
- *       ci's rather than inside it.
+ *   <li><b>qits-containers before qits-ci</b> was forced while qits-ci ran its steps through it.
+ *       qits-ci is retired, and the rule went with it (qits-4058).
  *   <li><b>qits-orchestrator after every service it calls.</b> It runs technical processes —
  *       multi-step jobs that only send requests to peers — so it is a caller and nothing calls it.
  *       Its first process is the unified deletion run, which drives qits-artifacts,
- *       qits-containers, qits-ci and the deployer. Not a startup dependency: it holds a scheduler,
+ *       qits-containers and the deployer (and drove qits-ci until it retired). Not a startup dependency: it holds a scheduler,
  *       so a cutover that lands while a peer is mid-cutover is a run whose steps fail against a
  *       service that is being replaced.
  *   <li><b>qits-maintenance after the five it reads</b> — the catalog from qits-projects, the
- *       manifests from qits-githost, the versions from qits-artifacts and qits-mirror, and it asks
- *       qits-ci to apply a bump — for the orchestrator's reason: it holds a scheduler too. It is
+ *       manifests from qits-githost, the versions from qits-artifacts and qits-mirror (it asked
+ *       qits-ci to apply a bump until qits-ci retired) — for the orchestrator's reason: it holds a scheduler too. It is
  *       not in the seed: nothing calls it, so nothing waits on it.
  *   <li><b>qits-system last of the platform's applications.</b> It calls no peer at all — its
  *       panels read the host's docker daemon — so nothing constrains it from above; it goes after
- *       containers, ci, orchestrator and maintenance because its own cutover DROPS every open
+ *       containers, orchestrator and maintenance because its own cutover DROPS every open
  *       terminal, and put earlier the successor would take the sessions of an operator watching
  *       the rest of the train go by.
  *   <li><b>qits-configuration was fourth, and is gone</b> (qits-765, qits-1396): the deployer
@@ -103,29 +101,19 @@ public final class CutoverRules {
             new Rule(PlatformModel.ARTIFACTS, PlatformModel.GITHOST,
                     "The byte plane's three sit together, and their order inside it is forced."
                             + " qits-githost comes after qits-artifacts"),
-            new Rule(PlatformModel.GITHOST, "ci",
-                    "qits-githost comes after qits-artifacts and before qits-ci, because ci reads"
-                            + " pipeline config out of the git host and clones from it"),
             new Rule(PlatformModel.GITHOST, "docs",
                     "It goes after qits-githost rather than between the byte plane's three"),
             new Rule(PlatformModel.ARTIFACTS, "docs",
                     "qits-docs comes AFTER qits-artifacts, because it reads from it."),
             new Rule("docs", "containers",
-                    "and before qits-containers, whose place against qits-ci is forced."),
-            new Rule("containers", "ci",
-                    "ci runs every pipeline step as a container it asks this service for, so a ci"
-                            + " cutover landing while the orchestrator is mid-cutover is a pipeline"
-                            + " with nowhere to run."),
+                    "After qits-githost, and before qits-containers."),
             orchestrator(PlatformModel.ARTIFACTS),
             orchestrator("containers"),
-            orchestrator("ci"),
             maintenance(PlatformModel.PROJECTS),
             maintenance("mirror"),
             maintenance(PlatformModel.ARTIFACTS),
             maintenance(PlatformModel.GITHOST),
-            maintenance("ci"),
             system("containers"),
-            system("ci"),
             system("orchestrator"),
             system(PlatformModel.MAINTENANCE));
 
@@ -135,8 +123,8 @@ public final class CutoverRules {
     private static Rule orchestrator(String before) {
         return new Rule(before, "orchestrator",
                 "Its first process is the platform's unified deletion run, which drives"
-                        + " qits-artifacts, qits-containers, qits-ci and the deployer, and each of"
-                        + " those four is above it here. [...] it holds a scheduler, so a cutover"
+                        + " qits-artifacts, qits-containers and the deployer, and each of"
+                        + " those three is above it here. [...] it holds a scheduler, so a cutover"
                         + " that lands while a peer is mid-cutover is a run whose steps fail against"
                         + " a service that is being replaced.");
     }
@@ -144,9 +132,8 @@ public final class CutoverRules {
     private static Rule maintenance(String before) {
         return new Rule(before, PlatformModel.MAINTENANCE,
                 "It reads the catalog from qits-projects, the manifests from qits-githost, the"
-                        + " versions from qits-artifacts and qits-platform-mirror, and it asks"
-                        + " qits-ci to apply a bump — five callees, every one of them above it"
-                        + " here.");
+                        + " versions from qits-artifacts and qits-platform-mirror — four callees,"
+                        + " every one of them above it here.");
     }
 
     private static Rule system(String before) {

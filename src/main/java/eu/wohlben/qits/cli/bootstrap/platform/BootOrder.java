@@ -32,12 +32,12 @@ import java.util.stream.Collectors;
  * <p>
  * <b>The pushes</b> are every repository the boot hosts that is no application of the deployer:
  * each needs a repository on the platform git host and a main push, so that qits-projects can
- * inventory it, qits-workspaces can release it and qits-ci can discover its event pipelines — and
- * nothing more. What that has meant, repository by repository, is the history the list kept:
+ * inventory it and the release flow can release it — and nothing more. What that has meant,
+ * repository by repository, is the history the list kept:
  * <ul>
- *   <li><b>qits-ci-daemon</b> ships no image and no health endpoint, so it is no deployable — but
- *       its binary is an ordinary release-train artifact, and a release train needs the repository
- *       on the git host.
+ *   <li><b>qits-ci-daemon</b> shipped no image and no health endpoint, so it was no deployable —
+ *       but its binary was an ordinary release-train artifact. It left the wrapper with qits-ci
+ *       (qits-3382).
  *   <li><b>The image publishers</b> (2026-08-10): qits-workspace-oci, qits-workspace-daemon and
  *       qits-projects-daemon publish versioned docker images the platform pins —
  *       qits/workspace-base, qits/workspace, qits/projects-daemon, qits/project-agent — and none

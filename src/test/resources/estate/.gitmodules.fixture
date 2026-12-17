@@ -46,12 +46,6 @@
 	ignore = all
 	branch = main
 	update = merge
-[submodule "qits-ci-service"]
-	path = components/qits-ci/qits-ci-service
-	url = ../qits-ci-service.git
-	ignore = all
-	branch = main
-	update = merge
 [submodule "qits-projects-goservice"]
 	path = components/qits-projects/qits-projects-goservice
 	url = ../qits-projects-goservice.git
@@ -64,12 +58,6 @@
 	ignore = all
 	branch = main
 	update = merge
-[submodule "qits-ci-daemon"]
-	path = components/qits-ci/qits-ci-daemon
-	url = ../qits-ci-daemon.git
-	ignore = all
-	update = merge
-	branch = main
 [submodule "qits-events-goservice"]
 	path = components/qits-events/qits-events-goservice
 	url = ../qits-events-goservice.git

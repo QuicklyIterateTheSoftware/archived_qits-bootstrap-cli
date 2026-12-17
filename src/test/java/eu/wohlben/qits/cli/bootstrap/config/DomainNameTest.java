@@ -66,7 +66,7 @@ class DomainNameTest {
     void aBootWithoutADomainIsRefusedNamingTheKnobAndWhy() {
         assertThat(DomainName.missingRefusal(true)).isNull();
         assertThat(DomainName.missingRefusal(false))
-                .contains("QITS_DOMAIN", "--domain", "subdomain", "https://ci.qits.<domain>",
+                .contains("QITS_DOMAIN", "--domain", "subdomain", "https://system.qits.<domain>",
                         "could never pass");
     }
 }

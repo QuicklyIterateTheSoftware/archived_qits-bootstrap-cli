@@ -124,25 +124,23 @@ class BootstrapPlanTest {
 
     /**
      * <b>Each protocol jar lands immediately before the image that compiles against it, and
-     * nowhere on a warm rerun.</b> qits-ci pins the daemon's contract and qits-system the target
-     * runner's, both as released coordinates, so neither image build resolves until its jar is
-     * in the file repository; a run that builds no image seeds neither. The CI runner's contract
-     * is gone with the CI runner (qits-1547).
+     * nowhere on a warm rerun.</b> qits-system pins the target runner's contract as a released
+     * coordinate, so its image build does not resolve until the jar is in the file repository; a
+     * run that builds no image seeds none. The CI runner's contract is gone with the CI runner
+     * (qits-1547), and qits-ci's daemon contract with qits-ci (qits-4058).
      */
     @Test
     void theProtocolJarsAreSeededImmediatelyBeforeTheImagesThatCompileAgainstThem() {
         List<String> ids = ids(plan(Map.of()));
 
-        int ci = ids.indexOf("seed-image-ci");
-        assertThat(ids.get(ci - 1)).isEqualTo("seed-qits-ci-daemon-protocol");
         int system = ids.indexOf("seed-image-system");
         assertThat(ids.get(system - 1)).isEqualTo("seed-qits-system-runner-protocol");
-        assertThat(ids).containsSubsequence("maven-seed", "seed-qits-ci-daemon-protocol");
+        assertThat(ids).containsSubsequence("maven-seed", "seed-qits-system-runner-protocol");
         assertThat(ids).doesNotContain("seed-qits-ci-runner-protocol",
-                "publish-qits-ci-daemon-protocol");
+                "seed-qits-ci-daemon-protocol", "seed-image-ci");
 
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1")))).doesNotContain(
-                "seed-qits-ci-daemon-protocol", "seed-qits-system-runner-protocol");
+                "seed-qits-system-runner-protocol");
     }
 
     /**
@@ -157,8 +155,7 @@ class BootstrapPlanTest {
 
         assertThat(ids).containsSubsequence("seed-golden-masters", "maven-seed",
                 "seed-qits-runner", "seed-qits-system-runner-protocol", "seed-image-system",
-                "ci-daemon", "system-runner-image");
-        assertThat(ids).containsSubsequence("seed-golden-masters", "seed-image-ci");
+                "musl-builder", "system-runner-image");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
                 .doesNotContain("seed-golden-masters", "seed-qits-runner");
     }
@@ -201,15 +198,16 @@ class BootstrapPlanTest {
 
     /**
      * <b>Every compile-scoped coordinate a seed image takes from another repository's release lands
-     * before that image</b> (qits-889): qits-ci's pin of the {@code qits} binary beside its daemon
-     * contract, and qits-system's two daemon contracts. The Go qits-projects (qits-3398) compiles
-     * against no daemon contract, so qits-projects-daemon-protocol is seeded for nobody.
+     * before that image</b> (qits-889): qits-system's two daemon contracts. The Go qits-projects
+     * (qits-3398) compiles against no daemon contract, so qits-projects-daemon-protocol is seeded
+     * for nobody. qits-ci's pin of the {@code qits} binary and its daemon contract went with it
+     * (qits-4058).
      */
     @Test
     void theDaemonContractsTheSeedImagesCompileAgainstLandBeforeThem() {
         List<String> ids = ids(plan(Map.of()));
 
-        assertThat(ids).containsSubsequence("maven-seed", "seed-qits-platform-access-cli-binary",
+        assertThat(ids).doesNotContain("seed-qits-platform-access-cli-binary",
                 "seed-qits-ci-daemon-protocol", "seed-image-ci");
         assertThat(ids).containsSubsequence("seed-image-projects-goservice",
                 "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol",
@@ -321,20 +319,21 @@ class BootstrapPlanTest {
     }
 
     /**
-     * The target's runner image is built straight after the ci-daemon — it is compiled on the
-     * toolchain image that phase makes — and before the seed stack, so it exists by the time it
-     * is started. The ci-slot image every run executes in is a step image built before both.
+     * The target's runner image is built straight after the musl builder image — it is compiled
+     * in it — and before the seed stack, so it exists by the time it is started. The ci-slot image
+     * every run executes in is a step image built before both. No qits-ci-daemon is built
+     * (qits-4058).
      */
     @Test
     void theRunnerImageIsBuiltOnTheDaemonsToolchainBeforeTheStack() {
         List<String> ids = ids(plan(Map.of()));
 
-        assertThat(ids.get(ids.indexOf("ci-daemon") + 1)).isEqualTo("system-runner-image");
-        assertThat(ids).containsSubsequence("step-image-ci-slot", "seed-toolchain", "ci-daemon",
+        assertThat(ids.get(ids.indexOf("musl-builder") + 1)).isEqualTo("system-runner-image");
+        assertThat(ids).containsSubsequence("step-image-ci-slot", "seed-toolchain", "musl-builder",
                 "system-runner-image", "seed-stack");
-        assertThat(ids).doesNotContain("runner-image");
+        assertThat(ids).doesNotContain("runner-image", "ci-daemon");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
-                .doesNotContain("system-runner-image", "step-image-ci-slot");
+                .doesNotContain("system-runner-image", "step-image-ci-slot", "musl-builder");
     }
 
     /**
@@ -458,7 +457,7 @@ class BootstrapPlanTest {
             assertThat(seedDeploys).containsExactly("seed-deploy-idp", "seed-deploy-certificates-goservice",
                     "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
                     "seed-deploy-dns", "seed-deploy-mirror", "seed-deploy-githost-goservice",
-                    "seed-deploy-containers", "seed-deploy-ci", "seed-deploy-system",
+                    "seed-deploy-containers", "seed-deploy-system",
                     "seed-deploy-network-access", "seed-deploy-gateway", "seed-deploy-artifacts-goservice");
             // Contiguous but the last: nothing builds, publishes or pushes in the middle of step
             // two. The registry's waits for the host's join (qits-3273).
@@ -497,32 +496,30 @@ class BootstrapPlanTest {
         assertThat(ids).containsSubsequence("maven-seed", "seed-image-mirror",
                 "seed-image-artifacts-goservice", "seed-image-githost-goservice", "seed-image-oci-postgresql",
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
-                "seed-qits-platform-access-cli-binary", "seed-qits-ci-daemon-protocol",
-                "seed-image-ci", "seed-image-deployments", "seed-image-idp",
+                "seed-image-deployments", "seed-image-idp",
                 "seed-image-containers", "seed-image-projects-goservice",
                 "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
-                "step-image-ci-slot", "seed-toolchain", "ci-daemon", "system-runner-image");
-        // The ci image consumes the jars maven-seed builds, and the store holds them by then, from
-        // store-seed.
-        assertThat(ids).containsSubsequence("maven-seed", "seed-image-ci", "store-seed",
+                "step-image-ci-slot", "seed-toolchain", "musl-builder", "system-runner-image");
+        // The system image consumes the jars maven-seed builds, and the store holds them by then,
+        // from store-seed. No qits-ci image (qits-4058).
+        assertThat(ids).containsSubsequence("maven-seed", "seed-image-system", "store-seed",
                 "deploy-projects-goservice");
+        assertThat(ids).doesNotContain("seed-image-ci", "ci-daemon", "seed-deploy-ci");
         assertThat(ids).containsSubsequence("store-seed", "deploy-githost-goservice");
         // No edge image: the edge is retired (qits-3273).
         assertThat(ids).doesNotContain("seed-image-edge");
-        // The daemon digest is written into the compose file and the deployer's settings, so it
-        // is measured before either.
         // AND THE IDENTITY ORDER INSIDE IT. The seed services' clients are created against a
         // running idp, so the idp comes up alone between the bootstrap's own pair and the five it
         // makes — and compose-file is BELOW all three, because the secrets it renders do not exist
         // until the idp has issued them.
-        assertThat(ids).containsSubsequence("ci-daemon", "idp-bootstrap-client", "seed-idp",
+        assertThat(ids).containsSubsequence("system-runner-image", "idp-bootstrap-client", "seed-idp",
                 "idp-clients", "compose-file", "seed-stack", "seed-health",
                 "register-token");
         // The deployer's extras file and the two phases that moved it into qits-configuration are
         // gone with that service (qits-765): the settings go to the deployer's own store.
         assertThat(ids).doesNotContain("pd-extras", "configuration-import", "configuration-flip",
                 "seed-image-configuration", "seed-deploy-configuration", "deploy-configuration");
-        assertThat(ids).containsSubsequence("ci-daemon", "seed-health", "deployment-settings");
+        assertThat(ids).containsSubsequence("system-runner-image", "seed-health", "deployment-settings");
         // The phase that wrote a secret per client into the generated files is gone outright.
         assertThat(ids).doesNotContain("idp-secrets");
         // postgres before every file that addresses it: the deployer refuses to boot without the
@@ -803,7 +800,7 @@ class BootstrapPlanTest {
         List<String> warm = ids(plan(Map.of("QITS_SKIP_BUILD", "1")));
 
         assertThat(warm).contains("seed-skipped")
-                .doesNotContain("ci-daemon", "seed-image-ci", "seed-image-edge",
+                .doesNotContain("musl-builder", "seed-image-edge",
                         "seed-image-oci-postgresql", "seed-image-events",
                         "seed-image-containers", "seed-qits-runner", "seed-toolchain",
                         "maven-seed");
@@ -879,7 +876,7 @@ class BootstrapPlanTest {
     void theWorkspaceImagesAreBuiltProducersFirstBeforeTheIdp() {
         List<String> ids = ids(plan(Map.of()));
 
-        assertThat(ids).containsSubsequence("seed-toolchain", "ci-daemon", "system-runner-image",
+        assertThat(ids).containsSubsequence("seed-toolchain", "musl-builder", "system-runner-image",
                 "seed-qits-cli", "seed-node-browser-base", "seed-workspace-base", "seed-workspace",
                 "seed-project-agent", "idp-bootstrap-client", "seed-idp", "store-seed",
                 "images-publish", "daemon-publish", "publish-credential-release");

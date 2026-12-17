@@ -143,7 +143,7 @@ public class SeedPhases {
      * <p>
      * These containers are stock maven images with an empty local repository, so each one used to
      * pull the whole dependency world from Maven Central again — the seed phase, then one publish
-     * per library, then the ci-daemon build. Four bootstraps in one evening on 2026-08-11 and
+     * per library, then the native builds. Four bootstraps in one evening on 2026-08-11 and
      * Central's CDN throttled this host: the maven phases crawled for hours and attempt 4 died at
      * the qits-blobstore publish on a 502 from the mirror's central proxy. A named volume outlives
      * both the phase and the run, so the second bootstrap of an evening downloads nothing.
@@ -691,7 +691,6 @@ public class SeedPhases {
             BootstrapState state = new BootstrapState(
                     boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME));
             state.read();
-            boot.state.daemonSha = state.daemonSha().orElse(null);
             // ONE identity key, and it is the bootstrap's own. The seed services' secrets are read
             // back from qits-deployments' registry by the idp-clients phase, because that is where
             // they live from the moment the idp issues them.
@@ -717,8 +716,6 @@ public class SeedPhases {
                 return;
             }
             ctx.log("  " + state.file());
-            ctx.log("  recorded daemon digest: "
-                    + (boot.state.daemonSha == null ? "none" : shortSha(boot.state.daemonSha)));
             ctx.log("  recorded bootstrap client secret: "
                     + (boot.state.bootstrapSecret == null ? "none yet" : "yes"));
             ctx.log("  recorded repository storage ids: " + boot.state.repositoryIds.size() + " of "
@@ -730,15 +727,14 @@ public class SeedPhases {
         });
     }
 
-    /** The skip-build path's one duty: the digest is a run-pinned value the compose file needs. */
+    /**
+     * The skip-build path's marker. It used to require the recorded qits-ci-daemon digest, which
+     * the compose file needed; qits-ci left the seed (qits-4058), so nothing is required now.
+     */
     public Phase skipBuildGate() {
         return new Phase("seed-skipped", "seed builds skipped (QITS_SKIP_BUILD)", ctx -> {
-            if (boot.state.daemonSha == null || boot.state.daemonSha.isBlank()) {
-                throw new IllegalStateException("QITS_SKIP_BUILD is set but no DAEMON_SHA was "
-                        + "recorded in " + BootstrapState.FILE_NAME + " — rerun without it");
-            }
-            ctx.log("  reusing the recorded ci-daemon digest " + shortSha(boot.state.daemonSha));
-            ctx.note("digest " + shortSha(boot.state.daemonSha));
+            ctx.log("  reusing the images and binaries an earlier run built");
+            ctx.note("builds skipped");
         });
     }
 
@@ -1360,9 +1356,9 @@ public class SeedPhases {
      * The step images a bootstrap builds, each {@code qits/build-images/<name>:latest}.
      * <p>
      * <b>ci-slot is the one a run really uses since the CI step (qits-1547).</b> Every step of a
-     * run executes in one {@code qits/build-images/ci-slot} container its CI lease starts, and
-     * qits-ci pins {@code ci-slot:latest} by digest at accept — so a store without it is a first
-     * release replay that never runs. The others are still built for the recipes that name them.
+     * run executes in one {@code qits/build-images/ci-slot} container its lease starts, and
+     * qits-release pins {@code ci-slot:latest} by digest — so a store without it is a first
+     * release that never runs. The others are still built for the recipes that name them.
      */
     static final List<String> STEP_IMAGES = List.of("ci-base", "maven-base", "userflows-base",
             "node-base", "node-docker-base", "ci-slot");
@@ -1390,7 +1386,7 @@ public class SeedPhases {
                     oci.resolve(name).resolve("Dockerfile"), oci, List.of(),
                     stepImageTarget(name), ctx::log);
             Boot.must(result, "build of qits/build-images/" + name + " failed");
-            // qits-ci resolves an unqualified qits/* step image against the registry host, so a run
+            // A step's unqualified qits/* image is resolved against the registry host, so a run
             // pulls registry.qits.<domain>/qits/build-images/<name>. The seed loads it into the
             // host daemon under the bare tag and the fresh registry has not got it, so tag it under
             // the registry host too: docker run then finds it locally, before any pull. This is the
@@ -1526,25 +1522,20 @@ public class SeedPhases {
         return version == null ? "/src" : "/src@" + version;
     }
 
-    // --- the two wire contracts qits-ci compiles against -----------------------------------------
+    // --- the wire contracts seed services compile against -----------------------------------------
 
     /** The Maven group every qits library is published under, as a path. */
     static final String QITS_GROUP_PATH = "eu/wohlben/qits";
 
     /**
-     * <b>The version of one protocol jar the ci checkout pins</b> — the value of a root-pom
-     * property such as {@code qits.ci-daemon-protocol.version}.
+     * <b>The version of one jar a service's root pom pins</b> — the value of a property such as
+     * {@code qits.system-runner-protocol.version}. Refusals name {@code owner}.
      * <p>
      * It stops the boot rather than answering null, and says which of the three things is wrong:
      * the property is gone, it names a snapshot, or it is a reference to something else. A cold
      * boot can only publish what a release tag holds, so anything that is not a plain released
-     * version is a seed-image-ci that fails ten minutes later on a coordinate nobody can name.
+     * version is a seed image that fails ten minutes later on a coordinate nobody can name.
      */
-    static String protocolPin(String ciPom, String property) {
-        return protocolPin(ciPom, property, "qits-ci");
-    }
-
-    /** The same read of another service's root pom, whose refusals name that service. */
     static String protocolPin(String pom, String property, String owner) {
         java.util.regex.Matcher pin = java.util.regex.Pattern.compile(
                 "<" + java.util.regex.Pattern.quote(property) + ">\\s*([^<]*?)\\s*</"
@@ -1589,17 +1580,16 @@ public class SeedPhases {
      * <b>A wire contract a seed service compiles against, seeded at the version that service
      * PINS — before its seed image, which cannot be built without it.</b>
      * <p>
-     * qits-ci's reactor dropped its own {@code ci-daemon-protocol} module for a dependency on the
-     * released jar, and took {@code qits-ci-runner-protocol} the same way until the CI runner
-     * retired (qits-1547): external coordinates, belonging to a daemon repository rather than to a
-     * library. No phase
-     * published either, so a bootstrap died in the ci image build on
-     * {@code qits-ci-daemon-protocol:jar (absent)}. The live platform never saw it — its store
-     * holds every version ever released.
+     * qits-ci's reactor, the first such consumer, dropped its own {@code ci-daemon-protocol} module
+     * for a dependency on the released jar: an external coordinate, belonging to a daemon repository
+     * rather than to a library. No phase published it, so a bootstrap died in the ci image build on
+     * {@code qits-ci-daemon-protocol:jar (absent)}. The live platform never saw it — its store holds
+     * every version ever released. qits-ci left the seed (qits-4058); qits-system is the consumer
+     * now.
      * <p>
-     * <b>The version is read out of the ci checkout, because that checkout is what is about to be
-     * built.</b> It is the value of a root-pom property, and it is rarely the daemon's newest
-     * release: the pin moves with a bump in qits-ci, days behind the daemon.
+     * <b>The version is read out of the consumer's checkout, because that checkout is what is about
+     * to be built.</b> It is the value of a root-pom property, and it is rarely the daemon's newest
+     * release: the pin moves with a bump in the consumer, days behind the daemon.
      * <p>
      * <b>Built from the release TAG and never from the daemon's working tree.</b> A released
      * coordinate is immutable, and the store refuses to overwrite one; the checkout stands on main,
@@ -1609,20 +1599,17 @@ public class SeedPhases {
      * nothing.
      * <p>
      * <b>Into the FILE repository only (qits-889).</b> The seed image builds resolve from it and
-     * from nothing else of this platform. The store needs the jar as well — qits-ci's release
-     * build, later in this boot, resolves from there — and gets it from {@code store-seed}, which
+     * from nothing else of this platform. The store needs the jar as well — the consumer's release
+     * build resolves from there — and gets it from {@code store-seed}, which
      * uploads the file repository once the idp exists. A version the file repository already holds
      * is left alone. The build resolves Maven Central direct: no mirror runs in phase 1.
      * <p>
-     * <b>qits-system is the second consumer since qits-1547</b>: it compiles against
-     * {@code qits-system-runner-protocol} the same way, and its seed image is built after this
-     * phase for the reason qits-ci's is.
+     * <b>qits-system compiles against {@code qits-system-runner-protocol}</b> (qits-1547), and its
+     * seed image is built after this phase for that reason.
      *
-     * @param consumer    the model name of the service whose root pom pins it — {@code ci},
-     *                    {@code system}
-     * @param repoName    the model name of the daemon repository — {@code ci-daemon},
-     *                    {@code system-runner-daemon}
-     * @param artifactId  the jar, {@code qits-ci-daemon-protocol}
+     * @param consumer    the model name of the service whose root pom pins it — {@code system}
+     * @param repoName    the model name of the daemon repository — {@code system-runner-daemon}
+     * @param artifactId  the jar, {@code qits-system-runner-protocol}
      * @param pomProperty the property in the consumer's root pom that pins it
      */
     public Phase protocolSeed(String consumer, String repoName, String artifactId,
@@ -1735,21 +1722,26 @@ public class SeedPhases {
     static final String SEED_DEPLOYMENT = SEED_REPOSITORY_URL
             + " -DaltDeploymentRepository=seed::default::file:///repo";
 
-    // --- the ci-daemon binary ---------------------------------------------------------------------
+    // --- the musl toolchain ----------------------------------------------------------------------
 
     /**
-     * A fully static musl native binary, built inside the builder image: docker cp carries the
-     * source in and the binary out. container-build is off because we are already in the container
-     * it would otherwise launch.
+     * The repository whose builder Dockerfile pins the two toolchain tarballs:
+     * qits-system-runner-daemon. It was qits-ci-daemon until qits-ci left the seed (qits-4058); the
+     * runner's file is a copy of that one and pins the same two.
      */
-    /** Where qits-ci-daemon keeps the Dockerfile whose two tarballs this run has to seed. */
+    static final String TOOLCHAIN_REPO = "system-runner-daemon";
+
+    /** Where {@link #TOOLCHAIN_REPO} keeps the Dockerfile whose two tarballs this run has to seed. */
     static final String MUSL_BUILDER_DOCKERFILE = "docker/Dockerfile.musl-builder";
+
+    /** The builder image {@link #muslBuilder} builds and the runner's native compile runs in. */
+    static final String MUSL_BUILDER_IMAGE = "qits/graalvmce-musl-builder:jdk-25";
 
     /**
      * <b>The musl toolchain and the zlib source, from upstream into the file repository, before the
      * builder image asks for them.</b>
      * <p>
-     * qits-ci-daemon's builder image stopped fetching those two tarballs from the internet on
+     * The musl builder image stopped fetching those two tarballs from the internet on
      * 2026-09-05 and reads them out of the platform's own Maven store instead — which is the right
      * answer for a platform that has one, and a hole in a bootstrap: nothing in the estate uploads
      * them, so a fresh host's store has neither. This phase is what gives the seed's own builder
@@ -1764,14 +1756,14 @@ public class SeedPhases {
      * <b>{@code deploy:deploy-file} into {@code file:///repo}</b>, so the volume gets the shape a hand
      * upload left on the live platform — the tarball, its {@code .sha1} and {@code .md5}, a
      * generated pom and the metadata — and {@code store-seed} carries all of it into the store. The
-     * {@code ci-daemon} phase's builder build reads it there: its {@code ADD $MUSL_URL}/{@code ADD
+     * {@code musl-builder} phase's build reads it there: its {@code ADD $MUSL_URL}/{@code ADD
      * $ZLIB_URL} are rewritten into copies out of that volume ({@link SeedDockerfile#localToolchain}),
      * so no server is dialled for them. Whatever the volume already holds is skipped, one file at a time.
      */
     public Phase toolchainSeed() {
         return new Phase("seed-toolchain",
-                "seed the musl toolchain tarballs the ci-daemon builder image reads", ctx -> {
-                    Path repo = boot.state.repoDir("ci-daemon");
+                "seed the musl toolchain tarballs the musl builder image reads", ctx -> {
+                    Path repo = boot.state.repoDir(TOOLCHAIN_REPO);
                     List<MuslToolchain.Tarball> declared = MuslToolchain.read(
                             Files.readString(repo.resolve(MUSL_BUILDER_DOCKERFILE),
                                     StandardCharsets.UTF_8));
@@ -1847,13 +1839,23 @@ public class SeedPhases {
         return script.toString();
     }
 
-    public Phase ciDaemon() {
-        return new Phase("ci-daemon", "build the qits-ci-daemon binary (musl static native)", ctx -> {
-            Path repo = boot.state.repoDir("ci-daemon");
-            // THE TARBALLS ARE THE ONES seed-toolchain PUT IN THE qits-maven-seed VOLUME, never
-            // the Dockerfile's ARG default. That default names registry.qits.${QITS_DOMAIN}, which
-            // during a bootstrap is the live platform or nothing, so the rewrite turns each
-            // `ADD $<NAME>_URL` into a COPY out of the volume, handed in as a named context.
+    /**
+     * <b>The musl builder image, {@code qits/graalvmce-musl-builder:jdk-25}</b>, from
+     * qits-system-runner-daemon's own {@code docker/Dockerfile.musl-builder}. The
+     * {@code system-runner-image} phase compiles the runner inside it.
+     * <p>
+     * The qits-ci-daemon build made this image until qits-ci left the seed (qits-4058); the runner's
+     * builder Dockerfile pins the same two tarballs, so the image is the same.
+     * <p>
+     * <b>The tarballs are the ones seed-toolchain put in the qits-maven-seed volume</b>, never the
+     * Dockerfile's ARG default. That default names registry.qits.${QITS_DOMAIN}, which during a
+     * bootstrap is the live platform or nothing, so the rewrite turns each {@code ADD $<NAME>_URL}
+     * into a COPY out of the volume, handed in as a named context.
+     */
+    public Phase muslBuilder() {
+        return new Phase("musl-builder", "build the musl builder image the runner compiles in",
+                ctx -> {
+            Path repo = boot.state.repoDir(TOOLCHAIN_REPO);
             String committed = Files.readString(repo.resolve(MUSL_BUILDER_DOCKERFILE),
                     StandardCharsets.UTF_8);
             List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed);
@@ -1862,46 +1864,13 @@ public class SeedPhases {
                         + tarball.storePath());
             }
             String dockerfile = SeedDockerfile.localToolchain(SeedDockerfile.rewrite(committed),
-                    PlatformModel.repo("ci-daemon") + "/" + MUSL_BUILDER_DOCKERFILE, tarballs);
+                    PlatformModel.repo(TOOLCHAIN_REPO) + "/" + MUSL_BUILDER_DOCKERFILE, tarballs);
             ctx.status("building the musl builder image");
-            Boot.must(boot.docker.buildFromStdin("qits/graalvmce-musl-builder:jdk-25", dockerfile,
+            Boot.must(boot.docker.buildFromStdin(MUSL_BUILDER_IMAGE, dockerfile,
                             repo.resolve("docker"), List.of(),
                             Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME), ctx::log),
                     "the musl builder image failed to build");
-
-            // --entrypoint: the builder image entrypoints to native-image itself.
-            //
-            // The shared download cache, for the same reason every maven container has it — and this
-            // build needs it most: it reads Maven Central direct, with nothing in front of it to be
-            // warm. Its reactor resolves no qits jar it does not build itself.
-            boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
-            String cid = create(ctx, temporary("qits/graalvmce-musl-builder:jdk-25")
-                    .user("root").entrypoint("bash")
-                    .memory("6g").cpuQuota(400000).cpusetCpus("0-3")
-                    .volume(MAVEN_CACHE_MOUNT)
-                    .args("-c", MAVEN_PURGE_QITS
-                            + "cd /qits-build && ./mvnw -B -ntp -pl ci-daemon -am package -Dnative "
-                            + "-DskipTests -Dquarkus.native.container-build=false"
-                            + MAVEN_REPO_LOCAL));
-            Boot.must(boot.docker.copyIn(repo.toString(), cid, "/qits-build",
-                    Duration.ofMinutes(30), ctx::log), "copying the daemon source in failed");
-            ctx.status("cold musl native build of the ci-daemon");
-            ProcessResult run = boot.docker.startAttached(cid, ctx::log);
-            if (!run.ok()) {
-                boot.docker.removeContainer(cid, null);
-                throw new IllegalStateException("ci-daemon build failed\n" + run.tailText(20));
-            }
-            Path out = boot.state.wrapperDir.resolve(".qits-bootstrap").resolve("qits-ci-daemon");
-            Files.createDirectories(out.getParent());
-            Boot.must(boot.docker.copyOut(cid, "/qits-build/ci-daemon/target/qits-ci-daemon",
-                            out.toString(), Duration.ofMinutes(30), ctx::log),
-                    "copying the daemon binary out failed");
-            boot.docker.removeStopped(cid, null);
-
-            boot.state.daemonBinary = out;
-            boot.state.daemonSha = sha256(out);
-            ctx.log("  ci-daemon digest: sha256:" + boot.state.daemonSha);
-            ctx.note("digest " + shortSha(boot.state.daemonSha));
+            ctx.note(MUSL_BUILDER_IMAGE);
         });
     }
 
@@ -2465,7 +2434,7 @@ public class SeedPhases {
      * <p>
      * The repository's Dockerfile compiles and packages in one file: a {@code build} stage on the
      * musl toolchain and an {@code image} stage that copies the binary out of it. This boot does
-     * the compile the way it does the ci-daemon's — in a container, on the shared maven cache — so
+     * the compile in a container of the musl builder image, on the shared maven cache — so
      * what it needs of the Dockerfile is the last stage alone, with its one
      * {@code COPY --from=build} turned into a copy from the build context. Everything else in that
      * stage is the repository's and stays the repository's: the base image, the state directory,
@@ -2518,8 +2487,8 @@ public class SeedPhases {
     }
 
     /**
-     * The runner's native compile, in the builder container — the ci-daemon's line, one module on,
-     * with the file repository mounted: unlike the ci-daemon's reactor this one resolves qits jars
+     * The runner's native compile, in the builder container, with the file repository mounted:
+     * this reactor resolves qits jars
      * (qits-runner-protocol, qits-runner-toolkit, and at test scope qits-runner-toolkit-contracts
      * and a golden master), which {@code seed-qits-runner} and {@code seed-golden-masters} put in
      * the volume and Maven Central never will. Everything else comes from Central direct.
@@ -2537,9 +2506,8 @@ public class SeedPhases {
      * Since the CI step of epic qits-1481 (qits-1547) every CI run is a lease on a qits-system
      * target, so the first release replay of a bootstrap runs on this host's target or nowhere —
      * and a cold platform has no registry to pull the target's runner from and no CI to build it
-     * with. So this program builds the first one the way it builds the first ci-daemon, straight
-     * after it and on the musl builder image that phase just made: the runner's builder Dockerfile
-     * is a byte copy of the ci-daemon's, so one toolchain image serves both. It replaced the
+     * with. So this program builds the first one, straight after {@code musl-builder} and in the
+     * image that phase just made from the runner's own builder Dockerfile. It replaced the
      * qits-ci-runner image this phase built until the CI runner retired.
      * <p>
      * <b>From the TAG, and the tag is qits-system's pin</b> — see {@link #systemRunnerVersion}.
@@ -2578,12 +2546,11 @@ public class SeedPhases {
             String stage = runnerImageStage(dockerfile, "qits-system-runner");
 
             boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
-            // The ci-daemon's container, with the file repository mounted read-only: the builder
+            // The builder container, with the file repository mounted read-only: the builder
             // image entrypoints to native-image itself, and this reactor resolves qits jars out
-            // of the volume (Maven Central for the rest), where the ci-daemon's resolves Maven
-            // Central alone.
+            // of the volume (Maven Central for the rest).
             boot.docker.ensureVolume(SEED_REPO_VOLUME, ctx::log);
-            String cid = create(ctx, temporary("qits/graalvmce-musl-builder:jdk-25")
+            String cid = create(ctx, temporary(MUSL_BUILDER_IMAGE)
                     .user("root").entrypoint("bash")
                     .memory("6g").cpuQuota(400000).cpusetCpus("0-3")
                     .volume(SEED_REPO_VOLUME + ":/repo:ro").volume(MAVEN_CACHE_MOUNT)
@@ -2654,8 +2621,8 @@ public class SeedPhases {
             }
         }
         built.put("oci", "the step images and qits/build-images/node-browser-base");
-        built.put("ci-daemon", "the ci-daemon binary and qits-ci-daemon-protocol");
-        built.put("system-runner-daemon", "qits/qits-system-runner and its protocol");
+        built.put("system-runner-daemon",
+                "qits/qits-system-runner, its protocol and the musl builder image");
         built.put("runner", "qits-runner-javalib into " + SEED_REPO_VOLUME);
         built.put("projects-daemon", "qits/projects-daemon and qits/project-agent");
         built.put("workspace-daemon", "qits/workspace and qits-workspace-daemon-protocol");
@@ -2976,13 +2943,14 @@ public class SeedPhases {
     /**
      * <b>The {@code qits} binary at every version a workspace base bakes in, built from its release
      * tag</b> — qits-platform-access-monorepo's own {@code docker/Dockerfile}, stage {@code binary}: the
-     * musl toolchain on GraalVM CE and a static native compile, the qits-ci-daemon's shape.
+     * musl toolchain on GraalVM CE and a static native compile, the runner's shape.
      * <p>
      * The base's release downloads it from {@code registry.qits.<domain>/artifacts/daemons/
      * qits-platform-access-cli/<version>}; a bootstrap from nothing has no such store, so it is
      * built here, from the {@code qits-maven-seed} volume and upstream only. The two toolchain
-     * tarballs are the ones {@code seed-toolchain} downloaded and verified against qits-ci-daemon's
-     * pins — the same two coordinates, which this phase checks rather than assumes.
+     * tarballs are the ones {@code seed-toolchain} downloaded and verified against
+     * qits-system-runner-daemon's pins — the same two coordinates, which this phase checks rather
+     * than assumes.
      * {@code daemon-publish} puts each binary in the store after the idp, for phase 4's release
      * builds of the bases.
      */
@@ -3014,7 +2982,7 @@ public class SeedPhases {
                 if (!missing.isEmpty()) {
                     throw new IllegalStateException(origin + " ADDs " + String.join(", ", missing)
                             + ", which the " + SEED_REPO_VOLUME + " volume does not hold. "
-                            + "seed-toolchain seeds what qits-ci-daemon's builder pins; the two "
+                            + "seed-toolchain seeds what qits-system-runner-daemon's builder pins; the two "
                             + "repositories name different toolchains now — teach seed-toolchain "
                             + "the second pin");
                 }
@@ -3483,7 +3451,6 @@ public class SeedPhases {
      */
     public static final List<String> SEED_DATABASES = List.of(
             "qits_deployments", "qits_deployments_eventstream",
-            "qits_ci", "qits_ci_eventstream",
             "qits_platform_idp", "qits_idp_eventstream", EVENTS_DATABASE,
             // The Go registry's two (qits-3560), as its deployments.yml names them.
             ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE, "qits_platform_mirror",
@@ -3514,15 +3481,13 @@ public class SeedPhases {
      * <p>
      * <b>Which databases are here, and which are deliberately not.</b> This phase provisions what
      * the SEED STACK needs: the deployer's own store AND ITS OUTBOX, and the stores of the core
-     * services that come up beside it — qits-ci (its database and its outbox),
-     * qits-platform-idp (its database and, since qits-1977, its outbox),
+     * services that come up beside it — qits-platform-idp (its database and, since qits-1977, its
+     * outbox),
      * qits-events, qits-artifacts, qits-platform-mirror, qits-githost (its
      * database and its outbox), qits-projects (its own and its outbox, the Go service's since
-     * qits-3398) and qits-containers (the same pair). Five of them are
-     * outboxes because the
-     * eventstream library keeps its own Flyway lineage and cannot share a database with its host; ci
-     * carried one from the start, the deployer joined the bus on 2026-08-10, and the git host and
-     * the orchestrator are the newest publishers on it.
+     * qits-3398) and qits-containers (the same pair). The outboxes are there because the
+     * eventstream library keeps its own Flyway lineage and cannot share a database with its host.
+     * qits-ci's pair was here until it left the seed (qits-4058).
      * Every one of them runs Flyway at boot against a database that has to exist
      * already, and at that point in a bootstrap no deployer exists to make one.
      * qits-workspaces joined on 2026-10-30 (qits-889) with a pair, on the same terms; so did
@@ -3545,9 +3510,6 @@ public class SeedPhases {
             String deploymentsEventstream = pgPassword(ctx, state,
                     "PG_DEPLOYMENTS_EVENTSTREAM_PASSWORD",
                     "qits.pg.deployments-eventstream-password");
-            String ci = pgPassword(ctx, state, "PG_CI_PASSWORD", "qits.pg.ci-password");
-            String ciEventstream = pgPassword(ctx, state, "PG_CI_EVENTSTREAM_PASSWORD",
-                    "qits.pg.ci-eventstream-password");
             String platformIdp = pgPassword(ctx, state, "PG_PLATFORM_IDP_PASSWORD",
                     "qits.pg.platform-idp-password");
             String platformIdpEventstream = pgPassword(ctx, state,
@@ -3592,8 +3554,6 @@ public class SeedPhases {
             boot.state.pgSuperuserPassword = superuser;
             boot.state.pgDeploymentsPassword = deployments;
             boot.state.pgDeploymentsEventstreamPassword = deploymentsEventstream;
-            boot.state.pgCiPassword = ci;
-            boot.state.pgCiEventstreamPassword = ciEventstream;
             boot.state.pgPlatformIdpPassword = platformIdp;
             boot.state.pgPlatformIdpEventstreamPassword = platformIdpEventstream;
             boot.state.pgEventsPassword = events;
@@ -3625,8 +3585,6 @@ public class SeedPhases {
             state.put("PG_SUPERUSER_PASSWORD", superuser);
             state.put("PG_DEPLOYMENTS_PASSWORD", deployments);
             state.put("PG_DEPLOYMENTS_EVENTSTREAM_PASSWORD", deploymentsEventstream);
-            state.put("PG_CI_PASSWORD", ci);
-            state.put("PG_CI_EVENTSTREAM_PASSWORD", ciEventstream);
             state.put("PG_PLATFORM_IDP_PASSWORD", platformIdp);
             state.put("PG_PLATFORM_IDP_EVENTSTREAM_PASSWORD", platformIdpEventstream);
             state.put("PG_EVENTS_PASSWORD", events);
@@ -3717,8 +3675,6 @@ public class SeedPhases {
             Map<String, String> registry = PgAdmin.recordedPasswords(
                     "jdbc:postgresql://" + registryHost + ":5432/qits_deployments", "postgres",
                     superuser);
-            ci = registry.getOrDefault("qits_ci", ci);
-            ciEventstream = registry.getOrDefault("qits_ci_eventstream", ciEventstream);
             platformIdp = registry.getOrDefault("qits_platform_idp", platformIdp);
             platformIdpEventstream =
                     registry.getOrDefault("qits_idp_eventstream", platformIdpEventstream);
@@ -3745,8 +3701,6 @@ public class SeedPhases {
             workspacesEventstream = registry.getOrDefault(WORKSPACES_EVENTSTREAM_DATABASE,
                     workspacesEventstream);
             if (!registry.isEmpty()) {
-                boot.state.pgCiPassword = ci;
-                boot.state.pgCiEventstreamPassword = ciEventstream;
                 boot.state.pgPlatformIdpPassword = platformIdp;
                 boot.state.pgPlatformIdpEventstreamPassword = platformIdpEventstream;
                 boot.state.pgEventsPassword = events;
@@ -3765,8 +3719,6 @@ public class SeedPhases {
                 boot.state.pgSystemEventstreamPassword = systemEventstream;
                 boot.state.pgWorkspacesPassword = workspaces;
                 boot.state.pgWorkspacesEventstreamPassword = workspacesEventstream;
-                state.put("PG_CI_PASSWORD", ci);
-                state.put("PG_CI_EVENTSTREAM_PASSWORD", ciEventstream);
                 state.put("PG_PLATFORM_IDP_PASSWORD", platformIdp);
                 state.put("PG_PLATFORM_IDP_EVENTSTREAM_PASSWORD", platformIdpEventstream);
                 state.put("PG_EVENTS_PASSWORD", events);
@@ -3813,15 +3765,13 @@ public class SeedPhases {
                 // password from that first pipeline deployment on.
                 provision(ctx, on.apply("deployments"), "qits_deployments_eventstream",
                         deploymentsEventstream, false);
-                // The two core seed services. Created once and never altered again — from their
+                // The core seed services. Created once and never altered again — from their
                 // first pipeline deployment the deployer's resource registry owns these passwords,
                 // and it rotates them when it has to. See PgAdmin.ensureRoleIfMissing.
-                provision(ctx, on.apply("ci"), "qits_ci", ci, false);
-                provision(ctx, on.apply("ci"), "qits_ci_eventstream", ciEventstream, false);
                 provision(ctx, on.apply("idp"), "qits_platform_idp", platformIdp, false);
                 // THE IDP'S OWN OUTBOX, since qits-1977: the idp joined the event bus and its
                 // deployments.yml now declares `resources: postgresql:db:qits_platform_idp,
-                // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair ci, the
+                // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair the
                 // deployer, the git host, the orchestrator and qits-system already carry. Created
                 // once here, never altered again — from the first pipeline deployment the
                 // deployer's registry owns it.
@@ -3839,7 +3789,7 @@ public class SeedPhases {
                 // password, records it, and starts the successor with what it recorded. The seed
                 // container is stopped by the same cutover, so nothing is left holding the old
                 // value. Every redeploy after that finds a row and touches nothing. This is
-                // exactly what ci and the idp already go through; the CLI only
+                // exactly what the idp already goes through; the CLI only
                 // opens the door and never alters the role again.
                 provision(ctx, on.apply(PlatformModel.EVENTS), EVENTS_DATABASE, events, false);
                 // THE BYTE PLANE'S THREE SERVICES, FOUR DATABASES, on the same terms as everything
@@ -3881,7 +3831,7 @@ public class SeedPhases {
                 provision(ctx, on.apply(PlatformModel.PROJECTS), PROJECTS_EVENTSTREAM_DATABASE,
                         projectsEventstream, false);
                 // THE ORCHESTRATOR, a seed service since 2026-08-11 and a two-database one for the
-                // same reason ci and the git host are: its registry of rows and the eventstream
+                // same reason the git host is: its registry of rows and the eventstream
                 // outbox are two Flyway lineages and cannot share a database. Both names are the
                 // deployer's own derivation from the application name, so the rows it registers on
                 // the first pipeline deployment are the rows this creates.
@@ -3979,7 +3929,6 @@ public class SeedPhases {
     static Map<String, List<String>> seedDatabases(GithostDeclaration githost) {
         Map<String, List<String>> byApp = new LinkedHashMap<>();
         byApp.put("deployments", List.of("qits_deployments", "qits_deployments_eventstream"));
-        byApp.put("ci", List.of("qits_ci", "qits_ci_eventstream"));
         byApp.put("idp", List.of("qits_platform_idp", "qits_idp_eventstream"));
         byApp.put(PlatformModel.EVENTS, List.of(EVENTS_DATABASE));
         byApp.put(PlatformModel.ARTIFACTS,
@@ -4117,7 +4066,7 @@ public class SeedPhases {
                     boot.state.bootstrapClientId = client;
                     boot.state.bootstrapSecret = value;
                     ctx.log(String.format("  %-24s %s", client, origin));
-                    state.write(boot.state.daemonSha, client, value);
+                    state.write(client, value);
                     ctx.log("  recorded in " + state.file());
                     ctx.note(origin);
                 });
@@ -4709,8 +4658,6 @@ public class SeedPhases {
         values.put("PG_DEPLOYMENTS_PASSWORD", orEmpty(boot.state.pgDeploymentsPassword));
         values.put("PG_DEPLOYMENTS_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgDeploymentsEventstreamPassword));
-        values.put("PG_CI_PASSWORD", orEmpty(boot.state.pgCiPassword));
-        values.put("PG_CI_EVENTSTREAM_PASSWORD", orEmpty(boot.state.pgCiEventstreamPassword));
         values.put("PG_PLATFORM_IDP_PASSWORD", orEmpty(boot.state.pgPlatformIdpPassword));
         values.put("PG_PLATFORM_IDP_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgPlatformIdpEventstreamPassword));
@@ -4755,7 +4702,6 @@ public class SeedPhases {
         values.put("PUSH_TOKEN", boot.config.pushToken());
         values.put("MACHINE_REQUIRED", String.valueOf(boot.config.machineAuth()));
         values.put("DOCKER_GID", boot.state.dockerGid);
-        values.put("DAEMON_SHA", boot.state.daemonSha == null ? "" : boot.state.daemonSha);
         // THE IDP'S OWN SEED PAIR, and the only credential this program still records itself. The
         // seed stack hands it to qits-platform-idp as QITS_IDP_SEED_CLIENT_ID/_SECRET, which is
         // what the idp seeds its first database service client from — once, gated by an idp_seed

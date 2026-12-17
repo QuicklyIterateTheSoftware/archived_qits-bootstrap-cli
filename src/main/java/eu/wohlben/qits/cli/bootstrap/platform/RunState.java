@@ -19,11 +19,7 @@ public class RunState {
     public Path srcDir;
     /** The generated seed compose file. */
     public Path composeFile;
-    /** The ci-daemon binary this run built, if it built one. */
-    public Path daemonBinary;
-    /** The digest that is also the daemon's version coordinate. */
-    public String daemonSha;
-    /** The docker socket's group id, which ci and the deployer join. */
+    /** The docker socket's group id, which the deployer, the orchestrator and qits-system join. */
     public String dockerGid = "0";
     /**
      * The daemon's swarm as preflight left it — {@code active}, or {@code active (initialised by
@@ -88,35 +84,33 @@ public class RunState {
     /**
      * The deployer's OUTBOX role, beside its own store above. The deployer joined the event bus on
      * 2026-08-10, and the eventstream library keeps its outbox in a second database with its own
-     * Flyway lineage — so the seed deployer needs two credentials, exactly as the seed ci does.
+     * Flyway lineage — so the seed deployer needs two credentials, exactly as the seed git host does.
      * Not converged: from the first pipeline deployment the deployer's registry owns it.
      */
     public String pgDeploymentsEventstreamPassword;
     /**
-     * The passwords of the CORE SEED SERVICES' databases: qits-ci's own store, its outbox, the
-     * idp's, and the bus's.
+     * The passwords of the CORE SEED SERVICES' databases: the idp's and the bus's. qits-ci's two
+     * were here until it left the seed (qits-4058).
      * <p>
-     * These four exist because their containers boot from the seed compose file, before any
+     * These exist because their containers boot from the seed compose file, before any
      * deployer exists to provision anything — so the CLI creates the roles and the seed carries
      * the credentials. From the first pipeline deployment onwards the deployer's registry owns
      * them, which is why the CLI creates those roles and never alters them again.
      */
-    public String pgCiPassword;
-    public String pgCiEventstreamPassword;
     public String pgPlatformIdpPassword;
     /**
      * The idp's OUTBOX role, beside its own store above — it joined the event bus for qits-1977
      * (`resources: postgresql:db:qits_platform_idp, postgresql:eventstream:qits_idp_eventstream,
-     * idp:client`), the same pair ci, the deployer, the git host, the orchestrator and qits-system
+     * idp:client`), the same pair the deployer, the git host, the orchestrator and qits-system
      * already carry.
      */
     public String pgPlatformIdpEventstreamPassword;
     public String pgEventsPassword;
     /**
-     * The byte plane's three stores, on the same terms as the four above. Every one of them keeps a
+     * The byte plane's three stores, on the same terms as the ones above. Every one of them keeps a
      * whole store — catalog rows and blob bytes both — in one database; qits-githost takes a second
      * for the eventstream outbox, because two Flyway lineages cannot share one, which is the same
-     * pair qits-ci and the deployer carry.
+     * pair the deployer carries.
      * <p>
      * The registry's pair is the Go service's since qits-3560 ({@code qits_artifacts_goservice} and
      * its eventstream): its bytes are files on a volume, its database holds metadata. The recorded
@@ -130,7 +124,7 @@ public class RunState {
     /**
      * The container orchestrator's pair, on the same terms as everything above. qits-containers keeps
      * the registry of rows that says which containers may exist in one database and the eventstream
-     * outbox in a second, because two Flyway lineages cannot share one — the same pair qits-ci, the
+     * outbox in a second, because two Flyway lineages cannot share one — the same pair the
      * deployer and the git host carry.
      */
     public String pgContainersPassword;

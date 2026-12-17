@@ -224,8 +224,8 @@ forced. Add to that list rather than deviating quietly.
   The phase-1 maven containers that resolve qits jars (runner, protocols, the system-runner's native
   build) read them from the same volume through a settings `<mirror>` of `qits-maven` to
   `file:///repo`, and Maven Central direct for the rest — no mirror runs. The buildctl client mounts
-  it read-only as the named context `qits-m2` for every seed service image and the ci-daemon's musl
-  builder. The committed Dockerfiles cannot know that: each service's build `RUN` derives
+  it read-only as the named context `qits-m2` for every seed service image and the musl builder
+  image. The committed Dockerfiles cannot know that: each service's build `RUN` derives
   `https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven` and
   `https://mirror.qits.$QITS_DOMAIN/mirror/maven/central` from `ARG QITS_DOMAIN=wohlben.eu`, which
   during a bootstrap is the LIVE platform, and the musl builder `ADD`s `$MUSL_URL`/`$ZLIB_URL` from
@@ -249,8 +249,8 @@ forced. Add to that list rather than deviating quietly.
   `git archive` of the tag, or of its `release(<version>):` commit where the tag is gone (four pact
   pins on 2026-10-30), in `ContractPackager`'s layout. `maven-seed` resolves what it did not build
   from the volume too (`-Dqits.maven.repository.url=file:///repo`). Compile-scoped jars of another
-  repository's release go through `protocolSeed` (ci-daemon, system-runner, projects-daemon and
-  workspace-daemon protocols, and `qits-platform-access-cli-binary`). Three pact consumers and the
+  repository's release go through `protocolSeed` (system-runner and workspace-daemon protocols).
+  qits-ci's daemon protocol and `qits-platform-access-cli-binary` left with qits-ci (qits-4058). Three pact consumers and the
   binary's producer are no pipeline repositories — `PlatformModel.READ_ONLY_REPOS` is cloned and
   nothing else. Then `seedImage` reads the checkout's poms with `MavenPins` and asks the volume for
   every coordinate in ONE container, failing with the whole list. A new pin a seed image takes is
@@ -357,9 +357,9 @@ forced. Add to that list rather than deviating quietly.
   `deployment-settings` — the spec is read name-addressed, the manual door deploys nothing without
   a platform environment, and every deployment takes its environment from the settings store.
 - **The door the target dials is proved before it dials it, and a domain boot needs a real
-  certificate.** `edge-ready` polls `https://{system,ci,idp,registry,projects}.qits.<domain>` — the
-  names the target's runner and the ci-daemon in each CI slot dial (qits-system's target install
-  script, qits-ci's readiness, the token endpoint, `/v2/`) — until each answers over a certificate
+  certificate.** `edge-ready` polls `https://{system,idp,registry,projects}.qits.<domain>` — the
+  names the target's runner dials (qits-system's target install script, the token endpoint,
+  `/v2/`) — until each answers over a certificate
   the JVM trusts, bounded by
   `QITS_EDGE_READY_TIMEOUT`. A private host is probed the way its dialler reaches it: through the
   resolver edge's VIP (`PrivateEdgeResolvers`, a port of the system-runner's `PrivateEdge`), from a
@@ -503,8 +503,7 @@ forced. Add to that list rather than deviating quietly.
   and keeps
   `qits-*-config` and `qits-maven-cache`; `--with-volumes` takes every `qits-*` volume. The cache
   holds third-party jars the bootstrap's own maven containers pulled from Maven Central — one
-  `/cache` mount named by `-Dmaven.repo.local`, shared by the seed, every phase-1 build and the
-  ci-daemon build — and re-fetching that world on each re-bootstrap is what throttled this host on
+  `/cache` mount named by `-Dmaven.repo.local`, shared by the seed and every phase-1 build — and re-fetching that world on each re-bootstrap is what throttled this host on
   2026-08-11. **Every one of those scripts deletes `eu/wohlben/qits` out of the cache first**: a
   third-party jar is immutable at its version and a seed-built qits jar is not, because seed
   builds reuse calvers across runs.
@@ -626,8 +625,6 @@ forced. Add to that list rather than deviating quietly.
   would SHADOW the row that is kept current and outlive every rotation of it.
   `DeploymentSettingsGuardTest.noSettingCarriesAnIdentity` fails the build on `QITS_RESOURCE_*`,
   `QITS_IDP_CLIENT*`, `QITS_OIDC_CLIENT_*` and `QUARKUS_OIDC_CLIENT_*` in what this run writes.
-  The seed ci block alone carries `QUARKUS_OIDC_CLIENT_CLIENT_ENABLED: "true"` — a switch, not an
-  identity: without it the seed ci commissions nothing — no runner, no per-run credential.
   **No service is told which audience to validate either.** Every image ships
   `quarkus.oidc.token.audience=qits-platform` as one literal name, and the idp puts that name on
   every token it mints whatever the caller asked for, so there is no per-service audience for a

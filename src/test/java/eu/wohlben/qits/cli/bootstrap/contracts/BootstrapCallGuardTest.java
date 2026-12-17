@@ -76,7 +76,6 @@ class BootstrapCallGuardTest {
      */
     static final Map<String, String> DIRECT_SITES = Map.ofEntries(
             Map.entry("/q/health/ready", "excluded: a readiness probe"),
-            Map.entry("/api/events/trigger", "row: qits-ci-service triggerEvent 401"),
             Map.entry("/api/events/software-released",
                     "row: qits-deployments-service softwareReleased 401"),
             Map.entry("/containers/api/containers/",

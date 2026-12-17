@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  * <b>The same reasoning reaches past the {@code FROM} lines, into the build itself.</b> A service
  * Dockerfile resolves the platform's own jars from {@code https://registry.qits.$QITS_DOMAIN} and
  * Maven Central through {@code https://mirror.qits.$QITS_DOMAIN}, derived inside its build
- * {@code RUN}; the ci-daemon's musl builder {@code ADD}s its two tarballs from the same registry.
+ * {@code RUN}; the musl builder {@code ADD}s its two tarballs from the same registry.
  * During a bootstrap that is the LIVE platform, or nothing at all. {@link #localMaven} and
  * {@link #localToolchain} point both at the {@code qits-maven-seed} volume instead, handed to the
  * build as the named context {@link #SEED_M2_CONTEXT}, and Maven Central at its upstream. Both

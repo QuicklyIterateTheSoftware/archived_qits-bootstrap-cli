@@ -201,10 +201,10 @@ class StackFileTest {
     @Test
     void onlyKeepsTheNamedServicesAndTheFileTheyNeed() {
         String subset = ComposeTemplate.only(stack(),
-                List.of(ENV + "-qits-idp", alias("ci"), alias("oci-postgresql")));
+                List.of(ENV + "-qits-idp", alias("system"), alias("oci-postgresql")));
 
         assertThat(subset).contains("  " + ENV + "-qits-idp:\n")
-                .contains("  " + alias("ci") + ":\n")
+                .contains("  " + alias("system") + ":\n")
                 .contains("  " + alias("oci-postgresql") + ":\n");
         assertThat(subset).doesNotContain("  " + alias("deployments") + ":\n")
                 .doesNotContain("  " + alias(PlatformModel.WORKSPACES) + ":\n")

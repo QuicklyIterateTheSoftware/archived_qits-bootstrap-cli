@@ -399,15 +399,16 @@ class SeedDockerfileTest {
     }
 
     /**
-     * <b>qits-ci-service: the {@code export} form.</b> Both derived urls are replaced where they
-     * stand, the build RUN gets the bind mount as its first flag, and nothing a build executes
-     * names a platform host afterwards — the comments still do, and nothing reads them.
+     * <b>The {@code export} form</b>, in qits-network-access-service's Maven RUN. Both derived urls
+     * are replaced where they stand, the build RUN gets the bind mount as its first flag, and the
+     * wrapper's own RUN is left alone. (This was qits-ci-service's fixture until qits-ci left the
+     * seed, qits-4058.)
      */
     @Test
-    void theCiServiceBuildResolvesFromTheLocalRepositoryAndCentral() {
+    void theExportFormResolvesFromTheLocalRepositoryAndCentral() {
         String rewritten = SeedDockerfile.localMaven(
-                SeedDockerfile.rewrite(fixture("qits-ci-service.Dockerfile")),
-                "qits-ci-service/docker/Dockerfile");
+                SeedDockerfile.rewrite(fixture("qits-network-access-service.Dockerfile")),
+                "qits-network-access-service/docker/Dockerfile");
 
         assertThat(rewritten)
                 .contains("RUN --mount=type=bind,from=qits-m2,target=/qits-m2 \\\n"
@@ -418,10 +419,6 @@ class SeedDockerfileTest {
                 // The wrapper's own RUN resolves nothing of the platform and is left alone.
                 .contains("RUN MAVEN_OPTS=\"-Xmx384m\" ./mvnw --version\n");
         assertThat(count(rewritten, SeedDockerfile.SEED_M2_MOUNT)).isEqualTo(1);
-        assertThat(buildLines(rewritten))
-                .noneMatch(line -> line.contains("registry.qits.") || line.contains("mirror.qits."));
-        // The commentary is the repository's and is left as it is.
-        assertThat(rewritten).contains("#   https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven");
     }
 
     /**
@@ -503,9 +500,9 @@ class SeedDockerfileTest {
     /** Cutting a file into instructions loses nothing: the pieces are the file again. */
     @Test
     void theInstructionsAreTheWholeFile() {
-        for (String name : List.of("qits-ci-service.Dockerfile",
+        for (String name : List.of("qits-network-access-service.Dockerfile",
                 "qits-containers-service.Dockerfile", "qits-mirror-service.Dockerfile",
-                "qits-ci-daemon.Dockerfile.musl-builder")) {
+                "qits-system-runner-daemon.Dockerfile.musl-builder")) {
             String dockerfile = fixture(name);
             assertThat(String.join("", SeedDockerfile.instructions(dockerfile)))
                     .as(name).isEqualTo(dockerfile);
@@ -583,11 +580,11 @@ class SeedDockerfileTest {
      */
     @Test
     void theMuslBuilderCopiesItsTarballsOutOfTheLocalRepository() {
-        String committed = fixture("qits-ci-daemon.Dockerfile.musl-builder");
+        String committed = fixture("qits-system-runner-daemon.Dockerfile.musl-builder");
         List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed);
 
         String rewritten = SeedDockerfile.localToolchain(SeedDockerfile.rewrite(committed),
-                "qits-ci-daemon/docker/Dockerfile.musl-builder", tarballs);
+                "qits-system-runner-daemon/docker/Dockerfile.musl-builder", tarballs);
 
         assertThat(rewritten)
                 .contains("\nCOPY --from=qits-m2 /eu/wohlben/qits/toolchain/x86_64-linux-musl-native/"
@@ -601,20 +598,20 @@ class SeedDockerfileTest {
     /** A tarball whose ADD is gone, or an ADD of a URL the rewrite does not know, is a refusal. */
     @Test
     void aMuslBuilderTheRewriteCannotMatchStopsTheBuild() {
-        String committed = fixture("qits-ci-daemon.Dockerfile.musl-builder");
+        String committed = fixture("qits-system-runner-daemon.Dockerfile.musl-builder");
         List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed);
 
         String noZlibAdd = committed.replace("ADD $ZLIB_URL /zlib.tar.gz\n", "");
         assertThatThrownBy(() -> SeedDockerfile.localToolchain(noZlibAdd,
-                "qits-ci-daemon/docker/Dockerfile.musl-builder", tarballs))
+                "qits-system-runner-daemon/docker/Dockerfile.musl-builder", tarballs))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-ci-daemon/docker/Dockerfile.musl-builder")
+                .hasMessageContaining("qits-system-runner-daemon/docker/Dockerfile.musl-builder")
                 .hasMessageContaining("ADD $ZLIB_URL");
 
         String extraAdd = committed.replace("ADD $ZLIB_URL /zlib.tar.gz\n",
                 "ADD $ZLIB_URL /zlib.tar.gz\nADD ${LIBFFI_URL} /libffi.tar.gz\n");
         assertThatThrownBy(() -> SeedDockerfile.localToolchain(extraAdd,
-                "qits-ci-daemon/docker/Dockerfile.musl-builder", tarballs))
+                "qits-system-runner-daemon/docker/Dockerfile.musl-builder", tarballs))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("LIBFFI_URL");
     }

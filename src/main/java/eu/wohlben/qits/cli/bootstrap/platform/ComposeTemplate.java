@@ -8,7 +8,7 @@ import java.util.Map;
  * all: the comments are where the reasons live, and a
  * generated file nobody can read is a file nobody can fix.
  * <p>
- * <b>Every service below is keyed and named by its WIRE ALIAS</b> — {@code prod-qits-ci} for an
+ * <b>Every service below is keyed and named by its WIRE ALIAS</b> — {@code prod-qits-system} for an
  * environment service, {@code qits-idp} for a platform one, exactly what
  * {@link PlatformModel#wireAlias} derives and exactly what the deployer will give the container
  * that replaces it. A container's own name resolves on a user-defined network the way an alias
@@ -129,8 +129,8 @@ public final class ComposeTemplate {
                 # The one shared network: seed services, deployed applications and ci step containers all
                 # join it and resolve each other by alias. It is the deployer's
                 # qits.deployments.legacy-network, which every container it starts also joins while
-                # the platform still holds direct cross-application URLs. External because the bootstrap (or a previous stack, or qits-ci's
-                # own boot) may have created it already — a stack refuses to adopt a network it did not
+                # the platform still holds direct cross-application URLs. External because the bootstrap (or a previous stack)
+                # may have created it already — a stack refuses to adopt a network it did not
                 # label — and external is also what keeps the DRIVER out of the stack's hands: the
                 # bootstrap creates it as an attachable overlay, because a swarm service cannot
                 # attach a bridge and these plain containers still can attach an overlay.
@@ -252,7 +252,7 @@ public final class ComposeTemplate {
                   QITS_RESOURCE_DB_PASSWORD: "${PG_PLATFORM_IDP_PASSWORD}"
                   # THE OUTBOX, beside the store above — the idp joined the event bus for qits-1977:
                   # it is a consumer of qits-eventstream now, which keeps its own Flyway lineage in a
-                  # second database, exactly the pair qits-ci, the deployer, the git host, the
+                  # second database, exactly the pair the deployer, the git host, the
                   # orchestrator and qits-system already carry.
                   QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_IDP}:5432/qits_idp_eventstream
                   QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_idp_eventstream
@@ -473,7 +473,7 @@ public final class ComposeTemplate {
                 user: "1001:${DOCKER_GID}"
                 environment:
                   # ADOPTER #1 of the generic resource contract, and TWO STORES, TWO TRIPLES — the same
-                  # shape ci's block below carries and for the same reason. Every application that
+                  # shape the git host's block below carries and for the same reason. Every application that
                   # declares `resources: postgresql:<name>` is handed
                   # QITS_RESOURCE_<NAME>_URL/_USERNAME/_PASSWORD by this very deployer; its own two
                   # arrive the same way, from the bootstrap rather than from itself. Unset, the binary
@@ -500,7 +500,7 @@ public final class ComposeTemplate {
                   QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_DEPLOYMENTS}:5432/qits_deployments_eventstream
                   QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_deployments_eventstream
                   QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_DEPLOYMENTS_EVENTSTREAM_PASSWORD}"
-                  # The event bus, and the same override the seed ci carries one block down. Spelled
+                  # The event bus, the same address every seed block below carries. Spelled
                   # although the bus is a platform service now and the eventstream jar's shipped
                   # `qits-events:8080` therefore resolves: an address a deployment inherits silently is
                   # one nobody knows to change, and this value follows the wire alias so a later rename
@@ -686,7 +686,7 @@ public final class ComposeTemplate {
               # repository as a plain bare repository on a volume and serves it with git http-backend;
               # its database holds only metadata (the name index, protection overrides, line counts).
               #
-              # An ENVIRONMENT service, because every one of its consumers already was one: qits-ci,
+              # An ENVIRONMENT service, because every one of its consumers already was one:
               # qits-projects, qits-workspaces, the daemons and the workspace containers.
               #
               # In the seed because the first push of this boot goes to it. Nothing can be built out of a
@@ -729,8 +729,8 @@ public final class ComposeTemplate {
                   # WHERE THE REPOSITORIES LIVE: the volume below, at the path the image owns.
                   QITS_GITHOST_DATA_DIR: ${GITHOST_DATA_PATH}
                   # WHAT A PUSH BECOMES. SCMPublishCommit, SCMPublishTag and the two deletes go through
-                  # the eventstream outbox to the bus, where qits-ci's durable listener turns a commit
-                  # into a run and qits-projects' turns it into a backup. Stated rather than derived
+                  # the eventstream outbox to the bus, where qits-projects' durable listener turns a
+                  # commit into a backup. Stated rather than derived
                   # from the domain, because the bus's public name is not served yet.
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
                   # WHAT TURNS /git/:projectId/:repoName INTO A REPOSITORY, AND NO VARIABLE SPELLS IT.
@@ -830,160 +830,13 @@ public final class ComposeTemplate {
                     condition: any
                     delay: 5s
 
-              ${ENV_NAME}-qits-ci:
-                image: qits/ci:latest
-                # NO SOCKET AND NO SOCKET GROUP, and that is the attack surface this cutover buys.
-                # ci held the host's docker socket to run every pipeline step, which is root on the
-                # host — and every step's script is repo-controlled code, so the one service most
-                # exposed to untrusted input was also the one holding the daemon. Since qits-443
-                # retired ci's in-process executor it starts no step itself at all — every run is
-                # a CI lease on a qits-system target since qits-1547 — and it calls qits-containers
-                # for nothing. Do
-                # not mount the socket back: nothing in the image reads it, and `docker` is not on
-                # this image's PATH.
-                environment:
-                  # TWO STORES, TWO TRIPLES. ci's own database and the outbox of the eventstream library
-                  # it joins are two Flyway lineages and cannot share one. The library reads the
-                  # `eventstream` name in its own shipped defaults, so the second triple's spelling is
-                  # not a choice made here. Its file-H2 predecessor sat under ${user.home}, which a
-                  # container has not got — that is gone with the H2.
-                  #
-                  # SPELLED HERE, AND ONLY HERE, for the same reason as the idp's above: the seed stack starts
-                  # this container before any deployer exists. Later deployments are handed the same six
-                  # variables by qits-platform-deployments, from
-                  # `resources: postgresql:db, postgresql:eventstream:qits_ci_eventstream` in this
-                  # repository's deployments.yml.
-                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_CI}:5432/qits_ci
-                  QITS_RESOURCE_DB_USERNAME: qits_ci
-                  QITS_RESOURCE_DB_PASSWORD: "${PG_CI_PASSWORD}"
-                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_CI}:5432/qits_ci_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_ci_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_CI_EVENTSTREAM_PASSWORD}"
-                  # ci's own fetch of the pushed ref.
-                  #
-                  # THE GIT HOST'S ROOT, WITH NO PATH: ci appends the repository's own address
-                  # itself — /git/<projectId>/<repoName> for a run that carries names, and the
-                  # storage scheme for one whose announcing push was id-addressed. It used to be
-                  # /artifacts, because the routes lived inside the artifacts store; qits-githost
-                  # serves /git at its own root and there is nothing in front of it.
-                  QITS_CI_GIT_HOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
-                  # THE SAME CATALOGUE THE DEPLOYED ci READS, on the seed too — since 2026-09-05.
-                  # The seed used to withhold this key, on the argument that qits-projects was
-                  # deployed fourteen phases after this container and a configured catalogue REPLACES
-                  # the git host's listing, so the seed would have met every early event with an empty
-                  # candidate list. Both halves of that argument are stale: qits-projects is a SEED
-                  # service in this same stack, its catalogue is filled by the qits-project and
-                  # git-repos phases, and the first event ci ever sees is the release-train push that
-                  # follows them. What the id-only listing cost is measured, not argued: a run built
-                  # from it carries no project, so QITS_CI_REPOSITORY_URL is /git/<storage uuid> and
-                  # every recipe that derives a sibling from it — the frontend-submodule clones of
-                  # observability and platform-idp — asks for /git/<name> and gets a
-                  # 404 (2026-09-05 trial boot, deploy phases 60–62). The deployed ci never had that
-                  # problem; the seed now says the same thing.
-                  QITS_CI_PROJECTS_URL: http://${DIAL_PROJECTS_GOSERVICE}:8080
-                  # NOT the bound on a build. It is the step CONTAINER's limit; a `docker build` a
-                  # step runs is served by the HOST daemon and is outside this cgroup entirely.
-                  QITS_CI_MEMORY_LIMIT: 4g
-                  QITS_CI_CPUS: "4"
-                  # THE SEED qits-ci HAS NO EXECUTOR OF ITS OWN since qits-443 retired the in-process
-                  # one: QITS_CONTAINERS_URL, QITS_CI_CONCURRENT_BUILDS and
-                  # QITS_CI_IN_PROCESS_EXECUTOR_ENABLED are gone with it, and this seed container
-                  # never calls qits-containers. Every run of this boot is executed by the
-                  # `localhost` runner the bootstrap starts as a plain container on the default
-                  # bridge, joined to qits-private and resolving through the resolver edge's VIP,
-                  # so it reaches the private edge (qits-2811) — see the QITS_DOMAIN note below.
-                  # NO QITS_PLATFORM_DEPLOYMENTS_INTAKE_URL. ci's direct POST to the deployer was retired
-                  # on 2026-08-10: a green build is announced on the BUS now, ci -> outbox ->
-                  # ${ALIAS_EVENTS_GOSERVICE} -> the deployer's durable subscriber. qits-ci reads no such key
-                  # any more, and a value nothing reads is a lie waiting to age. The deployer's HTTP intake
-                  # stays as the manual door — this bootstrap's own build-event replay uses it.
-                  # NO registry-host key any more: a publish step's registry is the PUBLIC name
-                  # qits-ci composes itself from QITS_DOMAIN below (registry.qits.<domain>), the
-                  # same derivation qits-deployments now uses for a pull — never a value stated
-                  # here.
-                  # NO QITS_CI_REGISTRY_AUTH_*, and its retirement is the commission API's dividend.
-                  # A publish step still needs a credential — the edge answers a registry WRITE with
-                  # a 401 Bearer challenge — but ci no longer holds a static one to lend out: it
-                  # commissions a credential from qits-idp for the RUN, with its own client
-                  # id and secret, and decommissions it when the run ends. It borrowed the store's
-                  # own client for half a day, which made one leaked step secret the identity that
-                  # may write to every registry on the platform. Nothing goes here in its place.
-                  # qits-ci REACHES its own artifact store at this alias, on qits-net — HttpImagePins'
-                  # own use of the hosted Maven repository, not a step's. A step is told the PUBLIC
-                  # name of every store it needs, composed by qits-ci itself from QITS_DOMAIN; the
-                  # internal step-address plane that used to spell npm/docs/workspaces roots and a
-                  # step daemon callback here is retired (qits-515).
-                  # The Go registry since qits-3560: the Java one is no seed service.
-                  QITS_ARTIFACTS_MAVEN_REGISTRY_URL: http://${DIAL_ARTIFACTS_GOSERVICE}:8080/artifacts/maven/maven
-                  # The event bus. Its shipped `qits-events:8080` resolved to nothing while the bus
-                  # was per-tier — measured: every outbox delivery of the seed ci dialled it, got
-                  # ConnectException, and gave up after its five attempts. The bus is a platform
-                  # service since 2026-08-17 and the name resolves; the line stays, valued from the
-                  # wire alias, like every other address in this block.
-                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
-                  # The binary every step container downloads and execs — uploaded by this bootstrap, digest
-                  # pinned. Blank would mean every run fails as never-registered.
-                  #
-                  # SPELLED AS THE OVERRIDE, deliberately: qits-ci's ordinary answer is the version of
-                  # the eu.wohlben.qits:qits-ci-daemon-protocol jar it pins, which is the version of the
-                  # binary released beside it, and a freshly bootstrapped platform has released nothing —
-                  # its only daemon binary is this digest, uploaded by this bootstrap and named by
-                  # nothing else. The override is exactly the hatch a digest belongs in. Once this
-                  # platform has released a daemon and qits-ci's pin has moved to that version, clearing
-                  # this entry is what hands the decision back to the pin. The retired name
-                  # QITS_CI_DAEMON_VERSION is read by nobody; qits-ci WARNs at boot if it finds it set.
-                  QITS_CI_DAEMON_VERSION_OVERRIDE: "${DAEMON_SHA}"
-                  # Machine auth. Inbound: /ci/api/events/* demands a bearer addressed to this service whose
-                  # project claim covers the event's repo. Outbound: every request that starts, reads
-                  # or removes a step container carries one.
-                  QITS_AUTH_MACHINE_REQUIRED: "${MACHINE_REQUIRED}"
-                  QUARKUS_OIDC_AUTH_SERVER_URL: ${IDP_DIAL}
-                  # ITS OWN IDP CLIENT, as the resource triple — see the edge's block for why a
-                  # credential this program creates is spelled the way the deployer will inject it.
-                  QITS_RESOURCE_IDP_URL: ${IDP_DIAL}
-                  QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_CI}
-                  QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_CI}"
-                  # NO SWITCH BESIDE THE TRIPLE ANY MORE. qits-ci's one oidc client used to ship off
-                  # and read an env override of its own alone to turn it on; qits-711 made the
-                  # client resource-only and enabled by default (client-enabled=true, off only
-                  # under %dev and %test), so the triple above is now the whole of what commissions
-                  # it — no runner door and no per-run credential needs a line this file does not
-                  # carry.
-                  # QITS_DOMAIN REACHES THIS BLOCK TOO, through the SEED_DOMAIN fragment appended
-                  # to the line below — every seed service gets it, not just this one
-                  # (DomainTokens.seedDomain).
-                  # IT IS NOT OPTIONAL FOR CI FROM qits-515 ON: the internal step-address plane
-                  # (the qits-net aliases a step and a runner used to be handed directly) is gone,
-                  # and every address a step or a runner is told now is the PUBLIC name qits-ci
-                  # composes from this variable — ci.qits.<domain>, registry.qits.<domain>, and the
-                  # rest (runnerhost/StepAddressPlane). A platform with no domain configured hands
-                  # out no such address: qits-ci launches no step (LAUNCH_FAILED
-                  # EDGE_PLANE_UNCONFIGURED on every run) and the runner register door answers 503.
-                  # That is the CI-runners campaign's stated end state, not a regression to chase.
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
-                # NO VOLUMES AT ALL, and there is nothing left to add. ci's /data held the H2 files,
-                # and before that a bare git mirror per repository — it reads pipeline config off the
-                # git host's content routes now. The daemon socket was the last mount and it is gone
-                # with this cutover, so this container writes nothing that outlives it and holds
-                # nothing that outranks it.
-                # Private, so on qits-private as well — see qits-idp's block above.
-                ${SEED_NETWORKS_CI}
-                deploy:
-                  replicas: 1
-                  restart_policy:
-                    condition: any
-                    delay: 5s
-
               # THE CONTAINER ORCHESTRATOR. One service holds the docker socket and every module that
               # needs a workload asks it, instead of each one shelling `docker run` with a vocabulary
               # of its own. A row is what says a container may exist, which is what makes a restart
               # adopt what is already running rather than start a second copy of it.
               #
-              # In the seed BECAUSE CI IS. qits-ci runs every pipeline step as a container it asks
-              # this service for, and the first pipeline of this boot is minutes away — so the
-              # orchestrator has to be up and healthy before it, not at its own place in the deploy
-              # train. It is deployed there too, immediately before ci, so the two cutovers are
-              # ordered rather than overlapping.
+              # It joined the seed for qits-ci's step containers. qits-ci is retired (qits-3382) and
+              # gone from the seed (qits-4058); this service stays in it.
               #
               # An ENVIRONMENT service: one orchestrator per tier, holding the socket of the host that
               # tier runs on. The container name is this tier's alias, which is what its callers dial
@@ -996,7 +849,7 @@ public final class ComposeTemplate {
                 # image's own user. The deployed successor gets the group from the deployer, for its socket bind.
                 user: "1001:${DOCKER_GID}"
                 environment:
-                  # TWO STORES, TWO TRIPLES, the same shape ci's and the git host's blocks carry: the
+                  # TWO STORES, TWO TRIPLES, the same shape the git host's block carries: the
                   # registry of rows that says which containers may exist, and the outbox of the
                   # eventstream library, which is a second Flyway lineage and cannot share a database.
                   #
@@ -1137,11 +990,12 @@ public final class ComposeTemplate {
                   # ITS PEERS, AT THEIR ALIASES. Unset, the Go service derives
                   # https://<app>.qits.<domain> for each, which is the private edge: this seed
                   # container does not resolve it. Each value is an origin with no path; the service
-                  # appends /system, /projects, /git, /ci and /events itself.
+                  # appends /system, /projects, /git and /events itself. QITS_CI_URL stays
+                  # unset: qits-ci is retired (qits-3382), so the derived default is as good as
+                  # any alias.
                   QITS_SYSTEM_URL: http://${DIAL_SYSTEM}:8080
                   QITS_PROJECTS_URL: http://${DIAL_PROJECTS_GOSERVICE}:8080
                   QITS_GITHOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
-                  QITS_CI_URL: http://${DIAL_CI}:8080
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
                   # QITS_WORKSPACES_DAEMON_HOST keeps its default, `workspaces`: it is the host a
                   # workspace daemon dials home to under qits.<domain>, never a wire alias. The image
@@ -1175,7 +1029,7 @@ public final class ComposeTemplate {
               ${ALIAS_EVENTS_GOSERVICE}:
                 image: qits/events-goservice:latest
                 environment:
-                  # SPELLED HERE, AND ONLY HERE, exactly as ci's and the idp's are:
+                  # SPELLED HERE, AND ONLY HERE, exactly as the idp's is:
                   # the seed stack starts this container before any deployer exists, so the bootstrap created
                   # the role and the database over JDBC and hands the credential over itself. Every
                   # deployment after this one is handed the same three by qits-platform-deployments, from

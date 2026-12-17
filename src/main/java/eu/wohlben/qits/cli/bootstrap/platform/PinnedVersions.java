@@ -78,9 +78,9 @@ public final class PinnedVersions {
      * says which modules, and this reader uses that answer to decide which of a tag's own pins are
      * really needed.
      * <p>
-     * <b>The daemons are the same shape</b>: qits-ci pins {@code qits-ci-daemon-protocol} and
-     * qits-system {@code qits-system-runner-protocol}, one module of each daemon's reactor. They are
-     * here so the closure says what is pinned rather than "no repository publishes it"; the
+     * <b>The daemons are the same shape</b>: qits-system pins {@code qits-system-runner-protocol},
+     * one module of the daemon's reactor ({@code qits-ci-daemon-protocol} was the other until qits-ci
+     * left the seed, qits-4058). It is here so the closure says what is pinned rather than "no repository publishes it"; the
      * publish itself is
      * {@code SeedPhases.protocolSeed}, which builds the pinned tag and stops the boot where it
      * is missing.
@@ -105,7 +105,6 @@ public final class PinnedVersions {
             Map.entry("runner", "runner"),
             Map.entry("containers-client", "containers"),
             Map.entry("containers-core", "containers"),
-            Map.entry("ci-daemon-protocol", "ci-daemon"),
             // qits-system pins the target's runner the same way (qits-1535).
             Map.entry("system-runner-protocol", "system-runner-daemon"),
             Map.entry("userflows", "userflows"),

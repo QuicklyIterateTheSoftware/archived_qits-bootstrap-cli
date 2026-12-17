@@ -102,16 +102,8 @@ public final class BootstrapPlan {
             // and its runner compile against it. It resolves containers-driver and the golden
             // masters out of the file repository, which is why it follows maven-seed.
             phases.add(seed.runnerSeed());
-            // THE WIRE CONTRACT qits-ci COMPILES AGAINST, immediately before its image: one module of
-            // a daemon's reactor at the version the ci checkout PINS, built from that release tag.
-            // And the pin of the `qits` binary qits-ci's release steps download — one module of
-            // qits-platform-access-monorepo, which the train also deploys as the MCP service
-            // (qits-3494; read-only until then).
-            phases.add(seed.protocolSeed("ci", "platform-access-monorepo",
-                    "qits-platform-access-cli-binary", "qits.platform-access-cli-binary.version"));
-            phases.add(seed.protocolSeed("ci", "ci-daemon", "qits-ci-daemon-protocol",
-                    "qits.ci-daemon-protocol.version"));
-            phases.add(seed.seedImage("ci"));
+            // No qits-ci image and none of its contracts (qits-4058): qits-ci is retired
+            // (qits-3382), and release work runs in qits-release on qits-system leases.
             phases.add(seed.seedImage("deployments"));
             phases.add(seed.seedImage("idp"));
             // THE PLATFORM'S OWN CERTIFICATE AUTHORITY (qits-2524, qits-2645), right after the idp
@@ -128,7 +120,7 @@ public final class BootstrapPlan {
             // modules from the providers' golden-masters/, the rest from proxy.golang.org. It
             // compiles against no daemon contract jar and serves no client.
             phases.add(seed.seedImage(PlatformModel.PROJECTS));
-            // THE WORKSPACE DAEMON'S WIRE CONTRACT, on qits-ci's terms (qits-889): qits-system
+            // THE WORKSPACE DAEMON'S WIRE CONTRACT (qits-889): qits-system
             // compiles against qits-workspace-daemon-protocol at the version its root pom pins,
             // built from that release tag. The Java qits-projects compiled against it too, and
             // against qits-projects-daemon-protocol; the Go services (qits-3354, qits-3398)
@@ -139,8 +131,8 @@ public final class BootstrapPlan {
             // THE TARGETS' OWNER, a seed service since qits-1547 because every CI run is a lease on
             // one of its targets. Its reactor resolves qits-eventstream, qits-db-core and
             // qits-auth-core out of the file repository, and the runner's wire contract, which the
-            // phase before it seeds on qits-ci's daemon contract's terms —
-            // at the version qits-system pins, built from that tag. It has a client, so the seed
+            // phase before it seeds at the version qits-system pins, built from that tag. It has a
+            // client, so the seed
             // builds it where its Dockerfile's `test -f` looks.
             phases.add(seed.protocolSeed("system", "system-runner-daemon",
                     "qits-system-runner-protocol", "qits.system-runner-protocol.version"));
@@ -169,10 +161,12 @@ public final class BootstrapPlan {
             for (String image : SeedPhases.STEP_IMAGES) {
                 phases.add(seed.stepImage(image));
             }
-            // BEFORE the daemon build, because the builder image it starts with reads two
-            // tarballs, and this phase puts them in the file repository it copies them from.
+            // BEFORE the builder image, because it reads two tarballs, and this phase puts them in
+            // the file repository it copies them from.
             phases.add(seed.toolchainSeed());
-            phases.add(seed.ciDaemon());
+            // The musl builder image, from qits-system-runner-daemon's own builder Dockerfile. It
+            // was a side effect of the qits-ci-daemon build until qits-ci left the seed (qits-4058).
+            phases.add(seed.muslBuilder());
             // STRAIGHT AFTER IT, because it is built on the toolchain image that phase just made.
             // The target's runner is what executes every run of this boot from the first release
             // replay on, so its image has to exist before the seed stack is up — and only a build
@@ -256,7 +250,7 @@ public final class BootstrapPlan {
         //
         // THE IMAGES A RUN IS STARTED FROM, into the store — and the workspace and agent images and
         // their bases beside them (qits-889) — and it has to be a PUSH, through the
-        // edge, which is why it waits for the seed stack. qits-ci pins a step image by asking the
+        // edge, which is why it waits for the seed stack. A release run pins a step image by asking the
         // store for its digest and refuses the run when the store has no such tag, so an image the
         // host daemon merely holds is an image no run may use. Before the first run there is, and
         // inside the publish half of the boot: it presents the publishing credential, which

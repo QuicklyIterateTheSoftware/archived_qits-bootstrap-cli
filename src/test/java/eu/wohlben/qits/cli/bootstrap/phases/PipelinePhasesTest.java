@@ -364,10 +364,10 @@ class PipelinePhasesTest {
     @Test
     void anApplicationWithADeployedContainerIsLeftAlone() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("qits-pd-prod-qits-ci-a1b2c3d4"), List.of(), ENV);
+                List.of("qits-pd-prod-qits-containers-a1b2c3d4"), List.of(), ENV);
 
-        assertThat(plan.managed()).containsExactly(alias("ci"));
-        assertThat(plan.deploy()).doesNotContain(alias("ci")).contains(alias(PlatformModel.EVENTS));
+        assertThat(plan.managed()).containsExactly(alias("containers"));
+        assertThat(plan.deploy()).doesNotContain(alias("containers")).contains(alias(PlatformModel.EVENTS));
     }
 
     /**
@@ -378,10 +378,10 @@ class PipelinePhasesTest {
     @Test
     void thePredecessorServiceOfADeployedApplicationIsRemoved() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("qits-pd-prod-qits-ci-a1b2c3d4"),
-                List.of("qits_prod-qits-ci", "qits_qits-events"), ENV);
+                List.of("qits-pd-prod-qits-containers-a1b2c3d4"),
+                List.of("qits_prod-qits-containers", "qits_qits-events"), ENV);
 
-        assertThat(plan.stale()).containsExactly("qits_prod-qits-ci");
+        assertThat(plan.stale()).containsExactly("qits_prod-qits-containers");
     }
 
     /**
@@ -429,13 +429,13 @@ class PipelinePhasesTest {
     @Test
     void aSwarmDeployedApplicationIsManagedByItsServiceName() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("prod-qits-ci.1.x8x1yz"),
-                List.of("prod-qits-ci", "qits_prod-qits-ci"), ENV);
+                List.of("prod-qits-containers.1.x8x1yz"),
+                List.of("prod-qits-containers", "qits_prod-qits-containers"), ENV);
 
-        assertThat(plan.managed()).contains(alias("ci"));
-        assertThat(plan.deploy()).doesNotContain(alias("ci"));
+        assertThat(plan.managed()).contains(alias("containers"));
+        assertThat(plan.deploy()).doesNotContain(alias("containers"));
         // And the seed twin left beside it from an interrupted boot is still reaped.
-        assertThat(plan.stale()).containsExactly("qits_prod-qits-ci");
+        assertThat(plan.stale()).containsExactly("qits_prod-qits-containers");
     }
 
     // --- the register token in the closing report --------------------------------------------------
@@ -858,7 +858,6 @@ class PipelinePhasesTest {
         Boot boot = runnerBoot(new ScriptedRunner(command -> ScriptedRunner.ok()), http, Map.of("QITS_DOMAIN", "qits-dev.eu",
                 "QITS_PUBLIC_IP", "203.0.113.7"));
         boot.state.pgSuperuserPassword = "pg-superuser-secret";
-        boot.state.daemonSha = "abc123";
         String base = boot.config.platformDeploymentsUrl() + "/api/settings/";
         // No QITS_ACME_MODE is set, so this run keeps the config's own default, staging: that is
         // the mode qits-certificates is told. It is the writer from the start, and no edge is
@@ -869,7 +868,6 @@ class PipelinePhasesTest {
                 "qits-certificates/prod/QITS_CERTIFICATES_ACME_WRITER",
                 "qits-certificates/prod/QITS_CERTIFICATES_ACME_MODE",
                 "qits-certificates/prod/QITS_CERTIFICATES_ACME_EMAIL",
-                "qits-ci/prod/QITS_CI_DAEMON_VERSION_OVERRIDE",
                 // The Go registry copies nothing from the Java one (qits-3560).
                 "qits-artifacts-goservice/prod/QITS_ARTIFACTS_JAVA_ORIGIN",
                 "qits-githost-goservice/prod/QITS_REPOSITORIES_GIT_PUSH_TOKEN",
@@ -887,7 +885,7 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(14).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(13).allMatch(call -> call.startsWith("PUT " + base));
         assertThat(http.bodies.get("PUT " + base
                 + "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX"))
                 .isEqualTo("{\"value\":\" \",\"secret\":false}");
@@ -913,7 +911,7 @@ class PipelinePhasesTest {
         assertThat(String.join("\n", ctx.lines)).doesNotContain("pg-superuser-secret")
                 .doesNotContain(boot.config.pushToken())
                 .contains("qits-oci-postgresql POSTGRES_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("14 settings");
+        assertThat(ctx.note).isEqualTo("13 settings");
     }
 
     /**
@@ -1233,28 +1231,28 @@ class PipelinePhasesTest {
     @Test
     void aPushIsIdAddressedUntilTheAliasesAreRegisteredAndNameAddressedAfter(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
-        boot.state.repositoryIds.put("qits-ci-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        boot.state.repositoryIds.put("qits-containers-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
         // Before the pair is registered there is nothing to resolve a name through, so the storage
         // scheme is the only address the git host can answer.
-        assertThat(boot.gitUrl("ci")).isEqualTo(
+        assertThat(boot.gitUrl("containers")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
         boot.state.projectId = "1f0a-project";
         boot.state.repositoriesRegistered = true;
 
-        assertThat(boot.gitUrl("ci"))
-                .isEqualTo("http://dev-qits-githost-goservice:8080/git/1f0a-project/qits-ci-service");
+        assertThat(boot.gitUrl("containers"))
+                .isEqualTo("http://dev-qits-githost-goservice:8080/git/1f0a-project/qits-containers-service");
     }
 
     /** A project id with no registration behind it changes nothing: both halves have to be true. */
     @Test
     void aProjectIdAloneDoesNotMoveThePushes(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
-        boot.state.repositoryIds.put("qits-ci-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        boot.state.repositoryIds.put("qits-containers-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
         boot.state.projectId = "1f0a-project";
 
-        assertThat(boot.gitUrl("ci")).isEqualTo(
+        assertThat(boot.gitUrl("containers")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
     }
 
@@ -1265,10 +1263,10 @@ class PipelinePhasesTest {
     @Test
     void aRecordedStorageIdWinsOverTheDefault(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
-        boot.state.repositoryIds.put("qits-ci-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        boot.state.repositoryIds.put("qits-containers-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
-        assertThat(boot.storageId("ci")).isEqualTo("8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
-        assertThat(boot.gitUrl("ci")).isEqualTo(
+        assertThat(boot.storageId("containers")).isEqualTo("8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        assertThat(boot.gitUrl("containers")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
     }
 
@@ -1290,7 +1288,7 @@ class PipelinePhasesTest {
         assertThat(boot.state.repositoryIds)
                 .containsEntry("qits-events-goservice", minted);
         // And two repositories never share one, which a name-shaped id could not have got wrong.
-        assertThat(boot.storageId("ci")).isNotEqualTo(minted);
+        assertThat(boot.storageId("containers")).isNotEqualTo(minted);
     }
 
     /**
@@ -1607,7 +1605,7 @@ class PipelinePhasesTest {
         assertThat(replays).filteredOn(name -> !SeedPhases.SEED_LIBRARIES.contains(name))
                 .containsExactlyInAnyOrder("spa-ui-components",
                         "integrations-angular", "oci-workspace", "workspace-daemon",
-                        "system-runner-daemon", "projects-daemon", "runner", "ci-daemon", "oci",
+                        "system-runner-daemon", "projects-daemon", "runner", "oci",
                         "integrations-golib", "eventstream-golib",
                         // The Go workspaces service pins it (qits-3354).
                         "system-golib",
@@ -1668,8 +1666,8 @@ class PipelinePhasesTest {
         assertThat(ESTATE.publishes("integrations-angular")).containsExactly(
                 new Coordinate(Ecosystem.NPM, "@qits/angular"));
         // A daemon binary and a docs site are released and pinned by no manifest: not asked.
-        assertThat(ESTATE.publishes("ci-daemon")).containsExactly(
-                new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-ci-daemon-protocol"));
+        assertThat(ESTATE.publishes("system-runner-daemon")).contains(
+                new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-system-runner-protocol"));
         // Every replay the plan makes a phase for publishes something addressable.
         assertThat(ESTATE.order().replays())
                 .allSatisfy(name -> assertThat(ESTATE.publishes(name)).isNotEmpty());
@@ -2115,7 +2113,6 @@ class PipelinePhasesTest {
                 "registry.qits.qits-dev.eu/qits/qits-mirror:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-githost-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-containers:" + RELEASE,
-                "registry.qits.qits-dev.eu/qits/qits-ci:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-system:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-network-access:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-gateway:" + RELEASE,
@@ -2133,14 +2130,14 @@ class PipelinePhasesTest {
         ScriptedRunner runner = seedImagesDocker(true);
         Map<String, Integer> held = new java.util.HashMap<>();
         eu.wohlben.qits.cli.bootstrap.platform.PlatformModel.SEED_DEPLOYED.stream()
-                .filter(name -> !name.equals("ci")).forEach(name -> held.put(name, 200));
+                .filter(name -> !name.equals("containers")).forEach(name -> held.put(name, 200));
         Boot boot = pushBoot(runner, seedStore(held), Map.of("QITS_MACHINE_AUTH", "0"));
 
         new PipelinePhases(boot).seedImagesPublish().action().run(new CiLogStreamTest.Recorder());
 
         assertThat(runner.argv.stream().filter(command -> command.contains("push"))
                 .map(List::getLast))
-                .containsExactly("registry.qits.qits-dev.eu/qits/qits-ci:" + RELEASE);
+                .containsExactly("registry.qits.qits-dev.eu/qits/qits-containers:" + RELEASE);
 
         ScriptedRunner again = seedImagesDocker(true);
         eu.wohlben.qits.cli.bootstrap.platform.PlatformModel.SEED_DEPLOYED
@@ -2149,7 +2146,7 @@ class PipelinePhasesTest {
         assertThatThrownBy(() -> new PipelinePhases(rerun).seedImagesPublish().action()
                 .run(new CiLogStreamTest.Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
-                .hasMessageContaining("the registry holds all 14 seed-deployed images");
+                .hasMessageContaining("the registry holds all 13 seed-deployed images");
         assertThat(again.lines()).noneMatch(line -> line.startsWith("docker tag")
                 || line.contains(" push "));
     }
@@ -2201,7 +2198,7 @@ class PipelinePhasesTest {
 
     private static final String MAIN_SHA = "5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5";
 
-    private static final String CI_STORAGE_ID = "8b1f0f0e-9a0c-4c3a-9a5b-000000000001";
+    private static final String STORAGE_ID_OF_THE_APP = "8b1f0f0e-9a0c-4c3a-9a5b-000000000001";
 
     /** One deployment row, as the deployer's listing answers it. */
     private static String deploymentRow(String id, String application, String version,
@@ -2249,7 +2246,7 @@ class PipelinePhasesTest {
         boot.state.environmentId = "env-1";
         boot.state.projectId = "p-qits";
         boot.state.repositoriesRegistered = true;
-        boot.state.repositoryIds.put("qits-ci-service", CI_STORAGE_ID);
+        boot.state.repositoryIds.put("qits-containers-service", STORAGE_ID_OF_THE_APP);
         return boot;
     }
 
@@ -2272,7 +2269,7 @@ class PipelinePhasesTest {
         boolean[] posted = {false};
         CannedHttp http = new CannedHttp();
         http.answer(DEPLOYMENTS, () -> posted[0]
-                ? deployments(deploymentRow("d-1", "qits-ci", RELEASE, "ACTIVE", "prod-qits-ci.1"))
+                ? deployments(deploymentRow("d-1", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1"))
                 : deployments());
         http.answer(DOOR, () -> {
             posted[0] = true;
@@ -2286,20 +2283,20 @@ class PipelinePhasesTest {
         Boot boot = deployBoot(runner, http, Map.of());
         CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
 
-        new PipelinePhases(boot).seedDeploy("ci").action().run(ctx);
+        new PipelinePhases(boot).seedDeploy("containers").action().run(ctx);
 
         assertThat(runner.lines()).anyMatch(line -> line.contains(" push -o qits.token=")
                 && line.endsWith("main:refs/heads/main"));
         assertThat(runner.lines()).anyMatch(line -> line.contains(" push -o qits.token=")
                 && line.endsWith("refs/tags/" + RELEASE));
         assertThat(http.calls.stream().filter(DOOR::equals)).hasSize(1);
-        assertThat(http.bodies.get(DOOR)).isEqualTo("{\"repoId\":\"" + CI_STORAGE_ID
-                + "\",\"projectId\":\"p-qits\",\"repoName\":\"qits-ci-service\","
-                + "\"application\":\"qits-ci\",\"version\":\"" + RELEASE + "\"}");
+        assertThat(http.bodies.get(DOOR)).isEqualTo("{\"repoId\":\"" + STORAGE_ID_OF_THE_APP
+                + "\",\"projectId\":\"p-qits\",\"repoName\":\"qits-containers-service\","
+                + "\"application\":\"qits-containers\",\"version\":\"" + RELEASE + "\"}");
         // qits:system: the bootstrap's own client, on the platform audience.
         assertThat(http.headers.get(DOOR)).containsEntry("Authorization", "Bearer bootstrap-bearer");
         assertThat(recordedAtTheDoor).singleElement().asString()
-                .contains("SEED_DEPLOYED_QITS_CI=" + RELEASE);
+                .contains("SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE);
         assertThat(ctx.logs).noneMatch(line -> line.startsWith("!! "));
         // Nothing is built: step two asks qits-ci for nothing at all.
         assertThat(http.calls).noneMatch(call -> call.contains("-qits-ci:"));
@@ -2311,12 +2308,12 @@ class PipelinePhasesTest {
      */
     @Test
     void anApplicationAlreadyLiveAtItsReleaseIsNeitherDeployedNorRecorded() throws Exception {
-        ScriptedRunner runner = deployDocker(List.of("prod-qits-ci.1.abc|Up 3 hours (healthy)"));
+        ScriptedRunner runner = deployDocker(List.of("prod-qits-containers.1.abc|Up 3 hours (healthy)"));
         CannedHttp http = new CannedHttp().answer(DEPLOYMENTS, 200, deployments(
-                deploymentRow("d-0", "qits-ci", RELEASE, "ACTIVE", "prod-qits-ci.1.abc")).body());
+                deploymentRow("d-0", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1.abc")).body());
         Boot boot = deployBoot(runner, http, Map.of());
 
-        new PipelinePhases(boot).seedDeploy("ci").action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).seedDeploy("containers").action().run(new CiLogStreamTest.Recorder());
 
         assertThat(http.calls).doesNotContain(DOOR);
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
@@ -2329,10 +2326,10 @@ class PipelinePhasesTest {
                 .answer(DOOR, 403, "qits:system required");
         Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("ci").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("containers").action()
                 .run(new CiLogStreamTest.Recorder()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-ci " + RELEASE)
+                .hasMessageContaining("qits-containers " + RELEASE)
                 .hasMessageContaining("403");
     }
 
@@ -2343,16 +2340,16 @@ class PipelinePhasesTest {
     private static final String RUN = "GET http://prod-qits-ci:8080/ci/api/runs/r-1";
 
     /**
-     * The train's deploy of qits-ci over a platform whose seed image of it is ACTIVE at the release
+     * The train's deploy of qits-containers over a platform whose seed image of it is ACTIVE at the release
      * — with a healthy container, so "already live" would say yes. The run goes green on its
      * second read; the listing gains a row once the door is posted.
      */
     private CannedHttp trainOverSeed(int[] doors) {
         CannedHttp http = new CannedHttp();
-        String seedRow = deploymentRow("d-seed", "qits-ci", RELEASE, "ACTIVE", "prod-qits-ci.1.abc");
+        String seedRow = deploymentRow("d-seed", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1.abc");
         http.answer(DEPLOYMENTS, () -> doors[0] > 0
-                ? deployments(deploymentRow("d-release", "qits-ci", RELEASE, "ACTIVE",
-                        "prod-qits-ci.1.def"), seedRow)
+                ? deployments(deploymentRow("d-release", "qits-containers", RELEASE, "ACTIVE",
+                        "prod-qits-containers.1.def"), seedRow)
                 : deployments(seedRow));
         http.answer(TRIGGER, 200, "{\"runIds\":[\"r-1\"]}");
         int[] reads = {0};
@@ -2377,14 +2374,14 @@ class PipelinePhasesTest {
     @Test
     void aSeedDeployedApplicationIsHandedOverAgainOnceItsReleaseRunIsGreen() throws Exception {
         Files.writeString(temp.resolve(".qits-bootstrap.env"),
-                "SEED_DEPLOYED_QITS_CI=" + RELEASE + "\n", StandardCharsets.UTF_8);
+                "SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE + "\n", StandardCharsets.UTF_8);
         int[] doors = {0};
         CannedHttp http = trainOverSeed(doors);
-        Boot boot = deployBoot(deployDocker(List.of("prod-qits-ci.1.abc|Up 3 hours (healthy)")),
+        Boot boot = deployBoot(deployDocker(List.of("prod-qits-containers.1.abc|Up 3 hours (healthy)")),
                 http, Map.of("QITS_DEPLOY_TIMEOUT", "PT5S"));
         CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
 
-        new PipelinePhases(boot).deploy("ci").action().run(ctx);
+        new PipelinePhases(boot).deploy("containers").action().run(ctx);
 
         assertThat(http.calls).contains(TRIGGER);
         assertThat(doors[0]).isEqualTo(1);
@@ -2392,10 +2389,10 @@ class PipelinePhasesTest {
         int door = http.calls.indexOf(DOOR);
         assertThat(http.calls.subList(0, door).stream().filter(RUN::equals).count())
                 .isGreaterThanOrEqualTo(3);
-        assertThat(http.bodies.get(DOOR)).contains("\"application\":\"qits-ci\"",
+        assertThat(http.bodies.get(DOOR)).contains("\"application\":\"qits-containers\"",
                 "\"version\":\"" + RELEASE + "\"");
         assertThat(ctx.logs).noneMatch(line -> line.startsWith("!! "));
-        assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_QITS_CI=" + RELEASE);
+        assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE);
     }
 
     /**
@@ -2411,10 +2408,10 @@ class PipelinePhasesTest {
         Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
         CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
 
-        new PipelinePhases(boot).deploy("ci").action().run(ctx);
+        new PipelinePhases(boot).deploy("containers").action().run(ctx);
 
         assertThat(http.calls).contains(TRIGGER).doesNotContain(DOOR);
-        assertThat(ctx.logs).anyMatch(line -> line.startsWith("!! qits-ci: no terminal deployment"));
+        assertThat(ctx.logs).anyMatch(line -> line.startsWith("!! qits-containers: no terminal deployment"));
     }
 
     /** A seed recorded at an OLDER version is not this case: the newer release deploys itself. */
@@ -2435,7 +2432,6 @@ class PipelinePhasesTest {
 
     private static final List<String> PUBLIC_NAMES = List.of(
             "GET https://system.qits.qits-dev.eu/system/api/targets/install.sh",
-            "GET https://ci.qits.qits-dev.eu/ci/q/health/ready",
             "GET https://idp.qits.qits-dev.eu/idp/token",
             "GET https://registry.qits.qits-dev.eu/v2/",
             "GET https://projects.qits.qits-dev.eu/projects/q/health/ready");
@@ -2489,7 +2485,6 @@ class PipelinePhasesTest {
         http.answer(PUBLIC_NAMES.get(1), 200, "");
         http.answer(PUBLIC_NAMES.get(2), 405, "");
         http.answer(PUBLIC_NAMES.get(3), 401, "");
-        http.answer(PUBLIC_NAMES.get(4), 200, "");
         CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
 
         new PipelinePhases(edgeBoot(http, DOMAIN)).namesReady().action().run(ctx);
@@ -2503,10 +2498,9 @@ class PipelinePhasesTest {
     void anEdgeThatNeverServesATrustedCertificateStopsTheBoot() throws Exception {
         CannedHttp http = new CannedHttp()
                 .answer(PUBLIC_NAMES.get(0), 0, UNTRUSTED)
-                .answer(PUBLIC_NAMES.get(1), 200, "")
-                .answer(PUBLIC_NAMES.get(2), 405, "")
-                .answer(PUBLIC_NAMES.get(3), 404, "")
-                .answer(PUBLIC_NAMES.get(4), 200, "");
+                .answer(PUBLIC_NAMES.get(1), 405, "")
+                .answer(PUBLIC_NAMES.get(2), 404, "")
+                .answer(PUBLIC_NAMES.get(3), 200, "");
 
         assertThatThrownBy(() -> new PipelinePhases(edgeBoot(http, DOMAIN)).namesReady().action()
                 .run(new CiLogStreamTest.Recorder()))
@@ -2554,7 +2548,7 @@ class PipelinePhasesTest {
      * <b>A pass is the run's names-ready signal, and it is a latch</b> (qits-1430) — <b>but only a
      * PUBLIC application moves</b> (qits-2811). Before it, every bearer call goes to its alias and
      * no push is allowed. After it, the registry's name is PROVEN, so the host daemon's pushes are
-     * allowed; and qits-ci, qits-projects, the idp and the store, every one of them
+     * allowed; and qits-projects, the idp and the store, every one of them
      * {@code exposure: private}, stay on their aliases — their public names resolve to the private
      * edge, which this run's container cannot reach, while the aliases answer on qits-private. A
      * later failing pass takes the proof back no more than it did before.
@@ -2600,7 +2594,10 @@ class PipelinePhasesTest {
         assertThat(boot.registryHost()).isEqualTo("registry.qits.qits-dev.eu");
         assertThat(boot.registryCertificateProven()).isTrue();
         assertThat(boot.addresses.edgeReady()).isTrue();
-        assertThat(boot.addresses.throughEdge(Boot.CI_LABEL)).isFalse();
+        assertThat(boot.addresses.throughEdge(Boot.PROJECTS_LABEL)).isFalse();
+        // qits-ci's name is no longer probed (qits-4058), so the train's calls to it stay on the
+        // alias.
+        assertThat(boot.addresses.proven(Boot.CI_LABEL)).isFalse();
         assertThat(ctx.logs).anyMatch(line -> line.contains("stays on their aliases over qits-private"));
 
         // The proof holds through a later pass that fails.
@@ -2608,7 +2605,7 @@ class PipelinePhasesTest {
         assertThatThrownBy(() -> new PipelinePhases(boot).namesReady().action()
                 .run(new CiLogStreamTest.Recorder())).isInstanceOf(IllegalStateException.class);
         assertThat(boot.projects.base()).isEqualTo(boot.config.projectsUrl());
-        assertThat(boot.addresses.proven(Boot.CI_LABEL)).isTrue();
+        assertThat(boot.addresses.proven(Boot.PROJECTS_LABEL)).isTrue();
         assertThat(boot.registryCertificateProven()).isTrue();
     }
 
@@ -2630,7 +2627,7 @@ class PipelinePhasesTest {
 
     /**
      * <b>A private host is asked where its real dialler stands</b> (qits-2811): every one of the
-     * five names is a private application's, so none is asked from this process. One helper per
+     * four names is a private application's, so none is asked from this process. One helper per
      * poll asks them all, on qits-private, resolving through qits-dns's VIP and then the
      * upstreams — the runner's own {@code --dns} list — in the payload image, whose JVM and trust
      * store answered these probes before. The lookup comes first.
