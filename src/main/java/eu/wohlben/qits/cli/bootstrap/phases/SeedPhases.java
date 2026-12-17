@@ -926,8 +926,13 @@ public class SeedPhases {
             goSources(ctx, modules);
         }
         ctx.status("Go build of qits/" + name);
-        ProcessResult result = boot.docker.buildFromStdin("qits/" + name + ":latest", dockerfile,
-                repo, List.of(), Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME), ctx::log);
+        Map<String, String> contexts = Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME);
+        // qits-release is also a base: release-tools copies its binary (qits-4061).
+        ProcessResult result = PlatformModel.RELEASE.equals(name)
+                ? boot.docker.buildSeedImage(RELEASE_SEED_IMAGE, dockerfile, repo, List.of(),
+                        contexts, List.of(), layout("qits/" + name, "latest"), null, ctx::log)
+                : boot.docker.buildFromStdin("qits/" + name + ":latest", dockerfile,
+                        repo, List.of(), contexts, ctx::log);
         Boot.must(result, "build of qits/" + name + " failed");
     }
 
@@ -1373,6 +1378,63 @@ public class SeedPhases {
     }
 
     /**
+     * The layout a step image is also exported to, or null. Only ci-slot: release-tools starts
+     * from it (qits-4061).
+     */
+    static String stepImageLayout(String name) {
+        return "ci-slot".equals(name) ? layout("qits/build-images/ci-slot", "latest") : null;
+    }
+
+    /** The seed build of qits-release, which release-tools copies its binary from. */
+    static final String RELEASE_SEED_IMAGE = "qits/" + PlatformModel.RELEASE + ":latest";
+
+    /** The image qits-release runs its own steps in: its config default (qits-4061). */
+    static final String RELEASE_TOOLS_IMAGE = "qits/build-images/release-tools";
+
+    /** The file in qits-build-images-oci that builds {@link #RELEASE_TOOLS_IMAGE}. */
+    static final String RELEASE_TOOLS_DOCKERFILE = "release-tools.Dockerfile";
+
+    /**
+     * <b>qits/build-images/release-tools:latest, which every qits-release step runs in</b>
+     * (qits-4061). It is ci-slot with the qits-release binary in it. Its Dockerfile names both as
+     * build arguments; the seed points each at this run's own build, read from
+     * {@link Docker#OCI_SEED_VOLUME}, so nothing is pulled from a registry. Tagged under the
+     * registry host as well, and {@code images-publish} pushes it with the step images.
+     */
+    public Phase releaseToolsImage() {
+        return new Phase("step-image-release-tools", "build " + RELEASE_TOOLS_IMAGE + ":latest", ctx -> {
+            Path oci = boot.state.repoDir("oci");
+            Path file = oci.resolve(RELEASE_TOOLS_DOCKERFILE);
+            String origin = PlatformModel.repo("oci") + "/" + RELEASE_TOOLS_DOCKERFILE;
+            if (!Files.isRegularFile(file)) {
+                throw new IllegalStateException(origin + " is missing, so the image every "
+                        + "qits-release step runs in cannot be built");
+            }
+            String ciSlot = image("qits/build-images/ci-slot", "latest");
+            String dockerfile = releaseToolsDockerfile(SeedDockerfile.read(file), origin,
+                    RELEASE_SEED_IMAGE, ciSlot);
+            List<Docker.LocalBase> bases = List.of(
+                    localBase("qits/" + PlatformModel.RELEASE, "latest",
+                            "seed-image-" + PlatformModel.RELEASE),
+                    localBase("qits/build-images/ci-slot", "latest", "step-image-ci-slot"));
+            String tag = RELEASE_TOOLS_IMAGE + ":latest";
+            ctx.status("building " + tag);
+            Boot.must(boot.docker.buildSeedImage(tag, dockerfile, oci, List.of(), Map.of(), bases,
+                    null, null, ctx::log), "build of " + tag + " failed");
+            Boot.must(boot.docker.tag(tag, boot.registryHost() + "/" + tag, ctx::log),
+                    "tagging " + tag + " under the registry host failed");
+        });
+    }
+
+    /** release-tools.Dockerfile with both bases pointed at this run's builds. */
+    static String releaseToolsDockerfile(String dockerfile, String origin, String release,
+                                         String ciSlot) {
+        String local = SeedDockerfile.localBase(dockerfile, origin, "QITS_RELEASE_IMAGE", release);
+        local = SeedDockerfile.localBaseUnset(local, origin, "CI_SLOT_IMAGE", ciSlot);
+        return SeedDockerfile.refusePlatformBases(local, origin);
+    }
+
+    /**
      * The step images pipeline configs name. qits-oci is their single source of truth, but the
      * first ci-base cannot be built by the pipeline that needs ci-base to run.
      */
@@ -1384,7 +1446,7 @@ public class SeedPhases {
             ProcessResult result = boot.docker.buildWithFile(
                     "qits/build-images/" + name + ":latest",
                     oci.resolve(name).resolve("Dockerfile"), oci, List.of(),
-                    stepImageTarget(name), ctx::log);
+                    stepImageTarget(name), stepImageLayout(name), ctx::log);
             Boot.must(result, "build of qits/build-images/" + name + " failed");
             // A step's unqualified qits/* image is resolved against the registry host, so a run
             // pulls registry.qits.<domain>/qits/build-images/<name>. The seed loads it into the

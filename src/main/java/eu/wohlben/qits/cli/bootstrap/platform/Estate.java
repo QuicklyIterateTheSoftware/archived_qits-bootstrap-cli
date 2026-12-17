@@ -89,6 +89,12 @@ public record Estate(BootOrder order, CheckoutProjectSource source, ProjectGraph
         return repository == null ? Set.of() : source.publishedIfChanged(repository);
     }
 
+    /** What one repository pins of the platform's own artifacts; none for an unknown name. */
+    public List<eu.wohlben.qits.bootstrap.graph.Pin> consumes(String name) {
+        String repository = repository(name);
+        return repository == null ? List.of() : source.consumes(repository);
+    }
+
     /**
      * <b>Which replay publishes each coordinate of {@code ecosystem}</b>, coordinate name to model
      * name — read from each replay's {@code release.yml}, so a publisher that grows an image gets an

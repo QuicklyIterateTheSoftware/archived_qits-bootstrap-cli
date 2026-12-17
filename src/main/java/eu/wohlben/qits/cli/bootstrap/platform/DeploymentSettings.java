@@ -150,6 +150,12 @@ public final class DeploymentSettings {
         settings.add(plain(projects, "QITS_PROJECTS_DISPATCH_OWNED", "true"));
         settings.add(new Setting(projects, EVENT_PREFIX_KEY, NO_EVENT_PREFIX, false));
 
+        // qits-release (qits-4061): the package name the qits binary is published under, and a
+        // step start budget long enough for a cold image pull on a fresh platform.
+        String release = PlatformModel.application(PlatformModel.RELEASE);
+        settings.add(plain(release, "QITS_ARTIFACTS_CLI_PACKAGE", "qits-platform-access-cli"));
+        settings.add(plain(release, "QITS_RELEASE_STEP_START_TIMEOUT", "1800s"));
+
         // The superuser the deployer's admin password above logs in as. No phase of this boot
         // deploys postgres — it stays the seed service — so this row is for a deployer that ever
         // redeploys it, which must then not initdb with the image's default password.

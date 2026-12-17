@@ -37,13 +37,13 @@ import java.util.Set;
  * the watermark, so what shows up is what is happening now. A platform reseeded over a surviving
  * database has months of history and none of it is this run's.
  * <p>
- * <b>Never fails or slows the boot.</b> It is CiLogStream's courtesy rule with nothing left to fail:
+ * <b>Never fails or slows the boot.</b> Nothing here can fail:
  * it runs on its own daemon thread, every read is an answer rather than an exception, and a display
  * that throws costs one line.
  */
 public final class EventFeed implements AutoCloseable {
 
-    /** Often enough to feel live, rare enough to be free. qits-ci's own client polls on three. */
+    /** Often enough to feel live, rare enough to be free. */
     private static final Duration INTERVAL = Duration.ofSeconds(4);
 
     /**

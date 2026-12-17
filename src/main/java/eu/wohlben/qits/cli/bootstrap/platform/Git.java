@@ -339,13 +339,72 @@ public class Git {
         return runner.run(Cmd.of(command).timeout(Duration.ofMinutes(60)).mask(pushToken).mask(bearer), out);
     }
 
-    // THIS PROGRAM WRITES NO COMMITS ANY MORE, and `add` plus `commitAsBootstrap` went with the one
-    // that did. The deploy phase used to overlay a ci-post-receive.yml into a repository that
-    // carried no pipeline config and commit it, so that the ref it was about to push would build
-    // something. Nothing is deployed by a push now — a release is, and its recipe is the
-    // repository's own — so an overlaid pipeline would build a commit nobody deploys, in a commit
-    // this program invented on somebody's checkout. A deployable with no release recipe is a fact
-    // the deploy phase reports; it is not one to paper over from here.
+    /**
+     * <b>One commit on top of {@code base} that adds one file, written without touching the working
+     * tree or the checkout's own index</b> (qits-4061): the train's {@code bootstrap/<sha>} branch.
+     * A temporary index is filled from {@code base}, the file is added, and {@code commit-tree}
+     * writes the commit. Author and committer are fixed, and both dates are {@code base}'s
+     * committer date, so the same base always gives the same commit and a rerun pushes nothing new.
+     *
+     * @return the new commit's sha
+     * @throws IllegalStateException when a git step fails
+     */
+    public String commitAddingFile(Path repo, String base, String path, String content,
+                                   String message) {
+        String date = must(in(repo, null, "show", "-s", "--format=%ct %cz", base),
+                "reading the date of " + base);
+        String blob = must(runner.run(Cmd.of("git", "-C", repo.toString(), "hash-object", "-w",
+                "--stdin").stdin(content), null), "writing " + path);
+        Path scratch = null;
+        try {
+            scratch = java.nio.file.Files.createTempDirectory("qits-bootstrap-index-");
+            String index = scratch.resolve("index").toString();
+            ran(runner.run(Cmd.of("git", "-C", repo.toString(), "read-tree", base)
+                    .env("GIT_INDEX_FILE", index), null), "reading the tree of " + base);
+            ran(runner.run(Cmd.of("git", "-C", repo.toString(), "update-index", "--add",
+                    "--cacheinfo", "100644," + blob + "," + path)
+                    .env("GIT_INDEX_FILE", index), null), "adding " + path);
+            String tree = must(runner.run(Cmd.of("git", "-C", repo.toString(), "write-tree")
+                    .env("GIT_INDEX_FILE", index), null), "writing the tree");
+            return must(runner.run(Cmd.of("git", "-C", repo.toString(), "-c",
+                            "commit.gpgsign=false", "commit-tree", tree, "-p", base, "-m", message)
+                    .env("GIT_AUTHOR_NAME", COMMIT_NAME).env("GIT_AUTHOR_EMAIL", COMMIT_EMAIL)
+                    .env("GIT_AUTHOR_DATE", date).env("GIT_COMMITTER_NAME", COMMIT_NAME)
+                    .env("GIT_COMMITTER_EMAIL", COMMIT_EMAIL).env("GIT_COMMITTER_DATE", date),
+                    null), "writing the commit");
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("no scratch index for the commit on " + base, e);
+        } finally {
+            if (scratch != null) {
+                try (var files = java.nio.file.Files.walk(scratch)) {
+                    files.sorted(java.util.Comparator.reverseOrder()).forEach(file ->
+                            file.toFile().delete());
+                } catch (java.io.IOException ignored) {
+                    // A scratch directory left in the temp dir costs nothing.
+                }
+            }
+        }
+    }
+
+    /** The author and committer of {@link #commitAddingFile}. */
+    static final String COMMIT_NAME = "qits-bootstrap";
+    static final String COMMIT_EMAIL = "qits-bootstrap@qits.invalid";
+
+    private static void ran(ProcessResult result, String what) {
+        if (!result.ok()) {
+            throw new IllegalStateException(what + " failed (exit " + result.exitCode() + "): "
+                    + String.join(" ", result.tail()));
+        }
+    }
+
+    /** The output of a step that has to print something. */
+    private static String must(ProcessResult result, String what) {
+        if (!result.ok() || result.trimmed().isBlank()) {
+            throw new IllegalStateException(what + " failed (exit " + result.exitCode() + "): "
+                    + String.join(" ", result.tail()));
+        }
+        return result.trimmed();
+    }
 
     public boolean available() {
         return runner.run(Cmd.of("git", "--version"), null).ok();

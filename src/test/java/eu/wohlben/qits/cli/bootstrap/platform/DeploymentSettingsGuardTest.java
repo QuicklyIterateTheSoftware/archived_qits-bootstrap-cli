@@ -65,6 +65,9 @@ class DeploymentSettingsGuardTest {
                 "qits-projects-goservice QITS_PROJECTS_DESKS_OWNED",
                 "qits-projects-goservice QITS_PROJECTS_DISPATCH_OWNED",
                 "qits-projects-goservice QITS_EVENTSTREAM_NAME_PREFIX",
+                // qits-release's CLI package and step start wait (qits-4061). No event-name prefix.
+                "qits-release QITS_ARTIFACTS_CLI_PACKAGE",
+                "qits-release QITS_RELEASE_STEP_START_TIMEOUT",
                 "qits-oci-postgresql POSTGRES_PASSWORD");
     }
 
@@ -96,6 +99,10 @@ class DeploymentSettingsGuardTest {
                 .isEqualTo(" ").isBlank();
         assertThat(value(settings, "qits-egress-goservice", "QITS_EGRESS_SECRET_HETZNER_DNS"))
                 .isEqualTo("hetzner-secret");
+        assertThat(value(settings, "qits-release", "QITS_ARTIFACTS_CLI_PACKAGE"))
+                .isEqualTo("qits-platform-access-cli");
+        assertThat(value(settings, "qits-release", "QITS_RELEASE_STEP_START_TIMEOUT"))
+                .isEqualTo("1800s");
     }
 
     @Test

@@ -248,6 +248,29 @@ class DockerBuildTest {
                 "type=docker,name=qits/build-images/ci-base:latest,dest=/out/image.tar");
     }
 
+    /**
+     * <b>ci-slot is also exported as a layout</b> (qits-4061): release-tools starts from it, and
+     * qits-buildkitd cannot read the host daemon's images. The old layout is cleared first.
+     */
+    @Test
+    void aStepImageALaterBuildStartsFromIsAlsoALayout() {
+        ScriptedRunner runner = coldHost();
+
+        docker(runner).buildWithFile("qits/build-images/ci-slot:latest",
+                Path.of("/src/qits-build-images-oci/ci-slot/Dockerfile"),
+                Path.of("/src/qits-build-images-oci"), List.of(), "ci-slot", "ci-slot@latest", null);
+
+        assertThat(runner.argv).contains(List.of("docker", "run", "--rm", "-v",
+                "qits-oci-seed:/layouts", "--entrypoint", "rm", IMAGE, "-rf",
+                "/layouts/ci-slot@latest"));
+        assertThat(buildArgv(runner)).containsSubsequence("--opt", "target=ci-slot")
+                .containsSubsequence(
+                        "--output", "type=docker,name=qits/build-images/ci-slot:latest,"
+                                + "dest=/out/image.tar",
+                        "--output", "type=oci,name=qits/build-images/ci-slot:latest,tar=false,"
+                                + "dest=/layouts/ci-slot@latest");
+    }
+
     /** A build that failed leaves nothing to load, and the failure is what the caller gets. */
     @Test
     void aFailedBuildIsNeverLoaded() {

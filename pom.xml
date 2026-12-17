@@ -60,7 +60,10 @@
              ships. Do not hand-edit them to chase a release. -->
         <qits.projects-goservice-golden-masters.version>2026.1217.124034</qits.projects-goservice-golden-masters.version>
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
-        <qits.ci-golden-masters.version>2026.1210.142431</qits.ci-golden-masters.version>
+        <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
+             per repository and waits for maintenance to take in what it released. -->
+        <qits.release-golden-masters.version>2026.1217.115907</qits.release-golden-masters.version>
+        <qits.maintenance-golden-masters.version>2026.1217.174603</qits.maintenance-golden-masters.version>
         <qits.deployments-golden-masters.version>2026.1216.174828</qits.deployments-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1215.110042</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
@@ -249,8 +252,14 @@
         </dependency>
         <dependency>
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-ci-golden-masters</artifactId>
-            <version>${qits.ci-golden-masters.version}</version>
+            <artifactId>qits-release-golden-masters</artifactId>
+            <version>${qits.release-golden-masters.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-maintenance-golden-masters</artifactId>
+            <version>${qits.maintenance-golden-masters.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

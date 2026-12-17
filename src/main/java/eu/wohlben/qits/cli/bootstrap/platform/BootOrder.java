@@ -146,7 +146,7 @@ public record BootOrder(List<String> pushes, List<String> replays, List<String> 
      * A version this platform releases: {@code 2026.1105.103222}. Not {@code 1.0.0-SNAPSHOT}, not
      * {@code latest}, not a gitlink's sha.
      */
-    static final Pattern RELEASE_VERSION = Pattern.compile("^\\d{4}\\.\\d{3,4}\\.\\d+$");
+    public static final Pattern RELEASE_VERSION = Pattern.compile("^\\d{4}\\.\\d{3,4}\\.\\d+$");
 
     /**
      * <b>The resource kinds the SEED holds and the train never re-deploys.</b> Their provider

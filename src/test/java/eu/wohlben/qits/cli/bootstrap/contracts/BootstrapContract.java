@@ -12,13 +12,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi;
 import eu.wohlben.qits.cli.bootstrap.api.BootstrapPublishCredential;
-import eu.wohlben.qits.cli.bootstrap.api.CiApi;
 import eu.wohlben.qits.cli.bootstrap.api.EventsApi;
 import eu.wohlben.qits.cli.bootstrap.api.GitHostApi;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
 import eu.wohlben.qits.cli.bootstrap.api.IdpApi;
+import eu.wohlben.qits.cli.bootstrap.api.MaintenanceApi;
 import eu.wohlben.qits.cli.bootstrap.api.PdApi;
 import eu.wohlben.qits.cli.bootstrap.api.ProjectsApi;
+import eu.wohlben.qits.cli.bootstrap.api.ReleaseApi;
 import eu.wohlben.qits.cli.bootstrap.api.ServiceClientsApi;
 import eu.wohlben.qits.cli.bootstrap.api.SystemApi;
 import eu.wohlben.qits.cli.bootstrap.phases.PhaseReads;
@@ -96,7 +97,9 @@ final class BootstrapContract {
 
     static final Provider PROJECTS = new Provider("qits-projects-goservice", "qits-projects");
     static final Provider EVENTS = new Provider("qits-events-service", "qits-events");
-    static final Provider CI = new Provider("qits-ci-service", "qits-ci");
+    static final Provider RELEASE = new Provider("qits-release-service", "qits-release");
+    static final Provider MAINTENANCE =
+            new Provider("qits-maintenance-service", "qits-maintenance");
     static final Provider DEPLOYMENTS = new Provider("qits-deployments-service", "qits-deployments");
     static final Provider IDP = new Provider("qits-idp-service", "qits-idp");
     static final Provider GITHOST = new Provider("qits-githost-goservice", "qits-githost");
@@ -104,7 +107,7 @@ final class BootstrapContract {
     static final Provider SYSTEM = new Provider("qits-system-goservice", "qits-system");
     static final Provider CONTAINERS = new Provider("qits-containers-service", "qits-containers");
 
-    static final List<Provider> PROVIDERS = List.of(PROJECTS, EVENTS, CI, DEPLOYMENTS, IDP,
+    static final List<Provider> PROVIDERS = List.of(PROJECTS, EVENTS, RELEASE, MAINTENANCE, DEPLOYMENTS, IDP,
             GITHOST, ARTIFACTS, SYSTEM, CONTAINERS);
 
     /**
@@ -333,11 +336,6 @@ final class BootstrapContract {
 
     // --- the rows ---------------------------------------------------------------------------------
 
-    private static final String SCM_RELEASE = "{\"name\":\"SCMRelease\",\"payload\":{"
-            + "\"branch\":\"{version}\",\"commitSha\":\"{commitSha}\",\"projectId\":\"{projectId}\","
-            + "\"repository\":\"{repositoryId}\",\"repositoryName\":\"{repositoryName}\","
-            + "\"version\":\"{version}\"}}";
-
     private static final String MANIFEST = "/v2/{name}/manifests/{tag}";
 
     private static final String MAVEN_JAR =
@@ -420,56 +418,101 @@ final class BootstrapContract {
                     "the catch-up page at the feed's page size, order=asc&limit=50&cursor=…,"
                             + " answering events with id, occurredAt, name, payload, description"),
 
-            // qits-ci ---------------------------------------------------------------------------
-            new Case(CI, Trigger.phase("seed-health"), "the machine gate is on", "triggerEvent",
-                    Request.json("POST", "/ci/api/events/trigger", "{}").with(JUNK_BEARER),
-                    401, List.of(),
-                    (base, params, recorded, op) -> assertThat(new Http().postJson(
-                            base + "/ci/api/events/trigger", "{}", JUNK_BEARER).status())
-                            .isEqualTo(401),
-                    "the OIDC gate on, so {} under a bearer no idp issued answers 401"),
-            new Case(CI, Trigger.phase("release-<repository>, deploy-<application>"),
-                    "a repository whose release recipe selects SCMRelease", "triggerEvent",
-                    Request.json("POST", "/ci/api/events/trigger", SCM_RELEASE),
-                    200, List.of("$.runIds[*]"),
+            // qits-release (qits-4061) ---------------------------------------------------------
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application>"),
+                    "a repository with a branch to release", "createReleaseRequest",
+                    Request.json("POST", "/release/api/repositories/{repoId}/release-requests",
+                            "{\"branch\":\"ticket/qits-12\"}"),
+                    200, List.of("$.request.id", "$.request.qualifiedId", "$.request.state",
+                            "$.placement.outcome", "$.placement.detail"),
                     (base, params, recorded, op) -> {
-                        String event = PhaseReads.releaseEvent(params.get("projectId"),
-                                params.get("repositoryId"), params.get("repositoryName"),
-                                params.get("version"), params.get("commitSha"));
-                        assertThat(CiApi.triggeredRunIds(ci(base).trigger(event)))
-                                .hasSameSizeAs(recorded.path("runIds"));
+                        Http.Response answer = release(base).open(params.get("repoId"),
+                                "ticket/qits-12");
+                        assertThat(answer.status()).isEqualTo(200);
+                        JsonNode body = MAPPER.readTree(answer.body());
+                        assertThat(body.path("request").path("id").asText()).isNotBlank();
+                        assertThat(body.path("placement").path("outcome").asText())
+                                .isEqualTo(recorded.path("placement").path("outcome").asText());
                     },
-                    "the replayed SCMRelease answers 200 with runIds naming the run it recorded"),
-            new Case(CI, Trigger.phase("release-<repository>"), "a green release run", "listRuns",
-                    Request.get("/ci/api/runs", "repositoryId", "{repositoryId}", "limit", "20"),
-                    200, List.of("$.runs[*].triggerType", "$.runs[*].status",
-                            "$.runs[*].configPath", "$.runs[*].commitSha"),
-                    (base, params, recorded, op) -> assertThat(ci(base).greenReleaseRunAt(
-                            params.get("repositoryId"), params.get("commitSha"))).isTrue(),
-                    "repositoryId=…&limit=20; one EVENT run, SUCCESS, configPath"
-                            + " .config/qits/release.yml, at param commitSha"),
-            new Case(CI, Trigger.phase("release-<repository>, deploy-<application> (the wait)"),
-                    "a failed run that retries another", "getRun",
-                    Request.get("/ci/api/runs/{runId}"), 200,
-                    List.of("$.status", "$.steps[*].stepIndex", "$.steps[*].status",
-                            "$.steps[*].output"),
+                    "param repoId; {\"branch\":\"ticket/qits-12\"} answers the request opened"
+                            + " and its placement outcome"),
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application> (no short slug yet)"),
+                    "a repository without a short slug", "createReleaseRequest",
+                    Request.json("POST", "/release/api/repositories/{repoId}/release-requests",
+                            "{\"branch\":\"ticket/qits-12\"}"),
+                    409, List.of("$.code"),
                     (base, params, recorded, op) -> {
-                        CiApi ci = ci(base);
-                        assertThat(ci.run(params.get("runId")).map(r -> r.path("status").asText()))
-                                .contains("FAILED");
-                        // The mock answers ONE step, a template merged from every recorded one
-                        // and valued from the first, so it cannot say which step failed: the
-                        // read is asked, not its outcome.
-                        assertThat(ci.failedStepOutput(params.get("runId"))).isNotNull();
+                        Http.Response answer = release(base).open(params.get("repoId"),
+                                "ticket/qits-12");
+                        assertThat(answer.status()).isEqualTo(409);
+                        assertThat(MAPPER.readTree(answer.body()).path("code").asText())
+                                .isEqualTo("NO_SHORT_SLUG");
                     },
-                    "param runId; a FAILED run whose failed step carries its output"),
-            new Case(CI, Trigger.phase("release-<repository>, deploy-<application> (the log relay)"),
-                    "a running run", "getRun", Request.get("/ci/api/runs/{runId}"), 200,
-                    List.of("$.status", "$.steps[*].stepIndex", "$.steps[*].output",
-                            "$.live.stepIndex", "$.live.output"),
-                    (base, params, recorded, op) -> assertThat(ci(base).run(params.get("runId")))
-                            .isPresent(),
-                    "param runId; a RUNNING run with one finished step and its live step's output"),
+                    "param repoId; a repository with no short slug answers 409 code NO_SHORT_SLUG"),
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application> (a rerun)"),
+                    "a project with a finalized release request", "listRepositoryReleaseRequests",
+                    Request.get("/release/api/repositories/{repoId}/release-requests",
+                            "state", "all"),
+                    200, List.of("$.requests[*].state", "$.requests[*].sources[*].name"),
+                    (base, params, recorded, op) -> {
+                        JsonNode requests = MAPPER.readTree(release(base)
+                                .requests(params.get("repoId")).body()).path("requests");
+                        // The mock answers one request merged from the recorded ones.
+                        assertThat(requests).isNotEmpty().allMatch(r ->
+                                !r.path("state").asText().isBlank()
+                                        && PhaseReads.carries(r, "main"));
+                    },
+                    "param repoId, state=all; a FINALIZED request whose sources name main"),
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application> (the wait)"),
+                    "a released request whose deploy is held for a ticket", "getReleaseRequest",
+                    Request.get("/release/api/repositories/{repoId}/release-requests/{requestId}"),
+                    200, List.of("$.request.state", "$.request.qualifiedId", "$.request.retryable",
+                            "$.request.deployHold", "$.request.deployHoldBy",
+                            "$.request.deployHoldReason"),
+                    (base, params, recorded, op) -> {
+                        String[] verdict = PhaseReads.requestVerdict(release(base)
+                                .request(params.get("repoId"), params.get("requestId")));
+                        assertThat(verdict[0]).isNull();
+                        assertThat(verdict[1]).contains("deploy is held by");
+                    },
+                    "params repoId, requestId; a RELEASED request with deployHold, its holder and"
+                            + " reason"),
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application> (the wait, a stop)"),
+                    "a mirrored release request whose build failed", "getReleaseRequest",
+                    Request.get("/release/api/repositories/{repoId}/release-requests/{requestId}"),
+                    200, List.of("$.request.state", "$.request.qualifiedId", "$.request.detail"),
+                    (base, params, recorded, op) -> {
+                        String[] verdict = PhaseReads.requestVerdict(release(base)
+                                .request(params.get("repoId"), params.get("requestId")));
+                        assertThat(verdict[1]).contains(" is REJECTED: ");
+                    },
+                    "params repoId, requestId; a REJECTED request with its detail"),
+
+            // qits-maintenance (qits-4061) -----------------------------------------------------
+            new Case(MAINTENANCE, Trigger.phase("release-<repository>, deploy-<application> (the maintenance wait)"),
+                    "a repository with pins and bumps", "getRepository",
+                    Request.get("/maintenance/api/repositories/{repoName}"),
+                    200, List.of("$.pins[*].ecosystem", "$.pins[*].name", "$.pins[*].latest"),
+                    (base, params, recorded, op) -> {
+                        // The mock answers one pin, valued from the first recorded one.
+                        Http.Response answer = maintenance(base).repository(params.get("repoName"));
+                        JsonNode pin = MAPPER.readTree(answer.body()).path("pins").path(0);
+                        String latest = pin.path("latest").asText("");
+                        assertThat(PhaseReads.maintenanceLatest(answer,
+                                pin.path("ecosystem").asText().toUpperCase(java.util.Locale.ROOT),
+                                pin.path("name").asText()))
+                                .isEqualTo(latest.isBlank() ? null : latest);
+                        assertThat(PhaseReads.maintenanceLatest(answer, "MAVEN",
+                                "eu.wohlben.qits:not-pinned")).isNull();
+                    },
+                    "param repoName; pins with ecosystem, name and latest, one of them"
+                            + " eu.wohlben.qits:qits-eventstream at latest 2026.821.3"),
+            new Case(MAINTENANCE, Trigger.phase("release-<repository>, deploy-<application> (the maintenance wait, not scanned yet)"),
+                    "no such repository", "getRepository",
+                    Request.get("/maintenance/api/repositories/{repoName}"), 404, List.of(),
+                    (base, params, recorded, op) -> assertThat(maintenance(base)
+                            .repository(params.get("repoName")).status()).isEqualTo(404),
+                    "param repoName; a repository not in the inventory answers 404"),
 
             // qits-deployments ------------------------------------------------------------------
             new Case(DEPLOYMENTS, Trigger.phase("seed-health"), "the machine gate is on",
@@ -878,8 +921,12 @@ final class BootstrapContract {
     // One address per client, relative to a mock server's root, shared with BootstrapCallGuardTest
     // so that what the guard records is in the rows' own coordinates.
 
-    static CiApi ci(String base) {
-        return new CiApi(new Http(), base + "/ci", () -> "Bearer pact");
+    static ReleaseApi release(String base) {
+        return new ReleaseApi(new Http(), () -> base, () -> "Bearer pact");
+    }
+
+    static MaintenanceApi maintenance(String base) {
+        return new MaintenanceApi(new Http(), () -> base, () -> "Bearer pact");
     }
 
     static PdApi pd(String base) {

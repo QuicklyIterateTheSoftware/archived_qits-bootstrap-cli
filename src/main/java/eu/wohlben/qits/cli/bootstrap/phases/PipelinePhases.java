@@ -2,7 +2,6 @@ package eu.wohlben.qits.cli.bootstrap.phases;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import eu.wohlben.qits.cli.bootstrap.api.BootstrapPublishCredential;
-import eu.wohlben.qits.cli.bootstrap.api.CiApi;
 import eu.wohlben.qits.cli.bootstrap.api.EdgeAddresses;
 import eu.wohlben.qits.cli.bootstrap.api.HetznerZone;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
@@ -22,9 +21,12 @@ import eu.wohlben.qits.cli.bootstrap.platform.DeploymentSettings;
 import eu.wohlben.qits.cli.bootstrap.platform.ComposeTemplate;
 import eu.wohlben.qits.cli.bootstrap.platform.Docker;
 import eu.wohlben.qits.bootstrap.graph.Coordinate;
+import eu.wohlben.qits.bootstrap.graph.Ecosystem;
+import eu.wohlben.qits.bootstrap.graph.Pin;
 import eu.wohlben.qits.cli.bootstrap.platform.BootOrder;
 import eu.wohlben.qits.cli.bootstrap.platform.CutoverRules;
 import eu.wohlben.qits.cli.bootstrap.platform.Estate;
+import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.platform.PrivateEdgeResolvers;
 import eu.wohlben.qits.cli.bootstrap.platform.SeedRecords;
@@ -43,6 +45,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -344,7 +347,7 @@ public class PipelinePhases {
                     () -> boot.http.get("http://" + PlatformModel.wireAlias("containers", env)
                             + ":8080/containers/q/health/ready", Map.of()));
             // THE TARGETS' OWNER, in the seed since qits-1547: the localhost target registers with
-            // it before the first release replay, and its readiness includes the two databases it
+            // it before the first release request, and its readiness includes the two databases it
             // refuses to boot without.
             boot.awaitHealth(ctx, PlatformModel.wireAlias("system", env) + " (the targets, on "
                     + "qits-net)", boot.system::health);
@@ -794,7 +797,10 @@ public class PipelinePhases {
         }
     }
 
-    /** The step images and the target's runner image, in the order they are asked for and pushed. */
+    /**
+     * The step images, release-tools and the target's runner image, in the order they are asked
+     * for and pushed.
+     */
     static List<StoreImage> storeImages(String systemRunnerVersion) {
         return storeImages(systemRunnerVersion, List.of());
     }
@@ -808,6 +814,8 @@ public class PipelinePhases {
         for (String name : SeedPhases.STEP_IMAGES) {
             images.add(new StoreImage("qits/build-images/" + name, "latest"));
         }
+        // Every qits-release step runs in it (qits-4061).
+        images.add(new StoreImage(SeedPhases.RELEASE_TOOLS_IMAGE, "latest"));
         images.add(new StoreImage(SeedPhases.SYSTEM_RUNNER_IMAGE, systemRunnerVersion));
         images.addAll(workspace);
         return images;
@@ -819,13 +827,11 @@ public class PipelinePhases {
      * <p>
      * A bootstrap builds {@code qits/build-images/*:latest} on the host daemon and tags them under
      * the registry host, which used to be enough: a step's {@code docker run} found the image
-     * locally and pulled nothing. Since 2026-09-22 qits-ci pins each step image before it accepts
-     * a run — a {@code HEAD} on the store's manifest, answered with a digest — and a store that
-     * has never seen the tag answers 404, which is {@code UNRESOLVED} and no run at all. That is
-     * every release replay of a bootstrap. So the images go into the store here, before the first
-     * run is asked for. Since the CI step (qits-1547) the one a run really pins is
-     * {@code qits/build-images/ci-slot:latest}: every step of a run executes in that one slot
-     * container, and the others ride along for the repositories whose recipes still name them.
+     * locally and pulled nothing. qits-release pins the image of each step by its digest in the
+     * store, so a store that has never seen the tag is a step that never starts. So the images go
+     * into the store here, before the first request is opened. The ones a qits-release step really
+     * runs in are {@code qits/build-images/release-tools:latest} and, below it,
+     * {@code ci-slot:latest} (qits-4061); the others ride along for the recipes that name them.
      * <p>
      * <b>The target's runner image rides with them for a different reason</b>: nothing pins it,
      * but a runner told to upgrade pulls {@code <registry>/qits/qits-system-runner:<version>}, and
@@ -956,9 +962,8 @@ public class PipelinePhases {
      * the defaults: no resources, no host labels.
      * <p>
      * <b>The seed content under a released tag is temporary, and the train is what replaces
-     * it.</b> The release run of each of these repositories publishes {@code qits/<app>:<version>}
-     * again from the same tag — OCI tags are mutable — and the deploy phase then puts that image
-     * live. See {@link #deploy}.
+     * it.</b> The train's release request of each of these repositories publishes and deploys a
+     * NEW version (qits-4061). See {@link #release}.
      * <p>
      * <b>What the store already holds is left alone</b>, as {@link #imagesPublish} leaves it: that
      * is every rerun and every live platform, where the tag holds what a release run published,
@@ -1312,296 +1317,453 @@ public class PipelinePhases {
         return id.isBlank() ? null : id;
     }
 
+    // --- the train: one qits-release request per repository (qits-4061) --------------------------
+
+    /** The file the bootstrap commit adds at a repository's root. */
+    static final String BOOTSTRAP_FILE = "BOOTSTRAP.md";
+
+    /** The states a request does not leave without a person (or a later push). */
+    static final Set<String> STOP_STATES = Set.of("REJECTED", "CONFLICTED", "SOURCE_MISSING",
+            "WITHDRAWN", "OBSOLETE", "FAILED");
+
+    /** The ecosystems whose releases qits-maintenance tracks for a consumer's bump. */
+    static final Set<Ecosystem> BUMPED = Set.of(Ecosystem.MAVEN, Ecosystem.NPM, Ecosystem.DOCKER,
+            Ecosystem.GO);
+
+    /** How long an open waits for the git host to give a repository its short slug. */
+    static final Duration SHORT_SLUG_WAIT = Duration.ofMinutes(10);
+
+    /** Each coordinate a request of this train released, at the version it released. */
+    private final Map<Coordinate, String> released = new LinkedHashMap<>();
+
+    /** The branch a train request releases, named after main's commit so a rerun finds it. */
+    static String bootstrapBranch(String mainSha) {
+        return "bootstrap/" + mainSha;
+    }
+
+    /** What {@link #BOOTSTRAP_FILE} says. */
+    static String bootstrapNote(String mainSha) {
+        return "The bootstrap released this repository's main (" + mainSha
+                + ") through qits-release.\n";
+    }
+
+    /** The message of the bootstrap commit. */
+    static String bootstrapMessage(String mainSha) {
+        return "The bootstrap releases main at " + mainSha + "\n";
+    }
+
     /**
-     * The RELEASED artifacts, restored by re-establishing ONE SCM fact — the release tag — and then
-     * asking qits-ci for the build that publishes it. The wrapper builds install RELEASED versions,
-     * and a clean version only ever comes from a repo's release pipeline — the {@code release:}
-     * phase of its {@code .config/qits/release.yml}; a post-receive publish on main produces a
-     * prerelease nothing pins.
-     * <p>
-     * <b>The tag alone stopped being a trigger on 2026-09-04.</b> Every publisher's release recipe
-     * declared {@code event: SCMPublishTag} when this phase was written, so
-     * the push WAS the trigger; all eight select {@code SCMRelease} now, and a pushed tag announces
-     * SCMPublishTag, which nothing selects any more. The phase waited its whole budget out for a
-     * run that was never going to exist. So it pushes the tag and then says the one word that
-     * starts the recipe, through qits-ci's manual door — the same call, the same event and the same
-     * helper the deploy phases below use.
-     * <p>
-     * <b>That door announces nothing on the bus, which is what makes this safe now.</b> The
-     * objection this phase was written around was real: a fabricated SCMRelease used to wake the
-     * release train — a bump run in every consumer, each ending in a release call against a
-     * qits-workspaces that is still minutes from being deployed — and every bootstrap left the same
-     * red maintenance-branch runs behind. Two things closed that. qits-ci's trigger endpoint
-     * evaluates recipes and records runs and publishes nothing, so the bus never carries this
-     * event; and the upstream trains are retired — no recipe anywhere selects SoftwareRelease. The
-     * bus SCMRelease qits-maintenance listens for is the one qits-workspaces publishes on a REAL
-     * release, and this door does not emit it.
-     * <p>
-     * The recipe an event selects is read from MAIN on the git host, which is why every push
-     * ({@link #push}) runs before any of these phases: a repository with no main there matches no
-     * trigger file, and the announcement would start nothing.
-     * <p>
-     * <b>The version replayed is the last release tag reachable from main</b>, and a repository
-     * carrying none STOPS THE BOOT. That is right rather than harsh, and it is right for the image
-     * publishers too: what this phase exists to restore is a PIN, and a version nobody has minted
-     * is a pin nothing holds — there is nothing to dangle, so a replay would be a guess about which
-     * version to publish. The failure names the repository, and the fix is to cut a release
-     * through qits-workspaces rather than to soften this phase.
-     * <p>
-     * <b>The newest release is not the only version the platform pins.</b> Consumer poms lag —
-     * measured across the estate on 2026-09-05: 36 pins behind their producer's main — and a
-     * lagging pin resolves fine on a platform whose store holds every version ever released and
-     * nowhere at all on a fresh one. So every version of this publisher that
-     * {@link eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions} finds still pinned is replayed
-     * too, oldest first and the newest last, on exactly the terms above — except for a publisher
-     * that is also a {@link SeedPhases#SEED_LIBRARIES} entry, whose pinned versions the maven
-     * publishes of phases 19-27 have already put in the store.
+     * <b>ONE REPOSITORY RELEASED THROUGH qits-release</b> (qits-4061), the way every other
+     * release on the platform is made: a release request for a branch, built, tagged, deployed when
+     * the repository deploys, and merged to main.
+     * <ol>
+     *   <li>main is pushed;
+     *   <li>a branch {@code bootstrap/<main sha>} is pushed. It holds one commit on main that adds
+     *       {@link #BOOTSTRAP_FILE} and nothing else, so the request has a change to release. The
+     *       commit is the same on every run ({@link eu.wohlben.qits.cli.bootstrap.platform.Git#commitAddingFile});
+     *   <li>for a consumer, the phase waits until qits-maintenance knows what its producers
+     *       released earlier in this train ({@link #awaitMaintenance});
+     *   <li>the request is opened for that branch, and the phase waits for {@code FINALIZED}.
+     * </ol>
+     * A request that needs a person stops the boot with the request's own words. A rerun finds its
+     * request again: a {@code FINALIZED} one is passed by, and an open one is joined.
      */
-    public Phase releaseReplay(String name) {
+    public Phase release(String name) {
+        return releaseRequest("release-", name, false);
+    }
+
+    /** {@link #release} for a deployable: the same request, which also deploys it. */
+    public Phase deploy(String name) {
+        return releaseRequest("deploy-", name, true);
+    }
+
+    private Phase releaseRequest(String idPrefix, String name, boolean deploys) {
         String repo = PlatformModel.repo(name);
-        return new Phase("release-" + name, "replay " + repo + "'s release tag", ctx -> {
+        String application = PlatformModel.application(name);
+        return new Phase(idPrefix + name, repo + ": release request through qits-release"
+                + (deploys ? ", deployed when FINALIZED" : ""), ctx -> {
             Path src = boot.state.repoDir(name);
-            String version = boot.git.describeTag(src, "main");
-            if (version.isBlank()) {
-                throw new IllegalStateException(repo + " has no release tag reachable from main "
-                        + "— nothing to replay");
-            }
-            ctx.log("  release tag " + version);
-            // BY STORAGE ID, not by name: a ci run row is keyed by the id the announcing push
-            // addressed, which is the git host's and not the platform's public one.
-            String storageId = boot.storageId(name);
-            // MAIN AS A BRANCH, never as HEAD: a restoring boot leaves this checkout detached at
-            // its release tag, and what ci records on an event run is the head of MAIN as the git
-            // host has it — which is the branch this run pushed, not the commit checked out here.
+            String repoId = boot.storageId(name);
             String mainSha = boot.git.commitOf(src, "main");
-            // THE OLDER VERSIONS SOMETHING STILL PINS, oldest first and the newest below them.
-            // A pin is only as good as the registry behind it, and the newest release is not the
-            // only version pinned: consumer poms lag, and a fresh platform's registry holds only
-            // what this boot puts there. Each one is pushed and asked for exactly like the newest
-            // — a tag the git host already has moves no ref and is passed over.
-            //
-            // NOT FOR A SEED LIBRARY, and that is the whole of the exclusion below. The maven
-            // publishes of phases 19-27 already put every pinned version of those five in the
-            // store, out of the same closure — so replaying their older tags here would buy the
-            // registry nothing and cost the boot one full ci run per tag.
-            int replayed = 0;
-            int held = 0;
-            if (!SeedPhases.SEED_LIBRARIES.contains(name)) {
-                for (String pinned : boot.pinnedVersions(ctx).extraVersions(name)) {
-                    if (pinned.equals(version)) {
-                        continue;
+            if (mainSha.isBlank()) {
+                throw new IllegalStateException(repo + " has no main branch to release");
+            }
+            String branch = bootstrapBranch(mainSha);
+            // A rerun: the request of this branch may be released already. Asked before any push,
+            // because qits-release merged it into main and this checkout's main is now behind.
+            Optional<JsonNode> done = finalizedRequest(repoId, branch);
+            if (done.isPresent()) {
+                String version = Json.text(done.get(), "version");
+                recordRelease(name, version);
+                ctx.skip(repo + " " + version + " is released from " + branch + " ("
+                        + Json.text(done.get(), "qualifiedId") + ")");
+            }
+            pushMain(ctx, name, src);
+            String commit = boot.git.commitAddingFile(src, mainSha, BOOTSTRAP_FILE,
+                    bootstrapNote(mainSha), bootstrapMessage(mainSha));
+            boot.push(ctx, repo + " " + branch, src, boot.gitUrl(name),
+                    List.of("qits.token=" + boot.config.pushToken()),
+                    commit + ":refs/heads/" + branch);
+            ctx.log("  " + branch + " pushed: " + SeedPhases.shortSha(commit) + " adds "
+                    + BOOTSTRAP_FILE);
+            awaitMaintenance(ctx, name);
+            JsonNode request = openRequest(ctx, repo, repoId, branch);
+            String requestId = Json.text(request, "id");
+            ctx.log("  " + Json.text(request, "qualifiedId") + " carries " + branch);
+            DeployLogStream pdLog = deploys
+                    ? new DeployLogStream(boot.docker, ctx, application,
+                            PlatformModel.wireAlias("deployments", boot.config.envName()),
+                            PlatformModel.pdNamePrefix("deployments", boot.config.envName()))
+                    : null;
+            String version;
+            try {
+                version = Waiter.await(ctx, Json.text(request, "qualifiedId") + " of " + repo
+                                + " to be FINALIZED", boot.config.releaseTimeout(),
+                        boot.config.pollInterval(), () -> {
+                    if (pdLog != null) {
+                        pdLog.follow();
                     }
-                    if (replayTag(ctx, name, repo, src, storageId, pinned)) {
-                        replayed++;
-                    } else {
-                        held++;
+                    Http.Response answer = boot.release.request(repoId, requestId);
+                    if (!answer.ok()) {
+                        return Waiter.Poll.pending("qits-release answered " + answer.describe());
                     }
+                    // The answer is {"request": {...}, "checkout": {...}}.
+                    RequestVerdict verdict =
+                            requestVerdict(Json.parse(answer.body()).path("request"));
+                    if (verdict.stop() != null) {
+                        throw new IllegalStateException(repo + ": " + verdict.stop());
+                    }
+                    return verdict.version() != null
+                            ? Waiter.Poll.done(verdict.version(), "FINALIZED")
+                            : Waiter.Poll.pending(verdict.waiting());
+                });
+            } catch (TimeoutException e) {
+                throw new IllegalStateException(repo + "'s release request was not FINALIZED in "
+                        + boot.config.releaseTimeout().toSeconds() + "s (QITS_RELEASE_TIMEOUT). "
+                        + e.getMessage() + ". Rerun to wait again: the request is found by its "
+                        + "branch", e);
+            }
+            recordRelease(name, version);
+            if (pdLog != null) {
+                // The release's own image runs now, so there is no seed left to hand over again.
+                BootstrapState recorded = new BootstrapState(
+                        boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME));
+                recorded.read();
+                if (recorded.seedDeployed(application).isPresent()) {
+                    recorded.putSeedDeployed(application, "");
+                    recorded.write();
                 }
             }
-            // A replay whose run already went green has nothing left to publish, and re-running it
-            // is not free: an image publisher rebuilds for half an hour. The published state is
-            // what this phase exists to restore; already restored is a skip, not a rerun. The
-            // question is asked by SHA, not version: the version lives on the trigger event and
-            // the run row does not carry it. The sha is MAIN'S HEAD, not the tag's commit — an
-            // event-triggered run is cloned at the head of main and recorded there (its script
-            // checks the tag out itself, invisibly to the run row); matched against the tag's
-            // commit, a repository whose main had moved past its release waited a full budget on a
-            // run that had already succeeded — the second bus-only proving run, phase 36. The
-            // CONFIG PATH is what keeps a follow-up bump run (also at main's head) from answering
-            // for a release.
-            if (!mainSha.isBlank() && boot.ci.greenReleaseRunAt(storageId, mainSha)) {
-                ctx.skip("release " + version + " already ran green — the registry holds what "
-                        + "this replay publishes"
-                        + pinnedNote(replayed, held));
-            }
-            if (replayTag(ctx, name, repo, src, storageId, version)) {
-                replayed++;
-            } else {
-                // The tag is here AND the registry holds what its run publishes, so there is
-                // nothing left for this phase to restore. A restore re-establishes SCM state, and
-                // this state stands.
-                ctx.skip(version + " is already on the git host and published"
-                        + pinnedNote(replayed, held));
-            }
-            ctx.note(version + pinnedNote(replayed - 1, held));
+            ctx.log("  " + repo + " " + version + " FINALIZED");
+            ctx.note(version);
         });
     }
 
-    /**
-     * What a phase says about the versions BESIDE the newest one: how many it replayed and how many
-     * the registry already held. Both numbers matter — a boot that replayed five npm versions and a
-     * boot that found all five there did the same right thing and cost wildly different minutes.
-     */
-    static String pinnedNote(int replayed, int held) {
-        if (replayed <= 0 && held <= 0) {
-            return "";
+    /** Whether {@code live} is a release version newer than {@code seed}. */
+    static boolean newerRelease(String live, String seed) {
+        return live != null && BootOrder.RELEASE_VERSION.matcher(live).matches()
+                && compareRelease(live, seed) > 0;
+    }
+
+    /** A request of this repository that carries {@code branch} and is FINALIZED, if there is one. */
+    private Optional<JsonNode> finalizedRequest(String repoId, String branch) {
+        Http.Response answer = boot.release.requests(repoId);
+        if (!answer.ok()) {
+            throw new IllegalStateException("qits-release did not list the requests of " + repoId
+                    + ": " + answer.describe());
         }
-        return " (" + replayed + " pinned replayed, " + held + " already held)";
+        for (JsonNode request : Json.parse(answer.body()).path("requests")) {
+            if ("FINALIZED".equals(Json.text(request, "state")) && carries(request, branch)) {
+                return Optional.of(request);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Whether one of the request's sources is {@code branch}. */
+    static boolean carries(JsonNode request, String branch) {
+        for (JsonNode source : request.path("sources")) {
+            if (branch.equals(Json.text(source, "name"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
-     * <b>ONE version replayed: push its tag, ask qits-ci for the release build, wait for the run.</b>
-     * The newest release and every older version something still pins go through here, so both are
-     * restored the same way and neither can drift into a second recipe.
-     *
-     * <b>A tag that already stands is not proof of a publish.</b> A previous boot's run can have
-     * built the image and then died pushing it, which is what happened to
-     * {@code qits/workspace-base:2026.905.92439} on 2026-09-05: the rerun skipped that version and
-     * every later phase that pulls it failed instead. So the skip asks the REGISTRY too, at the
-     * coordinates the publisher's {@code release.yml} declares, and asks for the build again when a
-     * package is missing — the tag needs no second push for that, only the announcement.
-     *
-     * @return whether this version was replayed. A version whose tag stands and whose packages the
-     *         registry holds is passed over, and so is one whose packages cannot be addressed by
-     *         the release version at all — the two npm publishers, whose semver is their own.
+     * Opens the request, or finds the open one that already carries the branch (placement
+     * {@code PRESENT}). A 409 {@code NO_SHORT_SLUG} is a git host that has not named the
+     * repository yet: asked again, for {@link #SHORT_SLUG_WAIT}.
      */
-    private boolean replayTag(PhaseContext ctx, String name, String repo, Path src,
-                              String storageId, String version) throws Exception {
-        // THE TAG FIRST, because the build checks it out. An ordinary push, one refspec, one tag.
-        ProcessResult push = boot.push(ctx, repo + " " + version, src,
-                boot.gitUrl(name),
-                List.of("qits.token=" + boot.config.pushToken()),
-                "refs/tags/" + version);
-        if (upToDate(push)) {
-            // NO REF MOVED, WHICH IS NOT THE SAME AS "PUBLISHED". An earlier boot pushed this tag
-            // and asked for its build, and that build can have gone red AFTER the image was built
-            // — measured on 2026-09-05, where qits-oci-workspace's run failed pushing
-            // qits/workspace-base:2026.905.92439 and the rerun skipped a version the registry was
-            // still missing, so every later phase that pulls it failed instead. The tag needs no
-            // second push; the announcement below is the whole of what is left to do.
-            List<String> missing = missingPackages(name, version);
-            if (missing == null) {
-                ctx.log("  " + version + " is already on the git host, and what its run publishes "
-                        + "cannot be addressed by the release version — treating it as published");
-                return false;
-            }
-            if (missing.isEmpty()) {
-                ctx.log("  " + version + " is already on the git host and the registry holds what "
-                        + "its run publishes");
-                return false;
-            }
-            ctx.log("  " + version + " is on the git host but the registry has no "
-                    + String.join(", ", missing) + " — asking for the build again");
-        } else {
-            ctx.log("  " + version + " pushed");
-        }
-
-        // AND THEN THE WORD THAT STARTS THE BUILD. The push used to be the whole trigger: the
-        // release recipes selected `SCMPublishTag`, which a pushed tag announces by itself. Every
-        // one of them selects `SCMRelease` since 2026-09-04, so the tag alone now starts nothing
-        // and this phase waited its whole budget out for a run that was never going to exist.
-        List<String> runs = announceRelease(ctx, name, src, version);
-        if (runs.isEmpty()) {
-            // Nothing selected the event, so nothing will publish this version. A warning rather
-            // than a stop, exactly as the deploy phase treats the same answer: the publishers
-            // behind this one still deserve their turn, and the pin that named this version will
-            // say so when a build cannot resolve it.
-            ctx.warn(repo + " has no release pipeline that selects its own SCMRelease, so nothing"
-                    + " will publish " + version);
-            return true;
-        }
-        String runId = runs.getFirst();
-
-        // The same relay the deploy wait uses. A release run is a build too, and it was as
-        // silent as the other one.
-        CiLogStream ciLog = new CiLogStream(boot.ci, ctx);
-        // BY RUN ID, which the door handed back. The old wait scanned the finished EVENT runs of
-        // this repository for one at main's head that had executed the release file, because a
-        // push-triggered run is nothing this phase holds a handle on. The door names the run it
-        // started, so there is nothing left to identify it by guesswork.
-        String status = Waiter.await(ctx, repo + "'s " + version + " release run",
-                boot.config.releaseTimeout(),
-                boot.config.pollInterval(), () -> {
-                    ciLog.follow(runId);
-                    String runStatus =
-                            boot.ci.run(runId).map(run -> Json.text(run, "status")).orElse("");
-                    if ("SUCCESS".equals(runStatus) || isRedRunStatus(runStatus)) {
-                        return Waiter.Poll.done(runStatus, runStatus);
-                    }
-                    return Waiter.Poll.pending("release run "
-                            + (runStatus.isBlank() ? "starting" : runStatus));
-                });
-        if (!"SUCCESS".equals(status)) {
-            boot.ci.failedStepOutput(runId).ifPresent(output -> {
-                ctx.log("  the step that stopped the run said:");
-                output.lines().forEach(line -> ctx.log("    " + line));
-            });
-            throw new IllegalStateException(repo + " release run ended " + status
-                    + " — the registry never got its package");
-        }
-        ctx.log("  " + repo + " released " + version);
-        return true;
-    }
-
-    /**
-     * <b>Which of this publisher's release packages the registry does NOT hold at this version</b> —
-     * empty when it holds them all, and NULL when the question cannot be asked, which is a third
-     * answer rather than a missing one.
-     * <p>
-     * The packages are the maven, npm and docker artifacts its {@code .config/qits/release.yml}
-     * declares ({@link Estate#publishes}), every one addressed by the RELEASE version: a release
-     * run publishes each of them at the tag it builds — the image publishers tag with the release
-     * version itself, {@code qits/workspace-base:2026.905.92439} is the coordinate the workspace
-     * daemon's build pins and the coordinate that release run pushes, and {@code
-     * @qits/ui-components} publishes one version per release tag, so the packument's keys are that
-     * repository's calvers. The seed's own {@code 0.0.4} npm publish is a different thing: a pinned
-     * commit, not a release, and no release tag names it. A {@code daemon} or {@code docs} artifact
-     * is no registry coordinate and is not asked about.
-     * <p>
-     * <b>A {@code publish: if-changed} artifact is not asked about either.</b> The registry is asked
-     * for one exact version ({@code mavenPublished(group, artifact, version)}), and a release that
-     * found such a module unchanged published nothing at its own version — the consumers keep the
-     * older version they pin, which the pinned-tag replays restore. Counting it would call every
-     * such release unpublished and ask for its build on every boot. When every artifact is
-     * conditional — qits-runner-javalib's three — the question cannot be asked, which is the null
-     * answer: the tag is all the evidence there is.
-     */
-    private List<String> missingPackages(String name, String version) {
-        java.util.Set<Coordinate> packages = askable(boot.estate().publishes(name),
-                boot.estate().publishedIfChanged(name));
-        if (packages.isEmpty()) {
-            return null;
-        }
-        List<String> missing = new ArrayList<>();
-        for (Coordinate published : packages) {
-            boolean held = switch (published.ecosystem()) {
-                case MAVEN -> {
-                    int colon = published.name().indexOf(':');
-                    yield boot.artifacts.mavenPublished(
-                            published.name().substring(0, colon).replace('.', '/'),
-                            published.name().substring(colon + 1), version, "jar");
+    private JsonNode openRequest(PhaseContext ctx, String repo, String repoId, String branch)
+            throws Exception {
+        try {
+            return Waiter.await(ctx, "qits-release to open a request for " + repo,
+                    SHORT_SLUG_WAIT, boot.config.pollInterval(), () -> {
+                Http.Response answer = boot.release.open(repoId, branch);
+                if (answer.status() == 409
+                        && "NO_SHORT_SLUG".equals(Json.text(Json.parse(answer.body()), "code"))) {
+                    return Waiter.Poll.pending(repo + " has no short slug yet");
                 }
-                case DOCKER -> boot.artifacts.imagePublished(published.name(), version);
-                case NPM -> boot.artifacts.npmPublished(published.name(), version);
-                case GITLINK -> true;
-                // Never published here: produces reads maven, npm and docker only.
-                case GO -> true;
-            };
-            if (!held) {
-                missing.add(published.name() + ":" + version);
+                if (!answer.ok()) {
+                    throw new IllegalStateException("qits-release refused a request for " + repo
+                            + " " + branch + ": " + answer.describe());
+                }
+                JsonNode body = Json.parse(answer.body());
+                ctx.log("  " + Json.text(body.path("placement"), "outcome") + ": "
+                        + Json.text(body.path("placement"), "detail"));
+                return Waiter.Poll.done(body.path("request"), "opened");
+            });
+        } catch (TimeoutException e) {
+            throw new IllegalStateException(repo + " got no short slug from the git host in "
+                    + SHORT_SLUG_WAIT.toMinutes() + " minutes, so qits-release cannot name its "
+                    + "request. " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * What one read of a request says.
+     *
+     * @param version the released version once FINALIZED, else null
+     * @param stop    the request's own words when it waits for a person, else null
+     * @param waiting what it is doing, while it moves on by itself
+     */
+    record RequestVerdict(String version, String stop, String waiting) {
+    }
+
+    /**
+     * <b>Done, stop or wait — the whole reading of one request</b>, pure so each case is provable.
+     * FINALIZED is done: tagged, deployed when the repository deploys, and merged. A request in a
+     * {@link #STOP_STATES stop state}, one whose deploy failed or is held, and one that waits for
+     * an approval stop the boot with the request's own words.
+     */
+    static RequestVerdict requestVerdict(JsonNode request) {
+        String state = Json.text(request, "state");
+        String id = Json.text(request, "qualifiedId");
+        if ("FINALIZED".equals(state)) {
+            return new RequestVerdict(Json.text(request, "version"), null, null);
+        }
+        if (STOP_STATES.contains(state)) {
+            String retry = "FAILED".equals(state)
+                    ? (request.path("retryable").asBoolean()
+                            ? " qits-release tries the release again by itself; rerun to wait for it."
+                            : " It is not retried by itself: a new push or a rerun of the request is needed.")
+                    : "";
+            return new RequestVerdict(null, id + " is " + state + words(request) + "." + retry,
+                    null);
+        }
+        if ("RELEASED".equals(state) && request.path("retryable").asBoolean()) {
+            return new RequestVerdict(null, id + " is RELEASED but its deploy failed"
+                    + words(request) + ". A DEPLOY rerun of the request is needed.", null);
+        }
+        if (request.path("deployHold").asBoolean()) {
+            return new RequestVerdict(null, id + "'s deploy is held by "
+                    + Json.text(request, "deployHoldBy") + ": "
+                    + Json.text(request, "deployHoldReason"), null);
+        }
+        String approval = Json.text(request, "approvalState");
+        if (request.path("approvalRequired").asBoolean() && !"APPROVED".equals(approval)) {
+            return new RequestVerdict(null, id + " waits for approval ("
+                    + (approval.isBlank() ? "no decision" : approval) + "): "
+                    + requirements(request) + ". A person approves it, then rerun", null);
+        }
+        String reason = Json.text(request.path("queue"), "reason");
+        return new RequestVerdict(null, null, id + " " + state
+                + (reason.isBlank() ? "" : " — " + reason));
+    }
+
+    /** The request's detail, as {@code ": <detail>"}, or nothing. */
+    private static String words(JsonNode request) {
+        String detail = Json.text(request, "detail");
+        return detail.isBlank() ? "" : ": " + detail;
+    }
+
+    /** Each approval requirement not yet satisfied: its id, its reason and its detail. */
+    static String requirements(JsonNode request) {
+        List<String> open = new ArrayList<>();
+        for (JsonNode requirement : request.path("approvalRequirements")) {
+            if (requirement.path("satisfied").asBoolean()) {
+                continue;
+            }
+            List<String> detail = new ArrayList<>();
+            requirement.path("detail").forEach(line -> detail.add(line.asText()));
+            open.add(Json.text(requirement, "id") + " (" + Json.text(requirement, "reason")
+                    + (detail.isEmpty() ? "" : "; " + String.join("; ", detail)) + ")");
+        }
+        return open.isEmpty() ? "no requirement named" : String.join(", ", open);
+    }
+
+    /**
+     * Records what a released repository publishes at {@code version}, for the consumers after it.
+     * A {@code publish: if-changed} artifact is left out: a release that did not change it does not
+     * publish it.
+     */
+    void recordRelease(String name, String version) {
+        if (version == null || version.isBlank()) {
+            return;
+        }
+        for (Coordinate coordinate : askable(boot.estate().publishes(name),
+                boot.estate().publishedIfChanged(name))) {
+            if (BUMPED.contains(coordinate.ecosystem())) {
+                released.put(coordinate, version);
             }
         }
-        return missing;
     }
 
     /** The packages a release version must hold: its declared ones less the conditional ones. */
-    static java.util.Set<Coordinate> askable(java.util.Set<Coordinate> published,
-                                             java.util.Set<Coordinate> ifChanged) {
-        java.util.Set<Coordinate> askable = new java.util.LinkedHashSet<>(published);
+    static Set<Coordinate> askable(Set<Coordinate> published, Set<Coordinate> ifChanged) {
+        Set<Coordinate> askable = new LinkedHashSet<>(published);
         askable.removeAll(ifChanged);
         return askable;
     }
 
     /**
-     * <b>Does this version still need a build?</b> The whole decision, kept pure so the four cases
-     * can be read without a registry.
-     *
-     * @param refMoved     whether the tag push moved anything — a fresh tag always needs its run
-     * @param addressable  whether this publisher's packages can be named by the release version
-     * @param packagesHeld whether the registry holds all of them
+     * <b>What a consumer owes</b>: each of its pins at a release version whose producer released in
+     * this train, with the version it released. A pin that is not at a release version (a snapshot,
+     * an npm semver) is not bumped to one, so it owes nothing here.
      */
-    static boolean needsRelease(boolean refMoved, boolean addressable, boolean packagesHeld) {
-        return refMoved || (addressable && !packagesHeld);
+    static Map<Coordinate, String> owed(List<Pin> pins, Map<Coordinate, String> released) {
+        Map<Coordinate, String> owed = new LinkedHashMap<>();
+        for (Pin pin : pins) {
+            String version = released.get(pin.coordinate());
+            if (version != null && pin.version() != null
+                    && BootOrder.RELEASE_VERSION.matcher(pin.version()).matches()) {
+                owed.put(pin.coordinate(), version);
+            }
+        }
+        return owed;
+    }
+
+    /**
+     * <b>Waits until qits-maintenance knows every version the consumer owes</b> — before its
+     * request opens, so the request's pre-run bump moves the pins to them (qits-4064).
+     * <p>
+     * The signal is {@code GET /maintenance/api/repositories/<name>}: each pin there carries
+     * {@code latest}, the newest release qits-maintenance knows of what it names. Maintenance
+     * moves {@code latest} only once the producer's release request is FINALIZED and its
+     * {@code SoftwareRelease} has come in, and the bump it owes is computed from that same value.
+     * So when every owed pin's {@code latest} has reached the version released here, the owed bump
+     * is known. A 404 is a repository maintenance has not scanned yet; the main push above asks
+     * for that scan.
+     */
+    private void awaitMaintenance(PhaseContext ctx, String name) throws Exception {
+        Map<Coordinate, String> owed = owed(boot.estate().consumes(name), released);
+        if (owed.isEmpty()) {
+            return;
+        }
+        String repo = PlatformModel.repo(name);
+        ctx.log("  " + repo + " owes " + describe(owed) + " — waiting for qits-maintenance");
+        try {
+            Waiter.await(ctx, "qits-maintenance to know what " + repo + " owes",
+                    boot.config.maintenanceTimeout(), boot.config.pollInterval(), () -> {
+                Http.Response answer = boot.maintenance.repository(repo);
+                if (answer.status() == 404) {
+                    return Waiter.Poll.pending(repo + " is not scanned yet");
+                }
+                if (!answer.ok()) {
+                    return Waiter.Poll.pending("qits-maintenance answered " + answer.describe());
+                }
+                List<String> missing = maintenanceMissing(Json.parse(answer.body()), owed);
+                return missing.isEmpty() ? Waiter.Poll.done(Boolean.TRUE, "known")
+                        : Waiter.Poll.pending("not known yet: " + String.join(", ", missing));
+            });
+        } catch (TimeoutException e) {
+            throw new IllegalStateException("qits-maintenance did not learn what " + repo
+                    + " owes in " + boot.config.maintenanceTimeout().toSeconds()
+                    + "s (QITS_MAINTENANCE_TIMEOUT), so its request would not carry the bump. "
+                    + e.getMessage(), e);
+        }
+    }
+
+    /** Each owed pin whose {@code latest} in the maintenance answer is below the released version. */
+    static List<String> maintenanceMissing(JsonNode repository, Map<Coordinate, String> owed) {
+        List<String> missing = new ArrayList<>();
+        owed.forEach((coordinate, version) -> {
+            String latest = latestOf(repository, coordinate);
+            if (latest == null || compareRelease(latest, version) < 0) {
+                missing.add(coordinate.name() + " " + version
+                        + (latest == null ? "" : " (latest " + latest + ")"));
+            }
+        });
+        return missing;
+    }
+
+    /**
+     * The {@code latest} maintenance lists for one coordinate, as a calver, or null. A Go pin is
+     * named by its module path there ({@code qits.<domain>/<repository>}) and versioned
+     * {@code v0.YYYYMMDD.HHMMSS}; both are mapped to the names this program reads.
+     */
+    static String latestOf(JsonNode repository, Coordinate coordinate) {
+        String ecosystem = coordinate.ecosystem().name().toLowerCase(java.util.Locale.ROOT);
+        for (JsonNode pin : repository.path("pins")) {
+            if (!ecosystem.equalsIgnoreCase(Json.text(pin, "ecosystem"))) {
+                continue;
+            }
+            String name = Json.text(pin, "name");
+            boolean go = coordinate.ecosystem() == Ecosystem.GO;
+            if (go && name.contains("/")) {
+                name = GoSeed.declaredName(name);
+            }
+            String latest = Json.text(pin, "latest");
+            if (name.equals(coordinate.name()) && !latest.isBlank()) {
+                return go ? GoSeed.releaseOrSelf(latest) : latest;
+            }
+        }
+        return null;
+    }
+
+    /** Two release versions compared part by part as numbers; any other text as text. */
+    static int compareRelease(String a, String b) {
+        String[] left = a.split("\\.");
+        String[] right = b.split("\\.");
+        try {
+            for (int i = 0; i < Math.max(left.length, right.length); i++) {
+                long l = i < left.length ? Long.parseLong(left[i]) : 0;
+                long r = i < right.length ? Long.parseLong(right[i]) : 0;
+                if (l != r) {
+                    return Long.compare(l, r);
+                }
+            }
+            return 0;
+        } catch (NumberFormatException e) {
+            return a.compareTo(b);
+        }
+    }
+
+    private static String describe(Map<Coordinate, String> owed) {
+        return owed.entrySet().stream().map(e -> e.getKey().name() + " " + e.getValue())
+                .collect(Collectors.joining(", "));
+    }
+
+    /**
+     * main, pushed as itself. A git host whose main is AHEAD of this checkout refuses the push as
+     * a non-fast-forward: a request of an earlier run merged its release into it. That main is
+     * left as it is.
+     */
+    private void pushMain(PhaseContext ctx, String name, Path src) throws Exception {
+        String repo = PlatformModel.repo(name);
+        ctx.status("pushing " + repo + " to main");
+        ProcessResult first = boot.git.push(src, boot.gitUrl(name),
+                List.of("qits.token=" + boot.config.pushToken()), "main:refs/heads/main",
+                boot.config.pushToken(), boot.githostToken(), ctx::log);
+        if (behind(first)) {
+            ctx.log("  " + repo + "'s main on the git host is ahead of this checkout — a release "
+                    + "merged into it; left as it is");
+            return;
+        }
+        if (!first.ok()) {
+            boot.push(ctx, repo + " to main", src, boot.gitUrl(name),
+                    List.of("qits.token=" + boot.config.pushToken()), "main:refs/heads/main");
+        }
+    }
+
+    /** Whether a push was refused because the remote branch has commits this one lacks. */
+    static boolean behind(ProcessResult push) {
+        if (push.ok()) {
+            return false;
+        }
+        return push.tail().stream().anyMatch(line -> line.contains("[rejected]")
+                && (line.contains("fetch first") || line.contains("non-fast-forward")));
     }
 
     // --- the environment --------------------------------------------------------------------------
@@ -1859,15 +2021,12 @@ public class PipelinePhases {
      * <b>Through the manual door, because there is no build to announce it.</b>
      * {@code POST /deployments/api/events/software-released} is the deployer's own door for a
      * release nobody was listening for, and it takes the same {@code (application, version)} its
-     * bus subscriber does. It is also not collapsed to the newest version, which is what lets the
-     * train hand the SAME version over again once the release run has replaced the image — see
-     * {@link #deploy}.
+     * bus subscriber does.
      * <p>
-     * <b>RECORDED BEFORE IT IS HANDED OVER</b>, in {@code .qits-bootstrap.env}: once the deployer
-     * holds a request for this version, the release run's own {@code SoftwareRelease} of it is not
-     * newer and deploys nothing, so the train has to know to hand it over again — on this run, or
-     * on a rerun after this process died in between. An application that was already live at this
-     * version before this phase looked is not recorded: it is running a release, not a seed.
+     * <b>RECORDED BEFORE IT IS HANDED OVER</b>, in {@code .qits-bootstrap.env}, so a rerun knows the
+     * live image is a seed build. The train's release request deploys a newer version and clears
+     * the record ({@link #release}). An application already live at this version, or at a newer
+     * one, is left alone and not recorded.
      * <p>
      * The bootstrap ingress is not retired here any more: no seed deploy takes its port 80
      * (qits-3273). It serves the progress page until it expires.
@@ -1878,11 +2037,21 @@ public class PipelinePhases {
         return new Phase("seed-deploy-" + name, repo + ": deploy the seed image at its release tag",
                 ctx -> {
             Path src = boot.state.repoDir(name);
-            // Before anything is handed over, for the reason deploy() gives.
-            String baselineRowId = boot.pd.newestDeployment(boot.state.environmentId, application)
-                    .map(r -> Json.text(r, "id")).orElse(null);
+            // BEFORE ANYTHING IS HANDED OVER: a row the deployer writes for this hand-over must not
+            // be taken for the baseline, or every later poll would call it stale.
+            Optional<JsonNode> before = boot.pd.newestDeployment(boot.state.environmentId,
+                    application);
+            String baselineRowId = before.map(r -> Json.text(r, "id")).orElse(null);
             String version = restoreRelease(ctx, name);
             if (version.isBlank()) {
+                return;
+            }
+            // A rerun after the train: the release request deployed a newer version, and the seed
+            // must not replace it with an older one.
+            String live = before.filter(r -> "ACTIVE".equals(Json.text(r, "status")))
+                    .map(r -> Json.text(r, "version")).orElse("");
+            if (newerRelease(live, version)) {
+                ctx.note("already live at " + live + ", newer than the seed's " + version);
                 return;
             }
             BootstrapState recorded = new BootstrapState(
@@ -1906,8 +2075,7 @@ public class PipelinePhases {
             }
             ctx.log("  " + application + " " + version + " handed to the deployer — the seed "
                     + "image, until the train replaces it with its release run's");
-            awaitDeployment(ctx, name, application, version, null,
-                    boot.git.commitOf(src, "main"), baselineRowId, false);
+            awaitDeployment(ctx, application, version, baselineRowId);
             seedRecord(ctx, name, application);
         });
     }
@@ -1979,164 +2147,21 @@ public class PipelinePhases {
     }
 
     /**
-     * Sequential on purpose: each release build is a cold native build on the host daemon, and a
-     * workstation rarely wants eight at once.
-     * <p>
-     * <b>TWO PUSHES AND ONE WORD, and the word is what deploys.</b> The third push is gone with the
-     * ref it moved: {@code environment/<name>} is not a branch anything listens to any more, so
-     * there is nothing to point at a commit. What a deployment comes from now is a RELEASE —
-     * qits-deployments enters a deployment request from a {@code SoftwareRelease} and pulls
-     * {@code qits/<app>:<version>} — so this phase re-establishes the two SCM facts a release is
-     * made of and then asks for the release build:
-     * <ol>
-     *   <li><b>main, an ordinary push.</b> The trunk, and the tree qits-ci discovers a trigger file
-     *       in. CI is gated only by release requests now, so there is no build for a push to queue
-     *       and nothing left for a push option to suppress.
-     *   <li><b>the newest release tag, quietly.</b> The stamp that says this commit is that
-     *       release. It starts nothing by itself: a deployable's release recipe selects
-     *       {@code SCMRelease}, not {@code SCMPublishTag}.
-     *   <li><b>the {@code SCMRelease} itself</b>, through qits-ci's manual door, which runs that
-     *       recipe: it checks the tag out, builds and pushes {@code qits/<app>:<version>}, and its
-     *       green run announces the {@code SoftwareRelease} the deployer is waiting for.
-     * </ol>
-     * <b>A boot still RESTORES, and the restore is now the version rather than a ref.</b> The
-     * platform comes back as its last released self because the version this phase names is the
-     * newest release tag reachable from main — the same tag the {@code sources} phase already stood
-     * the checkout at, by construction, so the seed container this deployment replaces was built
-     * from the tree its successor is built from. A seed that applied a migration its successor has
-     * never heard of leaves that successor crash-looping on Flyway validation.
-     * <p>
-     * <b>An unreleased main cannot deploy at all now, and {@code --ship-mains} is ignored.</b>
-     * There is no sha-addressed image and no ref to point at one; the only coordinate the deployer
-     * takes is a version, and versions are minted by the release flow in qits-projects. Local mains
-     * are still pushed — that is what the flag always did first, and it is now what every boot
-     * does — while the {@code sources} phase warns that the flag itself changes nothing. The
-     * 2026-08-08 accident it was invented against cannot happen for a stronger reason than a flag:
-     * unreleased code has no coordinate.
-     */
-    public Phase deploy(String name) {
-        String repo = PlatformModel.repo(name);
-        // THE DEPLOYER'S OWN KEY, and it is not the repository's name. qits-containers is built
-        // from qits-containers-service, the row is written under the application — so a lookup
-        // by repository name matches no row and waits out its timeout.
-        String application = PlatformModel.application(name);
-        return new Phase("deploy-" + name, repo + ": push -> release build -> deploy", ctx -> {
-            Path src = boot.state.repoDir(name);
-
-            // BEFORE ANYTHING IS ANNOUNCED, and that is the whole point of where this line sits. A
-            // terminal row carrying the baseline id belongs to an earlier run, not this one — but
-            // the announcement below is what creates this one, and the deployer can write its row
-            // before the read returns. Captured after, the baseline is this phase's OWN deployment:
-            // every later poll calls it stale and the wait never ends on it. Found by the
-            // 2026-08-07 teardown run, where qits-projects did exactly that.
-            String baselineRowId = boot.pd.newestDeployment(boot.state.environmentId, application)
-                    .map(r -> Json.text(r, "id")).orElse(null);
-            // The run rows of this repository are keyed by its STORAGE id — what a push announced —
-            // never by the name the deployer keys its own rows by.
-            String storageId = boot.storageId(name);
-
-            String version = restoreRelease(ctx, name);
-            if (version.isBlank()) {
-                return;
-            }
-            // MAIN'S HEAD, because that is where an event-triggered run is cloned and recorded —
-            // the tag checkout is the release recipe's own business, invisible to the run row. Read
-            // as the BRANCH, never as HEAD: this checkout stands at the release tag.
-            String mainSha = boot.git.commitOf(src, "main");
-
-            // A SEED IMAGE UNDER THIS VERSION IS NOT THIS VERSION, and "already live" must not be
-            // asked of it: the row is ACTIVE at the right version and its container is healthy, so
-            // the answer would be yes and the placeholder would stay for good. The record is what
-            // tells the two apart — see seedDeploy.
-            BootstrapState recorded = new BootstrapState(
-                    boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME));
-            recorded.read();
-            Optional<String> seedVersion = recorded.seedDeployed(application);
-            boolean seeded = redeploysAfterGreen(seedVersion, version);
-            if (seeded) {
-                ctx.log("  " + application + " runs its SEED image at " + version + " — the release "
-                        + "run replaces it, and the version is handed to the deployer again once "
-                        + "that run is green");
-            } else if (alreadyLive(ctx, name, application, version)) {
-                ctx.note("already live at " + version);
-                return;
-            }
-
-            // ASK FOR THE BUILD, OR ASK FOR THE DEPLOYMENT — never both, and the question that
-            // decides is whether the release pipeline has already run green at this commit. Green
-            // means the image is published and the announcement was made to a platform that has
-            // since been rebuilt; what is missing then is the deployment, not the build.
-            String runId = null;
-            if (!mainSha.isBlank() && boot.ci.greenReleaseRunAt(storageId, mainSha)) {
-                ctx.log("  " + repo + "'s release run at " + SeedPhases.shortSha(mainSha)
-                        + " is already green — qits/" + application + ":" + version
-                        + " is published, so its SCMRelease is replayed to deploy it");
-            }
-            // ONE PATH, AND IT IS THE SCMRelease REPLAY. A green run at this sha means the image is
-            // already published, which used to be a reason to ask the deployer for the version
-            // directly — but there is no third state between "the right version is running" and
-            // "it rebuilds", and the direct ask was the only way to file a deployment that the bus
-            // had not announced. Replaying costs a build on a re-boot and buys one way in.
-            List<String> runs = announceRelease(ctx, name, src, version);
-            if (runs.isEmpty()) {
-                // Nothing will publish the image, and nothing can be handed over instead: a
-                // repository with no release recipe is a configuration error to fix, not a
-                // deployment to force.
-                ctx.warn(repo + " has no release pipeline that selects its own SCMRelease, so"
-                        + " nothing will publish qits/" + application + ":" + version
-                        + " and nothing will deploy it");
-            } else {
-                runId = runs.getFirst();
-            }
-            boolean landed = awaitDeployment(ctx, name, application, version, runId, mainSha,
-                    baselineRowId, seeded);
-            if (landed && seedVersion.isPresent()) {
-                // The release run's image is what runs now — of this version, or of a newer one
-                // than the seed's — so there is nothing left for a rerun to hand over again.
-                recorded.putSeedDeployed(application, "");
-                recorded.write();
-            }
-        });
-    }
-
-    /**
-     * <b>Does this deployment hand its version to the deployer AGAIN once the release run is
-     * green?</b> Only when that same version is running as a seed image — see {@link #seedDeploy}.
-     * The deployer then holds a request for it already, so the run's own SoftwareRelease is not
-     * newer and deploys nothing; the manual door is not collapsed that way, and two announcements
-     * of one version are two deployments.
-     * <p>
-     * A seed deployed at an OLDER version is not this case: the newer release is newer, and the
-     * bus deploys it like any other.
-     */
-    static boolean redeploysAfterGreen(Optional<String> seedVersion, String version) {
-        return seedVersion.map(version::equals).orElse(false);
-    }
-
-    /**
      * <b>The two SCM facts a release is made of, on the git host: main, then the newest release
      * tag — both quietly.</b> Answers that version, or blank when the repository has none, which
      * has been WARNED here and leaves the caller nothing to deploy.
      * <p>
-     * Both deploying phases start this way — the seed deploy of step two and the train's — and
-     * both for the same reasons, which are the comments below. The EDGE's phases also retire the
-     * bootstrap ingress here, after its source is safely up and before its service is created:
-     * the two edges want the same host ports, and the cutover is a short closed interval, never
-     * two authorities. Whichever of the two phases gets there first does it; the other finds
-     * nothing to stop.
+     * The seed deploy of step two starts this way, for the reasons in the comments below.
      */
     private String restoreRelease(PhaseContext ctx, String name) throws Exception {
         String repo = PlatformModel.repo(name);
         String application = PlatformModel.application(name);
         Path src = boot.state.repoDir(name);
-        ctx.status("pushing " + repo + " to main");
         // THE BRANCH, NOT HEAD. A restoring boot leaves the checkout detached at the release
         // tag, so HEAD:refs/heads/main would push the RELEASE onto main — a rewind of the trunk
         // on the git host, refused as a non-fast-forward and wrong even where it was accepted.
         // The trunk is the local main branch and goes up as itself.
-        boot.push(ctx, repo + " to main", src, boot.gitUrl(name),
-                List.of("qits.token=" + boot.config.pushToken()),
-                "main:refs/heads/main");
+        pushMain(ctx, name, src);
 
         // WHICH VERSION DEPLOYS, read after main is up so the commit it names is already in the
         // store. A fact about the checkout, which an earlier phase of this same run refreshed.
@@ -2169,186 +2194,6 @@ public class PipelinePhases {
                 "refs/tags/" + version);
 
         return version;
-    }
-
-    /**
-     * <b>The one word that starts a release build: an {@code SCMRelease} for this repository at the
-     * version it is standing at, through qits-ci's manual door.</b> Answers the run it started, or
-     * null when no recipe selected it.
-     * <p>
-     * <b>Why the bring-up says it at all.</b> On a live platform qits-projects publishes this event
-     * when it creates a release tag, and everything downstream follows. A bootstrap has no release
-     * to cut — it restores tags that were minted long ago — but the artifact the restore needs is
-     * an IMAGE at the released version, and the release recipe is the only pipeline that publishes
-     * one. So this hands qits-ci the event the recipe selects and nothing else: no new tag, no new
-     * version, no release request. The RELEASE REPLAYS above say the same word for the same reason
-     * since 2026-09-04, which is why this is one helper and not two.
-     * <p>
-     * <b>Both spellings of the name, because a real one carries both.</b> {@code repository} is the
-     * row id and {@code repositoryName} the stable name, and a trigger file may match either; a
-     * condition on the id path is evaluated against the name field whenever the payload has one.
-     * The replay that omitted the second evaluated clean against nineteen repositories and matched
-     * none — 200 with an empty run list, measured, third bus-only proving run.
-     * <p>
-     * <b>The run ids come back rather than one of them</b>, because the two callers say different
-     * things when no recipe selected the event: a deployable asks the deployer for the version
-     * anyway, a release publisher has nothing to fall back on.
-     * <p>
-     * <b>A refusal stops the boot.</b> The trigger evaluates on the request thread, so 200 means
-     * the runs exist as the call returns and 503 means nothing was accepted — qits-ci's own
-     * contract, written so a retry loses nothing. Three tries for the one measured refusal cause, a
-     * candidate read meeting a service mid-cutover. Past that it is a misconfiguration, and
-     * discovering it eighteen times over eighteen timeouts is an hour each; the boot stops with
-     * qits-ci's own words instead.
-     */
-    private List<String> announceRelease(PhaseContext ctx, String name, Path src, String version) {
-        String repo = PlatformModel.repo(name);
-        // THE COMMIT THE TAG POINTS AT, peeled: a recipe declaring `sha: commitSha` records and
-        // builds it, and one that does not is unaffected. Read from the checkout rather than asked
-        // of the git host — the tag was pushed from here moments ago.
-        // THE PROJECT BY ITS SLUG, not boot.state.projectId: a real SCMRelease names it so since
-        // qits-2952 (qits-2909), and this replay sits beside those in the event store.
-        String event = releaseEvent(PlatformModel.PROJECT, boot.storageId(name), repo, version,
-                boot.git.commitOf(src, version));
-        ctx.status("announcing " + repo + " " + version + " to qits-ci");
-        Http.Response answer = null;
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            answer = boot.ci.trigger(event);
-            if (answer.ok()) {
-                break;
-            }
-            ctx.log("  release announcement attempt " + attempt + " refused: " + answer.describe());
-            sleep(5000);
-        }
-        if (answer == null || !answer.ok()) {
-            throw new IllegalStateException("the SCMRelease for " + repo + " " + version
-                    + " was refused by qits-ci: "
-                    + (answer == null ? "no answer" : answer.describe()));
-        }
-        List<String> runs = CiApi.triggeredRunIds(answer);
-        // ZERO RUNS FROM A REPOSITORY THAT PLAINLY DECLARES A RELEASE PIPELINE IS A RACE, NOT AN
-        // ANSWER. Measured on the 2026-09-05 cold run: qits-containers' main had reached the git
-        // host ten seconds earlier and dev-qits-githost had just been cut over, qits-ci answered 200
-        // with no run and logged nothing for the event — its config read met the service
-        // mid-cutover — and the boot took that as "no release pipeline" for good, so the deploy
-        // ended IMAGE_MISSING. The checkout beside this program holds the declaration, so it can
-        // tell the two apart: when the file declares a release phase, the announcement is repeated
-        // a few times before the empty answer is believed. A repository that really declares none
-        // still gets one call.
-        for (int again = 1; runs.isEmpty() && again <= 5 && declaresReleasePhase(src); again++) {
-            ctx.log("  " + repo + " declares a release phase but qits-ci started no run — "
-                    + "asking again (" + again + "/5)");
-            sleep(10_000);
-            answer = boot.ci.trigger(event);
-            if (answer.ok()) {
-                runs = CiApi.triggeredRunIds(answer);
-            } else {
-                ctx.log("  release announcement refused: " + answer.describe());
-            }
-        }
-        if (!runs.isEmpty()) {
-            ctx.log("  release run " + String.join(", ", runs) + " started — a cold native build, "
-                    + "be patient");
-        }
-        return runs;
-    }
-
-    /**
-     * Does the checkout declare a release phase at all? Read from the file the seed pushed, which
-     * is the file qits-ci reads from main's head: a declaration means the announcement has a
-     * pipeline to start, and an empty answer from the door is then a read that failed rather than a
-     * repository that publishes nothing.
-     * <p>
-     * <b>The question used to be "does the recipe select {@code SCMRelease}", and that grammar is
-     * gone.</b> Every repository on the estate declares {@code .config/qits/release.yml} — SLOTS,
-     * {@code release-request:} for phase one and {@code release:} for phase two, usually reached
-     * through an {@code archetype:} qits-ci holds the steps for — and the hand-written trigger
-     * pair that spelled {@code event: SCMRelease} survives nowhere. A file with no {@code event:}
-     * key in it made this answer false forever, which is this guard dead with no symptom until the
-     * race it exists for comes round again.
-     * <p>
-     * <b>A declared {@code archetype:} counts, and the asymmetry is deliberate.</b> A repository
-     * may declare nothing but an archetype and its artifacts and still have a full publish phase,
-     * because the steps live in qits-ci (shipped in qits-ci-service, or in a repository's own copy
-     * at that path, at some revision this one checkout may not hold); this program reads one
-     * checkout and still cannot resolve that, so it errs toward yes. The two costs
-     * are not comparable: a false negative is the IMAGE_MISSING boot above, while a false positive
-     * is at most five more announcements ten seconds apart against a repository that really has no
-     * release phase — and each of those is one call to a door that publishes nothing.
-     * <p>
-     * A file that cannot be READ is the same trade one step further on: the declaration is there
-     * and this program could not see it, which is exactly the case that must not be read as "no
-     * release pipeline". Only an ABSENT file is a no.
-     */
-    static boolean declaresReleasePhase(Path src) {
-        Path slots = src.resolve(CiApi.RELEASE_SLOTS);
-        if (!Files.exists(slots)) {
-            return false;
-        }
-        try {
-            // Top-level keys only — a column-zero `release:` or `archetype:`. The anchoring is the
-            // whole of the parsing and it is what keeps `release-request:` (phase one, QA, which
-            // publishes nothing) and a nested `release:` inside somebody's script out of the answer.
-            return Files.readString(slots).lines()
-                    .anyMatch(line -> line.matches("(release|archetype):\\s*(\\S.*)?"));
-        } catch (IOException e) {
-            return true;
-        }
-    }
-
-    /**
-     * <b>The event itself, in the shape qits-workspaces really publishes.</b> This is the one
-     * announcement this program makes that another service's committed trigger file has to select,
-     * so the shape is pinned here and read out of the live event store rather than guessed:
-     * {@code {branch, commitSha, projectId, repository, repositoryName, version}}.
-     * <p>
-     * <b>{@code projectId} is the project SLUG, not its UUID</b> (qits-3213). The events name
-     * things by their logical id since epic qits-2909: qits-projects' own SCMRelease and qits-ci's
-     * release and build events carry the slug, and every consumer reads either form. qits-ci's
-     * trigger door does not read the field at all; it scopes by the caller and places a candidate
-     * by its own catalogue.
-     * <p>
-     * <b>{@code repository} is the STORAGE UUID, not the name.</b> That is what a real event
-     * carries, and it is what qits-ci's platform pass needs: {@code evaluatePlatform} looks the
-     * payload's {@code repository} up among its candidates by name FIRST and by id second, and
-     * during the seed window that catalogue is the git host's own listing, which answers ids and no
-     * names at all. A name there therefore matched nothing and no platform pipeline ran. Selection
-     * is unaffected: qits-ci aliases a condition on {@code repository} onto {@code repositoryName}
-     * whenever the payload carries one, which is why a hand-written release trigger could spell
-     * {@code repository: {exact: qits-…-service}} at all. No repository writes that line any more —
-     * qits-ci composes the release document from {@code .config/qits/release.yml} and writes the
-     * {@code when: [{repository: {exact: <public name>}}]} itself — and the alias is what keeps
-     * this payload selecting it.
-     * <p>
-     * <b>{@code branch} is the TAG, not the release request's backing branch.</b> A real event
-     * names {@code release/<uuid>}, and that branch is deleted in the same operation that creates
-     * the tag — so a replay naming it would name a ref that no longer exists. The tag is a ref, it
-     * is what {@code clone --branch} resolves, and it is the ref column a replayed run should read
-     * as. Nothing consumes the field either way: every release recipe that declares {@code
-     * checkout:} points it at {@code version}, and one that declares none builds main by
-     * convention.
-     */
-    static String releaseEvent(String projectSlug, String repositoryId, String repoName,
-                               String version, String commitSha) {
-        // KEYS IN ALPHABETICAL ORDER, which is the order the bus stores them in: qits-eventstream's
-        // canonical JSON sorts them, so a payload written this way reads identically to a real one
-        // beside it in the event store.
-        Map<String, String> payload = new LinkedHashMap<>();
-        payload.put("branch", version);
-        payload.put("commitSha", commitSha);
-        payload.put("projectId", projectSlug);
-        payload.put("repository", repositoryId);
-        payload.put("repositoryName", repoName);
-        payload.put("version", version);
-        // A VALUE THIS RUN DOES NOT KNOW IS AN ABSENT KEY, never an empty string and never a JSON
-        // null: absent is what a release published before the field existed looks like, which is
-        // the case every reader already handles — `sha: commitSha` under `optional: true` falls
-        // back to main's head rather than fetching the four characters `null`.
-        String fields = payload.entrySet().stream()
-                .filter(entry -> entry.getValue() != null && !entry.getValue().isBlank())
-                .map(entry -> Json.quote(entry.getKey()) + ":" + Json.quote(entry.getValue()))
-                .collect(Collectors.joining(","));
-        return "{\"name\":\"SCMRelease\",\"payload\":{" + fields + "}}";
     }
 
     /**
@@ -2510,30 +2355,17 @@ public class PipelinePhases {
     }
 
     /**
-     * The wait: the release build, then the deployment it announces.
-     * <p>
-     * <b>{@code runId} is the run this phase started, or null when it started none</b> — the
-     * already-green arm and the no-recipe arm both hand the deployer the release directly and have
-     * no build to watch. A known id is a better question than the old baseline dance: it is read
-     * whole ({@code GET /ci/api/runs/{id}} carries the status beside the steps), so a repository
-     * holding several runs at one commit cannot answer for another.
-     * <p>
-     * {@code runSha} is main's head, and it is only for the operator's line: an event-triggered run
-     * is cloned and recorded there while the release recipe checks the tag out itself.
-     * <p>
-     * {@code handOverAfterGreen} is the one case where this wait says something to the deployer:
-     * see {@link #redeploysAfterGreen}.
+     * The wait for the deployer's row of this version: ACTIVE, or another terminal word, which is
+     * warned. {@code baselineRowId} is the newest row before the hand-over, which belongs to an
+     * earlier deployment and never ends the wait.
      *
      * @return whether the deployment landed ACTIVE; every other ending has been warned here
      */
-    boolean awaitDeployment(PhaseContext ctx, String name, String application, String version,
-            String runId, String runSha, String baselineRowId, boolean handOverAfterGreen) {
-        boolean[] handedOver = {false};
-        CiLogStream ciLog = new CiLogStream(boot.ci, ctx);
+    boolean awaitDeployment(PhaseContext ctx, String application, String version,
+                            String baselineRowId) {
         DeployLogStream pdLog = new DeployLogStream(boot.docker, ctx, application,
                 PlatformModel.wireAlias("deployments", boot.config.envName()),
                 PlatformModel.pdNamePrefix("deployments", boot.config.envName()));
-        long interval = boot.config.pollInterval().toMillis();
         String target = "a deployment row for " + application + " at " + version + " in "
                 + boot.config.platformDeploymentsUrl() + "/api/deployments";
         try {
@@ -2543,78 +2375,28 @@ public class PipelinePhases {
                         // "what is it doing" is answered in the same breath as "is it done".
                         pdLog.follow();
                         String deploymentState = "no row yet";
-                        {
-                            Optional<JsonNode> row = boot.pd.newestDeployment(
-                                    boot.state.environmentId, application);
-                            if (row.isPresent()) {
-                                String status = Json.text(row.get(), "status");
-                                deploymentState = status.isBlank() ? "PENDING" : status;
-                                boolean stale = Json.text(row.get(), "id").equals(baselineRowId);
-                                if (version.equals(Json.text(row.get(), "version")) && !stale) {
-                                    String verdict = deploymentVerdict(status,
-                                            Json.text(row.get(), "containerName"),
-                                            Json.text(row.get(), "detail"));
-                                    if (verdict != null) {
-                                        return Waiter.Poll.done(verdict, status);
-                                    }
-                                }
-                                if (stale) {
-                                    // Whatever the word is. A stale row is tolerated by its ID, not
-                                    // by its status, so every terminal status gets the same
-                                    // "an earlier run left this" reading and none of them ends this
-                                    // phase's wait.
-                                    deploymentState = "stale " + deploymentState
-                                            + " row from an earlier run";
+                        Optional<JsonNode> row = boot.pd.newestDeployment(
+                                boot.state.environmentId, application);
+                        if (row.isPresent()) {
+                            String status = Json.text(row.get(), "status");
+                            deploymentState = status.isBlank() ? "PENDING" : status;
+                            boolean stale = Json.text(row.get(), "id").equals(baselineRowId);
+                            if (version.equals(Json.text(row.get(), "version")) && !stale) {
+                                String verdict = deploymentVerdict(status,
+                                        Json.text(row.get(), "containerName"),
+                                        Json.text(row.get(), "detail"));
+                                if (verdict != null) {
+                                    return Waiter.Poll.done(verdict, status);
                                 }
                             }
-                        }
-                        // Read the build out loud while it runs, and read its status from the same
-                        // row. The relay reads the run on this same interval and turns itself off
-                        // rather than failing; a run this phase did not start is not followed at
-                        // all, because an earlier one's log says nothing about what is waited for.
-                        ciLog.follow(runId);
-                        String runStatus = runId == null ? ""
-                                : boot.ci.run(runId).map(r -> Json.text(r, "status")).orElse("");
-                        if (isRedRunStatus(runStatus)) {
-                            boot.ci.failedStepOutput(runId).ifPresent(output -> {
-                                ctx.log("  the step that stopped the run said:");
-                                output.lines().forEach(line -> ctx.log("    " + line));
-                            });
-                            return Waiter.Poll.done("RELEASE BUILD " + runStatus, runStatus);
-                        }
-                        // <b>A green run with no deployment row is WAITED OUT, never handed
-                        // over.</b> qits-ci publishes SoftwareRelease when the run closes and the
-                        // deployer's subscriber is DURABLE, so the frame is owed rather than lost
-                        // even when the deployer is mid-cutover — which it is, because the deployer
-                        // is an application this boot redeploys. The hand-over that used to run
-                        // here after a minute was impatience, and it was the only caller of an
-                        // intake that could file a deployment the bus had not announced. What
-                        // catches up is the consumer's own sweep.
-                        //
-                        // <b>With ONE exception, and it is not impatience: a version that runs as
-                        // a seed image.</b> The deployer already holds a request for it — the seed
-                        // deploy's — so the run's SoftwareRelease is not newer and no sweep will
-                        // ever deploy it. The run has just published the real image under the same
-                        // tag, and the manual door is the only way to put it live: once, the moment
-                        // the run is green, and never before it.
-                        if (handOverAfterGreen && !handedOver[0] && "SUCCESS".equals(runStatus)) {
-                            handedOver[0] = true;
-                            Http.Response answer = boot.pd.softwareReleased(boot.storageId(name),
-                                    boot.state.projectId, PlatformModel.repo(name), application,
-                                    version);
-                            if (!answer.ok()) {
-                                return Waiter.Poll.done("REDEPLOY REFUSED: the deployer's manual "
-                                        + "door answered " + answer.describe(), "refused");
+                            if (stale) {
+                                // A stale row is told apart by its ID, not its status, so no
+                                // terminal word of an earlier run ends this wait.
+                                deploymentState = "stale " + deploymentState
+                                        + " row from an earlier run";
                             }
-                            ctx.log("  release run green — " + application + " " + version
-                                    + " handed to the deployer again, so its release image "
-                                    + "replaces the seed's");
                         }
-                        return Waiter.Poll.pending((runId == null ? ""
-                                : "release build " + (runStatus.isBlank() ? "starting" : runStatus)
-                                        + (runSha.isBlank() ? ""
-                                                : " at " + SeedPhases.shortSha(runSha)) + ", ")
-                                + "deployment " + deploymentState);
+                        return Waiter.Poll.pending("deployment " + deploymentState);
                     });
             if (outcome.startsWith("ACTIVE")) {
                 ctx.log("  " + application + " " + outcome);
@@ -2624,11 +2406,10 @@ public class PipelinePhases {
             ctx.warn(application + " " + outcome);
             return false;
         } catch (TimeoutException e) {
-            // The script's posture: a deployment that never lands is a warning on an otherwise
-            // finished boot, not a reason to abandon the applications behind it.
+            // A deployment that never lands is a warning on an otherwise finished boot, not a
+            // reason to abandon the applications behind it.
             ctx.warn(application + ": no terminal deployment after "
-                    + boot.config.deployTimeout().toSeconds() + "s (the release build may still be "
-                    + "running — watch docker ps and docker logs qits-ci)");
+                    + boot.config.deployTimeout().toSeconds() + "s");
             return false;
         } catch (Exception e) {
             throw new IllegalStateException("waiting for " + application + " failed: " + e, e);
@@ -2648,94 +2429,55 @@ public class PipelinePhases {
     }
 
     /**
-     * A ci run that ended red. Three words and qits-ci writes all three: {@code FAILED} is a step
-     * that returned non-zero, {@code CONFIG_ERROR} a recipe that could not be read, and
-     * {@code TIMED_OUT} a step aborted at its deadline. A word missing from here reads as "still
-     * running", so the wait sits on a finished run for its whole timeout.
-     */
-    static boolean isRedRunStatus(String status) {
-        return "FAILED".equals(status)
-                || "CONFIG_ERROR".equals(status)
-                || "TIMED_OUT".equals(status);
-    }
-
-    // BOTH RE-ANNOUNCEMENTS ARE GONE NOW, and the rule they served is not.
-    //
-    // "An announcement the platform makes once, this program re-makes once" had two halves and
-    // neither survives. The RELEASE half was postSoftwareReleased, which handed the deployer a
-    // SoftwareRelease over its HTTP intake when a green run's own frame had not produced a
-    // deployment row yet. That intake is gone from the deployer and this was its only caller. It
-    // was never needed: the deployer's subscriber is DURABLE, so a frame offered while the deployer
-    // was mid-cutover is owed and picked up by its own sweep — waiting is the whole fix, and the
-    // hand-over was impatience wearing a recovery's clothes. What it did buy was a way to file a
-    // deployment the bus had never announced, which is how an IMAGE_MISSING row gets written for a
-    // version whose image is still building.
-    //
-    // The PUSH half is retired, because there is no longer an announcement to lose: qits-githost
-    // writes SCMPublishCommit to its outbox inside the push's own transaction, and qits-ci's
-    // durable listener reads it back after any outage of its own. POST /ci/api/events/post-receive
-    // is gone from that service too. A push starts nothing this boot waits for in any case — CI is
-    // gated only by release requests now, so no push this program makes starts a build at all.
-
-    private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    /**
      * <b>One repository the boot hosts and does not deploy, pushed to the git host</b> — main, by
-     * the same protected-main bootstrap door every push takes. A deploy pushes in its own phase;
-     * everything else the derivation hosts ({@link BootOrder#pushes}) comes through here, before
-     * the first replay, for two reasons: a deployable's gitlinks to its frontend have to be
-     * advertised before CI clones it (qits-ci points at qits-spa-ci, and pushing that SPA after the
-     * train makes the git host correctly refuse CI's request for an unadvertised object), and a
-     * replay's recipe is read from MAIN on the git host, so a repository with no main there matches
-     * no trigger file. There is deliberately no deployment lookup, image replay or health wait: none
-     * of these is an application of the deployer. A push starts no build either — CI is gated only by
-     * release requests.
+     * the same protected-main bootstrap door every push takes. A deployable pushes in its own
+     * {@link #release} phase; everything else the derivation hosts ({@link BootOrder#pushes}) comes
+     * through here, before the first release request: a deployable's gitlinks to its frontend have
+     * to be advertised before its request clones it. A push starts no build.
      */
     public Phase push(String name) {
         String repo = PlatformModel.repo(name);
         return new Phase("push-" + name, "push " + repo + " to the git host", ctx -> {
             Path src = boot.state.repoDir(name);
             ctx.status("pushing " + repo);
-            ProcessResult result = boot.push(ctx, repo + " main", src, boot.gitUrl(name),
-                    List.of("qits.token=" + boot.config.pushToken()), "main");
-            // The BRANCH's sha, like the refspec above: this checkout may stand at a release
-            // tag, and what went up is main.
+            // A request of this train merges into main, so on a rerun the git host's main may be
+            // ahead of this checkout; pushMain leaves it so.
+            pushMain(ctx, name, src);
+            // The BRANCH's sha: this checkout may stand at a release tag, and what went up is main.
             String sha = boot.git.shortRef(src, "main");
-            ctx.log("  " + repo + (upToDate(result) ? " already at main" : " pushed " + sha));
-            ctx.note(upToDate(result) ? "already at main" : "pushed " + sha);
+            ctx.log("  " + repo + " main at " + sha);
+            ctx.note("main at " + sha);
         });
     }
 
     /**
-     * <b>THE TRAIN, PLANNED FROM WHAT THE CHECKOUTS DECLARE</b> (qits-3): one {@link #push} per
-     * repository the boot hosts and does not deploy, one {@link #releaseReplay} per publisher
-     * another repository pins at a release, and one {@link #deploy} per deployable in deploy order
-     * — {@link BootOrder}, over {@link CutoverRules} — inserted right after this phase. A cycle in
-     * the declarations fails it, naming every member, before any train phase runs.
+     * <b>THE TRAIN, PLANNED FROM WHAT THE CHECKOUTS DECLARE</b> (qits-3, qits-4061): one
+     * {@link #push} per repository the boot hosts and does not deploy, then one {@link #release}
+     * per publisher another repository pins at a release, in dependency order, then one per
+     * deployable in deploy order — {@link BootOrder}, over {@link CutoverRules} — inserted right
+     * after this phase. A cycle in the declarations fails it, naming every member, before any
+     * train phase runs.
      * <p>
-     * It re-derives nothing a phase before it has already read ({@code Boot.estate()} is derived
-     * once per run), and a rerun plans again from scratch, so its phases are the same ids every
-     * time: {@code push-<name>}, {@code release-<name>}, {@code deploy-<name>}.
+     * Every {@link #release} is one qits-release request. Old pinned versions are not released
+     * again: a consumer's request takes the versions this train released, through the bump
+     * qits-maintenance adds to it.
+     * <p>
+     * A rerun plans again from scratch, so its phases are the same ids every time:
+     * {@code push-<name>} and {@code release-<name>}.
      */
     public Phase planTrain() {
         return new Phase("plan-train", "plan the release train from the checkouts", ctx -> {
             BootOrder order = boot.estate().order();
             List<Phase> train = new ArrayList<>();
             order.pushes().forEach(name -> train.add(push(name)));
-            order.replays().forEach(name -> train.add(releaseReplay(name)));
+            order.replays().forEach(name -> train.add(release(name)));
             order.deploys().forEach(name -> train.add(deploy(name)));
-            ctx.log("  pushes:  " + String.join(", ", order.pushes()));
-            ctx.log("  replays: " + String.join(", ", order.replays()));
-            ctx.log("  deploys: " + String.join(", ", order.deploys()));
+            ctx.log("  pushes:   " + String.join(", ", order.pushes()));
+            ctx.log("  releases: " + String.join(", ", order.replays()));
+            ctx.log("  deploys:  " + String.join(", ", order.deploys()));
             ctx.then(train);
-            ctx.note(order.pushes().size() + " pushes, " + order.replays().size() + " replays, "
-                    + order.deploys().size() + " deploys");
+            ctx.note(order.pushes().size() + " pushes, "
+                    + (order.replays().size() + order.deploys().size()) + " release requests");
         });
     }
 
@@ -3660,7 +3402,7 @@ public class PipelinePhases {
      * <b>THIS HOST'S TARGET, its runner started as a plain container — after the platform is up
      * and before the first run this boot asks for.</b> It replaced both of this host's runners:
      * the workspaces runner (qits-1535) and the CI runner (qits-1547). Every run of this platform
-     * is a CI lease on a target, the first release replay of this boot included, so a cold
+     * is a CI lease on a target, the first release request of this boot included, so a cold
      * platform with no target executes nothing.
      * <p>
      * <b>Why a cold start does this at all.</b> Every target elsewhere is a machine a person
@@ -4044,7 +3786,7 @@ public class PipelinePhases {
      * run.</b> A container that started is not that fact: qits-system is the party a CI lease
      * depends on, so this asks it, with the patience every other health wait here has. A new target
      * starts quarantined until its first health check passes, and the bootstrap does not wait on
-     * that check — the first release replay is the proof it would have been; it lifts it through
+     * that check — the first release request is the proof it would have been; it lifts it through
      * the greenlight with this run's own bearer ({@code qits:system}, which the door admits since
      * qits-1333 — no forwarded identity pair), and a target already in service is not greenlit
      * again.
@@ -4052,7 +3794,7 @@ public class PipelinePhases {
      * <b>Connected and greenlit is all it needs — never a sign-in.</b> A target's {@code login}
      * (and {@code slots}) checks are reported and never quarantine it, and CI leases are not
      * gated by sign-in at all; so a cold host nobody has signed in on yet passes here, runs every
-     * release replay, and holds its WORKSPACE and DESK leases QUEUED until someone runs
+     * release request, and holds its WORKSPACE and DESK leases QUEUED until someone runs
      * {@code qits targets sign-in --target localhost} — or until the shared
      * {@code qits_shared_dot_claude} volume already carries a login.
      * <p>
@@ -4542,12 +4284,12 @@ public class PipelinePhases {
                         + "platform can be asked for.");
             }
             report.add("dev loop:  there is no push that deploys. Cut a release request in "
-                    + "qits-projects and the platform");
+                    + "qits-release and the platform");
             report.add("           deploys it: the tag fires the release build, the build "
                     + "announces the version, and the");
             report.add("           deployer pulls qits/<app>:<version>. A rerun of this boot "
                     + "restores the last release.");
-            report.add("deploy:    a RELEASE deploys — qits-projects tags, qits-ci publishes "
+            report.add("deploy:    a RELEASE deploys — qits-release tags, publishes "
                     + "qits/<app>:<version> and");
             report.add("           announces it, qits-deployments enters a deployment request "
                     + "and pulls that image.");
@@ -4570,11 +4312,11 @@ public class PipelinePhases {
             report.add("           service used to answer to is not a name on this platform "
                     + "any more.");
             report.add("main:      finalized by the release AFTER its deployment lands — "
-                    + "qits-projects merges the release");
+                    + "qits-release merges the release");
             report.add("           tag back. A direct push needs -o qits.token="
                     + boot.config.pushToken());
             if (boot.config.machineAuth()) {
-                report.add("machines:  ENFORCED on ci, deployments, artifacts — the idp "
+                report.add("machines:  ENFORCED on release, deployments, artifacts — the idp "
                         + "derives its own issuer from the domain");
                 report.add("           the seed services' clients were created at the idp and "
                         + "their secrets recorded");
@@ -4582,7 +4324,7 @@ public class PipelinePhases {
                         + PlatformModel.bootstrapClientId(env) + "'s is in");
                 report.add("           " + boot.state.wrapperDir.resolve(".qits-bootstrap.env"));
             } else {
-                report.add("machines:  gate OFF (QITS_MACHINE_AUTH=0) — ci, deployments "
+                report.add("machines:  gate OFF (QITS_MACHINE_AUTH=0) — release, deployments "
                         + "and artifacts trust the network");
             }
             report.add("state:     seed compose + .qits-bootstrap.env in " + boot.state.wrapperDir);
@@ -4599,7 +4341,7 @@ public class PipelinePhases {
                     + "qits/projects-daemon and");
             report.add("           qits/project-agent at the versions qits-workspaces, qits-projects "
                     + "and qits-system pin,");
-            report.add("           and images-publish pushed them; the release replays rebuild "
+            report.add("           and images-publish pushed them; the train's release requests rebuild "
                     + "them. Nothing is supplied by hand.");
             report.addAll(deferredLines());
             report.forEach(ctx::log);
@@ -4628,7 +4370,7 @@ public class PipelinePhases {
      * <b>What phase 1 did NOT build, and why</b> — {@link PlatformModel#DEFERRED_TO_PHASE_4} and
      * {@link PlatformModel#NOT_BUILT}, one line each under its own heading, so the boot states its
      * own gap rather than leaving it to be found (qits-889). The two are not the same gap: the
-     * first six are satellites phase 4 (the release replays and the train) still wants built, the
+     * first six are satellites phase 4 (the train) still wants built, the
      * last three are retired or unused model entries nothing ahead of phase 1 wants at all.
      */
     static List<String> deferredLines() {

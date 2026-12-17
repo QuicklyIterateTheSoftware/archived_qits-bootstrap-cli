@@ -158,9 +158,17 @@ public final class BootstrapPlan {
             // edges, which forward to it. A Go build: its platform libraries come from their
             // release trees, its golden-masters modules from the providers' golden-masters/.
             phases.add(seed.seedImage("dns"));
+            // THE TWO THE TRAIN NEEDS (qits-4061): qits-maintenance, which a consumer's release
+            // request waits on, and qits-release, which every request goes to. Go builds, and
+            // seed-deployed only: the deployer creates their databases and idp clients.
+            phases.add(seed.seedImage(PlatformModel.MAINTENANCE));
+            phases.add(seed.seedImage(PlatformModel.RELEASE));
             for (String image : SeedPhases.STEP_IMAGES) {
                 phases.add(seed.stepImage(image));
             }
+            // The image every qits-release step runs in: ci-slot plus the qits-release binary,
+            // both from the two builds above (qits-4061).
+            phases.add(seed.releaseToolsImage());
             // BEFORE the builder image, because it reads two tarballs, and this phase puts them in
             // the file repository it copies them from.
             phases.add(seed.toolchainSeed());
@@ -168,8 +176,8 @@ public final class BootstrapPlan {
             // was a side effect of the qits-ci-daemon build until qits-ci left the seed (qits-4058).
             phases.add(seed.muslBuilder());
             // STRAIGHT AFTER IT, because it is built on the toolchain image that phase just made.
-            // The target's runner is what executes every run of this boot from the first release
-            // replay on, so its image has to exist before the seed stack is up — and only a build
+            // The target's runner is what executes every step of this boot from the first release
+            // request on, so its image has to exist before the seed stack is up — and only a build
             // arm can make it: a warm rerun starts the runner from the image the last one left.
             phases.add(seed.systemRunnerImage());
             // THE IMAGES THE PLATFORM STARTS WORKSPACES AND AGENTS FROM (qits-889), at the
@@ -226,7 +234,7 @@ public final class BootstrapPlan {
         // eu.wohlben.qits artifact it built or packed into the qits-maven-seed file repository and
         // published nothing; this uploads that subtree whole into the stack's registry —
         // the libraries at every pinned version, golden masters, pacts, protocols, the runner, the
-        // toolchain tarballs — for phase 4's release replays to resolve. It is the first publish of
+        // toolchain tarballs — for phase 4's release requests to resolve. It is the first publish of
         // the boot, so it is where the bootstrap-publish credential is commissioned: the idp is up
         // and healthy by now, which is the one thing a commission needs.
         phases.add(seed.storeSeed());
@@ -299,14 +307,15 @@ public final class BootstrapPlan {
         // ALL BUT THE REGISTRY (qits-3273): the seed registry holds this host's 443 until the host
         // has joined its tunnel, below.
         for (String name : PlatformModel.SEED_DEPLOYED) {
-            if (!PlatformModel.SEED_DEPLOYED_AFTER_HOST_JOIN.equals(name)) {
+            if (!PlatformModel.SEED_DEPLOYED_AFTER_HOST_JOIN.equals(name)
+                    && !PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN.contains(name)) {
                 phases.add(pipeline.seedDeploy(name));
             }
         }
         // STEP THREE: THE TARGET, AND IT HAS TO BE CONNECTED BEFORE THE FIRST RUN IS ASKED FOR.
-        // Every CI run is a lease on a qits-system target since qits-1547, so every release
-        // replay below is this host's target's or nobody's — a replay with no target is a lease
-        // that stays QUEUED until its wait gives up, an hour later and once per publisher. Separate
+        // Every qits-release step is a lease on a qits-system target, so every release request
+        // below is this host's target's or nobody's — a request with no target stays queued until
+        // its wait gives up. Separate
         // phases because they fail differently: the first declares the target, target-runner
         // starts its container, and the last waits for qits-system to say the target is connected
         // and lifts the quarantine a new target starts in. After the seed deploys, because the target registers with the qits-system
@@ -343,23 +352,21 @@ public final class BootstrapPlan {
         phases.add(pipeline.namesReady());
         phases.add(pipeline.localhostRunner());
         phases.add(pipeline.localhostTargetConnected());
-        // STEP FOUR: THE FIRST BUILD, and the one part of the plan that is not known up front.
-        // What is pushed, what is replayed and the deploy order are what the checkouts DECLARE
-        // (qits-3: BootOrder over CutoverRules), and the checkouts do not exist until `sources` has
-        // cloned them — on a cold box, not even the wrapper does. So this phase derives the train
-        // and hands it back as its follow-up phases, inserted right here: every push first (a
-        // deployable's gitlinks to its frontend must be advertised before CI clones it, and a
-        // replay's recipe is read from main on the git host), then every release replay, then the
-        // deploys. A dependency cycle fails it before any of them runs. The header's total grows
-        // when it does.
+        // qits-maintenance and qits-release, which the train needs (qits-4061): after the registry
+        // and the target, see PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN.
+        for (String name : PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN) {
+            phases.add(pipeline.seedDeploy(name));
+        }
+        // STEP FOUR: THE TRAIN, and the one part of the plan that is not known up front. What is
+        // pushed, what is released and in which order are what the checkouts DECLARE (qits-3:
+        // BootOrder over CutoverRules), and the checkouts do not exist until `sources` has cloned
+        // them. So this phase derives the train and hands it back as its follow-up phases: every
+        // push first, then one qits-release request per publisher, then one per deployable
+        // (qits-4061). A dependency cycle fails it before any of them runs.
         //
-        // THE TRAIN, and for the seed-deployed applications it is a REdeployment: their release
-        // run replaces the seed image under the same tag, and the deploy phase hands the version
-        // over again once that run is green — see PipelinePhases.deploy. There is no registration
-        // phase between deploys any more, and its absence is what seeding qits-projects bought:
-        // every repository's public address existed before the first push — `git-repos`, forty
-        // phases above — so the train inherits a registry it does not have to be waited on to
-        // fill.
+        // For a seed-deployed application its request is a REdeployment: the release's own image
+        // replaces the seed image. Every repository's public address existed before the first
+        // push (`git-repos`, above), so the train needs no registration phase.
         phases.add(pipeline.planTrain());
         phases.add(pipeline.summary());
         // LAST, AND AFTER THE SUMMARY ON PURPOSE. The summary phase only BUILDS the account —

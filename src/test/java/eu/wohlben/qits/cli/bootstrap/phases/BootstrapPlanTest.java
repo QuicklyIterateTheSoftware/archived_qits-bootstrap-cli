@@ -337,6 +337,24 @@ class BootstrapPlanTest {
     }
 
     /**
+     * <b>qits-maintenance and qits-release are seeded, and the image every qits-release step runs
+     * in is built from two of the seed's own builds</b> (qits-4061): the seed qits-release image
+     * and ci-slot, before it. It is pushed with the step images, so after the stack is healthy.
+     */
+    @Test
+    void theReleaseServiceAndItsToolsImageAreSeeded() {
+        List<String> ids = ids(plan(Map.of()));
+
+        assertThat(ids).containsSubsequence("seed-image-maintenance-goservice", "seed-image-release",
+                "step-image-ci-slot", "step-image-release-tools", "seed-stack", "images-publish");
+        assertThat(ids).containsSubsequence("target-connected", "seed-deploy-maintenance-goservice",
+                "seed-deploy-release", "plan-train");
+        assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
+                .doesNotContain("step-image-release-tools", "seed-image-release")
+                .contains("seed-deploy-release");
+    }
+
+    /**
      * <b>The images go into the store after the seed stack is healthy and before the publishing
      * credential is handed back — in both arms.</b> The push goes through the edge, it presents
      * that credential, and qits-ci refuses a run whose step image the store cannot pin.
@@ -379,10 +397,11 @@ class BootstrapPlanTest {
             // (qits-2830); the registry's seed deploy frees 443 and the platform's names are
             // proved through the tunnel right before the runner dials them (qits-3273).
             int target = ids.indexOf("target-localhost");
-            assertThat(ids.subList(target - 1, target + 8)).containsExactly(
+            assertThat(ids.subList(target - 1, target + 10)).containsExactly(
                     "seed-deploy-gateway", "target-localhost", "host-join", "seed-deploy-artifacts-goservice",
                     "registry-tunnel", "names-ready", "target-runner", "target-connected",
-                    "plan-train");
+                    // What the train needs, after the registry and the target (qits-4061).
+                    "seed-deploy-maintenance-goservice", "seed-deploy-release", "plan-train");
             assertThat(ids.stream().filter(id -> id.startsWith("target-"))).hasSize(3);
             assertThat(ids).doesNotContain("runner-localhost", "runner-connected",
                     "workspaces-runner-localhost", "workspaces-runner-connected");
@@ -458,12 +477,14 @@ class BootstrapPlanTest {
                     "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
                     "seed-deploy-dns", "seed-deploy-mirror", "seed-deploy-githost-goservice",
                     "seed-deploy-containers", "seed-deploy-system",
-                    "seed-deploy-network-access", "seed-deploy-gateway", "seed-deploy-artifacts-goservice");
-            // Contiguous but the last: nothing builds, publishes or pushes in the middle of step
-            // two. The registry's waits for the host's join (qits-3273).
+                    "seed-deploy-network-access", "seed-deploy-gateway", "seed-deploy-artifacts-goservice",
+                    "seed-deploy-maintenance-goservice", "seed-deploy-release");
+            // Contiguous but the last three: nothing builds, publishes or pushes in the middle of
+            // step two. The registry's waits for the host's join (qits-3273); qits-maintenance's
+            // and qits-release's for the target (qits-4061).
             int first = ids.indexOf("seed-deploy-idp");
-            assertThat(ids.subList(first, first + seedDeploys.size() - 1))
-                    .isEqualTo(seedDeploys.subList(0, seedDeploys.size() - 1));
+            assertThat(ids.subList(first, first + seedDeploys.size() - 3))
+                    .isEqualTo(seedDeploys.subList(0, seedDeploys.size() - 3));
             assertThat(ids).containsSubsequence("seed-deploy-gateway", "target-localhost",
                     "host-join", "seed-deploy-artifacts-goservice");
             assertThat(ids).containsSubsequence("seed-images-publish",
@@ -911,8 +932,10 @@ class BootstrapPlanTest {
                     .isTrue();
         }
         // The brief's six, each with its one-line reason.
-        assertThat(deferred).containsKeys("stt", "docs", "observability", "maintenance-goservice",
-                "orchestrator", "landing-app");
+        assertThat(deferred).containsKeys("stt", "docs", "observability", "orchestrator",
+                "landing-app");
+        // The train needs these two, so the seed builds them (qits-4061).
+        assertThat(built).containsKeys("maintenance-goservice", "release");
         assertThat(deferred.values()).allSatisfy(reason -> assertThat(reason).isNotBlank());
         // The unused entry, with its one-line reason, and exactly it: the retired workspaces runner
         // and client left with their submodules, so the boot clones neither and lists neither.

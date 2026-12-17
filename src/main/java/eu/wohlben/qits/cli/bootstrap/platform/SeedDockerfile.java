@@ -455,6 +455,21 @@ public final class SeedDockerfile {
         return matcher.replaceAll(Matcher.quoteReplacement(matcher.group(1) + "=" + localRef));
     }
 
+    /**
+     * {@link #localBase} for a base argument declared WITHOUT a default ({@code ARG CI_SLOT_IMAGE}):
+     * the declaration gets the local reference as its default. A file that declares the argument
+     * with a default is handed to {@link #localBase}; one that does not declare it is refused.
+     */
+    public static String localBaseUnset(String dockerfile, String origin, String arg,
+                                        String localRef) {
+        Pattern bare = Pattern.compile("(?m)^(ARG[ \\t]+" + Pattern.quote(arg) + ")[ \\t]*$");
+        Matcher matcher = bare.matcher(dockerfile);
+        if (!matcher.find()) {
+            return localBase(dockerfile, origin, arg, localRef);
+        }
+        return matcher.replaceAll(Matcher.quoteReplacement(matcher.group(1) + "=" + localRef));
+    }
+
     private static final Pattern FROM_ARG = Pattern.compile("\\$\\{?([A-Za-z0-9_]+)\\}?");
 
     /**

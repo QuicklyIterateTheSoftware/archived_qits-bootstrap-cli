@@ -145,7 +145,9 @@ class BootstrapConfigTest {
         // under the registries' own literals for content, so each caller appends what it wants.
         assertThat(config.mirrorUrl()).isEqualTo("http://preprod-qits-mirror:8080");
         // Seed services are reached at fixed aliases before deployment endpoints are projected.
-        assertThat(config.ciUrl()).isEqualTo("http://preprod-qits-ci:8080/ci");
+        assertThat(config.releaseUrl()).isEqualTo("http://preprod-qits-release:8080");
+        assertThat(config.maintenanceUrl())
+                .isEqualTo("http://preprod-qits-maintenance-goservice:8080");
         // AND EVERY ADDRESS CARRIES THE TIER NOW, the platform plane's included. These four were
         // the exceptions until the platform-service concept began to be retired: the deployer, the
         // bus and the store moved to the platform plane and answered to a bare name, and the cache
@@ -299,7 +301,7 @@ class BootstrapConfigTest {
         BootstrapConfig effective = new OverridableConfig(base).platformEnv("staging");
 
         assertThat(effective.envName()).isEqualTo("staging");
-        assertThat(effective.ciUrl()).isEqualTo("http://staging-qits-ci:8080/ci");
+        assertThat(effective.releaseUrl()).isEqualTo("http://staging-qits-release:8080");
         assertThat(effective.artifactsUrl())
                 .isEqualTo("http://staging-qits-artifacts-goservice:8080/artifacts");
     }

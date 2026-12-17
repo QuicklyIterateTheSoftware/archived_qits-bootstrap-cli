@@ -265,10 +265,16 @@ public interface BootstrapConfig {
     Duration deployTimeout();
 
     /**
-     * How long to wait for a replayed release run to finish. An hour, not the half it used to be:
-     * the image publishers replay a full docker build, and one uncached workspace-image build was
-     * measured at 35 minutes — behind another replay in the queue, the old budget expired on a run
-     * that went on to succeed.
+     * How long a consumer's release request waits for qits-maintenance to know the versions its
+     * producers released earlier in the train (qits-4061).
+     */
+    @WithDefault("900")
+    Duration maintenanceTimeout();
+
+    /**
+     * How long to wait for one repository's release request to reach {@code FINALIZED}: built,
+     * tagged, deployed and merged (qits-4061). An hour: one uncached image build was measured at
+     * 35 minutes.
      */
     @WithDefault("3600")
     Duration releaseTimeout();
@@ -513,15 +519,21 @@ public interface BootstrapConfig {
     }
 
     /**
-     * qits-ci at its fixed seed alias. Deployment routes are not present until the edge projects
-     * deployment events, so the bootstrap cannot use a public route for this call.
+     * qits-release at its own alias, with no path: each call appends its own {@code /release/...}.
+     * It is private, so it stays on its alias for the whole run (qits-4061).
      */
-    default String ciUrl() {
-        return "http://" + envName() + "-qits-ci:8080/ci";
+    default String releaseUrl() {
+        return "http://" + PlatformModel.wireAlias("release", envName()) + ":8080";
+    }
+
+    /** qits-maintenance at its own alias, with no path, for the same reason as {@link #releaseUrl()}. */
+    default String maintenanceUrl() {
+        return "http://" + PlatformModel.wireAlias(PlatformModel.MAINTENANCE, envName()) + ":8080";
     }
 
     /**
-     * qits-system at its own alias, for the reason {@link #ciUrl()} gives. Every call presents the
+     * qits-system at its own alias: deployment routes are not there until the edge projects
+     * deployment events, so the bootstrap cannot use a public route. Every call presents the
      * bootstrap's own bearer (qits-1333). It is not a seed service, so it answers only once the
      * train has deployed it — which is why the {@code target-*} phases come after the train.
      */

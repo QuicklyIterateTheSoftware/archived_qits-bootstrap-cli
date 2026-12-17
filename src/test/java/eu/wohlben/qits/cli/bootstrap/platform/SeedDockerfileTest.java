@@ -660,6 +660,24 @@ class SeedDockerfileTest {
                 .hasMessageContaining("FROM ${WORKSPACE_BASE}");
     }
 
+    /**
+     * <b>A base argument with no default gets this run's build as its default</b> (qits-4061:
+     * release-tools.Dockerfile's {@code ARG CI_SLOT_IMAGE}); one with a default is rewritten like
+     * {@link SeedDockerfile#localBase}, and one that is not declared is refused.
+     */
+    @Test
+    void aBaseArgumentWithNoDefaultIsGivenThisRunsBuild() {
+        assertThat(SeedDockerfile.localBaseUnset("ARG CI_SLOT_IMAGE\nFROM ${CI_SLOT_IMAGE}\n", "rt",
+                "CI_SLOT_IMAGE", "qits/build-images/ci-slot:latest"))
+                .isEqualTo("ARG CI_SLOT_IMAGE=qits/build-images/ci-slot:latest\n"
+                        + "FROM ${CI_SLOT_IMAGE}\n");
+        assertThat(SeedDockerfile.localBaseUnset("ARG B=registry.qits.x/b:1\nFROM ${B}\n", "rt",
+                "B", "qits/b:latest")).isEqualTo("ARG B=qits/b:latest\nFROM ${B}\n");
+        assertThatThrownBy(() -> SeedDockerfile.localBaseUnset("FROM x\n", "rt", "B", "qits/b:1"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("rt declares no `ARG B=<image>`");
+    }
+
     /** A file with no default for the argument changed shape, and the rewrite says so. */
     @Test
     void aBaseArgumentThatIsGoneIsRefused() {

@@ -65,9 +65,6 @@ class BootstrapCallGuardTest {
 
     /** Public API methods no phase calls, so no request of theirs is ever made. */
     static final Map<String, String> UNCALLED_METHODS = Map.of(
-            "CiApi.finishedEventRun", "superseded by greenReleaseRunAt; called by no phase",
-            "CiApi.finishedEventRuns", "superseded by greenReleaseRunAt; called by no phase",
-            "CiApi.newestRun", "called by no phase",
             "ServiceClientsApi.source", "called by no phase, only by its unit test");
 
     /**
@@ -133,8 +130,6 @@ class BootstrapCallGuardTest {
         Map<Class<?>, Supplier<Object>> factories = new LinkedHashMap<>();
         factories.put(eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi.class,
                 () -> BootstrapContract.artifacts(base));
-        factories.put(eu.wohlben.qits.cli.bootstrap.api.CiApi.class,
-                () -> BootstrapContract.ci(base));
         factories.put(EventsApi.class, () -> new EventsApi(new Http(), base + "/events"));
         factories.put(eu.wohlben.qits.cli.bootstrap.api.GitHostApi.class,
                 () -> BootstrapContract.githost(base));
@@ -142,6 +137,10 @@ class BootstrapCallGuardTest {
         factories.put(eu.wohlben.qits.cli.bootstrap.api.PdApi.class,
                 () -> BootstrapContract.pd(base));
         factories.put(ProjectsApi.class, () -> BootstrapContract.projects(base));
+        factories.put(eu.wohlben.qits.cli.bootstrap.api.ReleaseApi.class,
+                () -> BootstrapContract.release(base));
+        factories.put(eu.wohlben.qits.cli.bootstrap.api.MaintenanceApi.class,
+                () -> BootstrapContract.maintenance(base));
         factories.put(eu.wohlben.qits.cli.bootstrap.api.ServiceClientsApi.class,
                 () -> BootstrapContract.serviceClients(base));
         factories.put(eu.wohlben.qits.cli.bootstrap.api.SystemApi.class,

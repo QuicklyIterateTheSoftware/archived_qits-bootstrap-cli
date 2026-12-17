@@ -98,7 +98,7 @@ class SeedPhasesTest {
         });
         Boot boot = networkBoot(runner);
         String self = boot.docker.selfName();
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new SeedPhases(boot).joinNetwork().action().run(ctx);
 
@@ -137,7 +137,7 @@ class SeedPhasesTest {
         });
         Boot boot = networkBoot(runner);
         String self = boot.docker.selfName();
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new SeedPhases(boot).joinNetwork().action().run(ctx);
 
@@ -167,7 +167,7 @@ class SeedPhasesTest {
         Boot boot = networkBoot(runner);
 
         assertThatThrownBy(() -> new SeedPhases(boot).joinNetwork().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("joining qits-private failed");
     }
@@ -552,7 +552,7 @@ class SeedPhasesTest {
                         : ScriptedRunner.ok());
         Boot boot = protocolBoot(runner, new CannedHttp());
 
-        assertThatThrownBy(() -> runProtocolPublish(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> runProtocolPublish(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-system-runner-protocol 2026.930.132340")
                 .hasMessageContaining("qits-system-runner-daemon")
@@ -577,7 +577,7 @@ class SeedPhasesTest {
         boot.state.srcDir = temp;
 
         assertThatThrownBy(() -> new SeedPhases(boot).seedImage("gateway").action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("qits-gateway-service has no release tag");
         assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker")
@@ -593,7 +593,7 @@ class SeedPhasesTest {
         CannedHttp http = new CannedHttp();
         Boot boot = protocolBoot(runner, http);
 
-        assertThatThrownBy(() -> runProtocolPublish(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> runProtocolPublish(boot, new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("2026.930.132340 is in the file registry");
         // And the store was not asked: no store runs in phase 1.
@@ -617,7 +617,7 @@ class SeedPhasesTest {
         });
         Boot boot = protocolBoot(runner, new CannedHttp());
 
-        runProtocolPublish(boot, new CiLogStreamTest.Recorder());
+        runProtocolPublish(boot, new Recorder());
 
         List<String> create = runner.argv.stream()
                 .filter(command -> command.size() > 1 && command.get(1).equals("create"))
@@ -659,7 +659,7 @@ class SeedPhasesTest {
 
         new SeedPhases(boot).protocolSeed(List.of("projects", "system"), "workspace-daemon",
                 "qits-workspace-daemon-protocol", "qits.workspace-daemon-protocol.version")
-                .action().run(new CiLogStreamTest.Recorder());
+                .action().run(new Recorder());
 
         String script = runner.argv.stream()
                 .filter(command -> command.size() > 1 && command.get(1).equals("create"))
@@ -768,7 +768,7 @@ class SeedPhasesTest {
         });
         Boot boot = protocolBoot(runner, new CannedHttp());
 
-        runRunnerImage(boot, new CiLogStreamTest.Recorder());
+        runRunnerImage(boot, new Recorder());
 
         List<String> create = runner.argv.stream()
                 .filter(command -> command.size() > 1 && command.get(1).equals("create"))
@@ -814,7 +814,7 @@ class SeedPhasesTest {
         ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.ok("sha256:abc"));
         Boot boot = protocolBoot(runner, new CannedHttp());
 
-        assertThatThrownBy(() -> runRunnerImage(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> runRunnerImage(boot, new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("qits/qits-system-runner:2026.930.132340 is already on this host");
         assertThat(runner.lines()).contains("docker tag qits/qits-system-runner:2026.930.132340 "
@@ -830,7 +830,7 @@ class SeedPhasesTest {
         ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.failed("no"));
         Boot boot = protocolBoot(runner, new CannedHttp());
 
-        assertThatThrownBy(() -> runRunnerImage(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> runRunnerImage(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("pins the runner at 2026.930.132340")
                 .hasMessageContaining("no such tag");
@@ -1039,7 +1039,7 @@ class SeedPhasesTest {
     void thePactsTheSeedImagesPinArePackedFromTheConsumersReleases() throws Exception {
         ScriptedRunner runner = contractRunner();
         Boot boot = contractBoot(runner);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new SeedPhases(boot).seedPacts().action().run(ctx);
 
@@ -1082,7 +1082,7 @@ class SeedPhasesTest {
         ScriptedRunner runner = contractRunner();
         Boot boot = contractBoot(runner);
 
-        new SeedPhases(boot).seedGoldenMasters().action().run(new CiLogStreamTest.Recorder());
+        new SeedPhases(boot).seedGoldenMasters().action().run(new Recorder());
 
         String script = runner.argv.stream()
                 .filter(command -> command.size() > 1 && command.get(1).equals("create"))
@@ -1169,7 +1169,7 @@ class SeedPhasesTest {
         Path repo = edgeReactor();
 
         assertThatThrownBy(() -> new SeedPhases(boot).mavenPreflight(
-                new CiLogStreamTest.Recorder(), "edge", repo))
+                new Recorder(), "edge", repo))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits/edge cannot be built: 1 of the qits coordinates")
                 .hasMessageContaining("qits-idp-golden-masters:2026.1027.165632 (test, service/pom.xml)")
@@ -1192,7 +1192,7 @@ class SeedPhasesTest {
         Boot boot = new Boot(TestConfig.from(Map.of()), new RunLog(temp.resolve("run.log")),
                 runner, new CannedHttp());
         boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new SeedPhases(boot).mavenPreflight(ctx, "edge", edgeReactor());
 
@@ -1210,7 +1210,7 @@ class SeedPhasesTest {
         Path repo = edgeReactor();
 
         assertThatThrownBy(() -> new SeedPhases(boot).mavenPreflight(
-                new CiLogStreamTest.Recorder(), "edge", repo))
+                new Recorder(), "edge", repo))
                 .hasMessageContaining("asking the qits-maven-seed volume for 2 coordinates failed")
                 .hasMessageNotContaining("cannot be built");
     }
@@ -1238,6 +1238,38 @@ class SeedPhasesTest {
      * and the git host, the workspaces service, the registry, the gateway, qits-dns and the projects
      * service Go builds (qits-3155, qits-3354, qits-3560, qits-3284, qits-3256, qits-3398).
      */
+    /** release-tools.Dockerfile as committed in qits-build-images-oci (qits-4061), cut down. */
+    private static final String RELEASE_TOOLS = """
+            ARG QITS_DOMAIN
+            ARG QITS_RELEASE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-release:2026.1211.214314
+            ARG CI_SLOT_IMAGE
+            FROM ${QITS_RELEASE_IMAGE} AS qits-release
+            FROM ${CI_SLOT_IMAGE} AS release-tools
+            COPY --from=qits-release /work/qits-release-service /usr/local/bin/qits-release-service
+            FROM release-tools
+            """;
+
+    /**
+     * <b>The release-tools image starts from this run's own builds</b> (qits-4061): the seed
+     * qits-release image and ci-slot, never a registry. A file whose bases changed shape is
+     * refused.
+     */
+    @Test
+    void theReleaseToolsImageIsBuiltFromTheSeedReleaseImageAndCiSlot() {
+        String local = SeedPhases.releaseToolsDockerfile(RELEASE_TOOLS, "rt",
+                SeedPhases.RELEASE_SEED_IMAGE, "qits/build-images/ci-slot:latest");
+
+        assertThat(local).contains("ARG QITS_RELEASE_IMAGE=qits/release:latest\n")
+                .contains("ARG CI_SLOT_IMAGE=qits/build-images/ci-slot:latest\n")
+                .doesNotContain("registry.qits.");
+        assertThatThrownBy(() -> SeedPhases.releaseToolsDockerfile(
+                "FROM registry.qits.x/qits/qits-release:1\n", "rt", SeedPhases.RELEASE_SEED_IMAGE,
+                "qits/build-images/ci-slot:latest"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("QITS_RELEASE_IMAGE");
+        assertThat(SeedPhases.RELEASE_TOOLS_IMAGE).isEqualTo("qits/build-images/release-tools");
+    }
+
     @Test
     void theMavenSeedImagesAreTheCoreLessTheDatabaseAndTheGoBuilds() {
         assertThat(SeedPhases.mavenSeedImages()).containsExactlyElementsOf(
@@ -1249,7 +1281,9 @@ class SeedPhasesTest {
                         .filter(name -> !name.equals(PlatformModel.CERTIFICATES))
                         .filter(name -> !name.equals(PlatformModel.PROJECTS))
                         .filter(name -> !name.equals("gateway"))
-                        .filter(name -> !name.equals("dns")).toList());
+                        .filter(name -> !name.equals("dns"))
+                        .filter(name -> !name.equals(PlatformModel.MAINTENANCE))
+                        .filter(name -> !name.equals(PlatformModel.RELEASE)).toList());
     }
 
     /**
@@ -1731,7 +1765,7 @@ class SeedPhasesTest {
                 .doesNotContain("TLS_PORT");
         // A second pass has nothing left to give.
         assertThatThrownBy(() -> new SeedPhases(boot).registryTlsHandoff().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("holds no 443 (PUBLIC_HTTP)");
     }
@@ -1748,7 +1782,7 @@ class SeedPhasesTest {
             boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
 
             assertThatThrownBy(() -> new SeedPhases(boot).registryTlsHandoff().action()
-                    .run(new CiLogStreamTest.Recorder()))
+                    .run(new Recorder()))
                     .isInstanceOf(PhaseSkipped.class);
             assertThat(runner.argv).noneMatch(command -> command.contains("rm")
                     || command.contains("run"));
@@ -2028,7 +2062,7 @@ class SeedPhasesTest {
         Boot boot = new Boot(TestConfig.from(Map.of("QITS_DOMAIN", "wohlben.eu")),
                 new RunLog(temp.resolve("run.log")), runner);
 
-        new SeedPhases(boot).seedTlsVolume().action().run(new CiLogStreamTest.Recorder());
+        new SeedPhases(boot).seedTlsVolume().action().run(new Recorder());
 
         assertThat(SeedPhases.SEED_TLS_SCRIPT).contains("chown 1001:0 /tls");
         assertThat(runner.argv).anySatisfy(command -> assertThat(command)
@@ -2072,7 +2106,7 @@ class SeedPhasesTest {
         SeedPhases seed = new SeedPhases(boot);
 
         for (var phase : List.of(seed.bootstrapIngressPrepare(), seed.bootstrapIngressStart())) {
-            assertThatThrownBy(() -> phase.action().run(new CiLogStreamTest.Recorder()))
+            assertThatThrownBy(() -> phase.action().run(new Recorder()))
                     .as(phase.id())
                     .isInstanceOf(PhaseSkipped.class)
                     .hasMessageContaining("prod-qits-artifacts-goservice is live");

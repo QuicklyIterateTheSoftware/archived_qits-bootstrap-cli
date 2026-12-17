@@ -105,7 +105,7 @@ class PublishCredentialLifetimeTest {
     void withTheGateOffTheCredentialIsStillCommissionedAndPresented() {
         FakeIdp idp = new FakeIdp();
         Boot boot = dialling(idp, Map.of("QITS_MACHINE_AUTH", "0"));
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         assertThat(boot.publishAuthorization(ctx)).isEqualTo("Bearer minted");
         assertThat(boot.publishPair(ctx).clientId())
@@ -125,11 +125,11 @@ class PublishCredentialLifetimeTest {
             Boot boot = dialling(idp, Map.of("QITS_MACHINE_AUTH", gate));
             boot.state.bootstrapSecret = null;
 
-            assertThatThrownBy(() -> boot.publishAuthorization(new CiLogStreamTest.Recorder()))
+            assertThatThrownBy(() -> boot.publishAuthorization(new Recorder()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("no publishing credential")
                     .hasMessageContaining("never publishes without one");
-            assertThatThrownBy(() -> boot.publishPair(new CiLogStreamTest.Recorder()))
+            assertThatThrownBy(() -> boot.publishPair(new Recorder()))
                     .isInstanceOf(IllegalStateException.class);
             assertThat(idp.commissioned).isZero();
         }
@@ -143,7 +143,7 @@ class PublishCredentialLifetimeTest {
             idp.healthy = false;
             Boot boot = dialling(idp, Map.of("QITS_MACHINE_AUTH", gate));
 
-            assertThatThrownBy(() -> boot.publishAuthorization(new CiLogStreamTest.Recorder()))
+            assertThatThrownBy(() -> boot.publishAuthorization(new Recorder()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("is not answering")
                     .hasMessageContaining("never publishes without one");
@@ -158,7 +158,7 @@ class PublishCredentialLifetimeTest {
         idp.commission = 403;
         Boot boot = dialling(idp, Map.of());
 
-        assertThatThrownBy(() -> boot.publishAuthorization(new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> boot.publishAuthorization(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("commissioned no publishing credential");
     }

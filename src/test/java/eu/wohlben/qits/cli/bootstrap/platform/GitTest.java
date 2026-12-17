@@ -90,6 +90,42 @@ class GitTest {
         assertThat(clone.resolve("webui/index.html")).hasContent("fe");
     }
 
+    /**
+     * <b>The bootstrap branch's commit</b> (qits-4061): one commit on main that adds BOOTSTRAP.md
+     * and nothing else, written without touching the working tree or the index, and the same
+     * commit on every run.
+     */
+    @Test
+    void theBootstrapCommitAddsOneFileOnMainAndIsTheSameEveryRun(@TempDir Path temp)
+            throws Exception {
+        Path repo = temp.resolve("repo");
+        git(temp, "init", "-q", "-b", "main", repo.toString());
+        Files.createDirectories(repo.resolve(".config/qits"));
+        Files.writeString(repo.resolve(".config/qits/release.yml"), "release: {}\n");
+        Files.writeString(repo.resolve("pom.xml"), "<project/>\n");
+        git(repo, "add", ".");
+        git(repo, "commit", "-qm", "main");
+        String main = run(List.of("git", "-C", repo.toString(), "rev-parse", "HEAD")).out.strip();
+        Git git = new Git(new eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner(
+                new eu.wohlben.qits.cli.bootstrap.proc.RunLog(temp.resolve("run.log"))));
+
+        String commit = git.commitAddingFile(repo, main, "BOOTSTRAP.md", "released\n", "boot\n");
+
+        assertThat(commit).matches("[0-9a-f]{40}");
+        assertThat(git.commitAddingFile(repo, main, "BOOTSTRAP.md", "released\n", "boot\n"))
+                .isEqualTo(commit);
+        assertThat(run(List.of("git", "-C", repo.toString(), "rev-parse", commit + "^")).out
+                .strip()).isEqualTo(main);
+        assertThat(run(List.of("git", "-C", repo.toString(), "diff-tree", "--no-commit-id",
+                "--name-status", "-r", main, commit)).out.strip()).isEqualTo("A\tBOOTSTRAP.md");
+        assertThat(run(List.of("git", "-C", repo.toString(), "show", commit + ":BOOTSTRAP.md"))
+                .out).isEqualTo("released\n");
+        // The checkout is as it was: main checked out, nothing staged, no new file.
+        assertThat(run(List.of("git", "-C", repo.toString(), "status", "--porcelain")).out)
+                .isEmpty();
+        assertThat(repo.resolve("BOOTSTRAP.md")).doesNotExist();
+    }
+
     private record Result(int exitCode, String out) {}
 
     /**

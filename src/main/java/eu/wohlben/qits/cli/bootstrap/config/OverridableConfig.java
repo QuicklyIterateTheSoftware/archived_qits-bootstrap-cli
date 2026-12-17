@@ -192,6 +192,11 @@ public class OverridableConfig implements BootstrapConfig {
     }
 
     @Override
+    public Duration maintenanceTimeout() {
+        return base.maintenanceTimeout();
+    }
+
+    @Override
     public Duration healthTimeout() {
         return base.healthTimeout();
     }

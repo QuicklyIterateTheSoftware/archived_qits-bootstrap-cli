@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * qits-543): {@code qits:system} opens every service door — the greenlight included since
  * qits-1333 — and no service sends the forwarded {@code X-Qits-User}/{@code X-Qits-Roles} pair, so
  * there is no pair here beside the bearer and none as a fallback when there is no bearer to present:
- * the call then fails closed, as {@link CiApi}'s do.
+ * the call then fails closed, as {@link ReleaseApi}'s do.
  * <p>
  * <b>At the service's own alias, for the whole run</b>, because qits-system is
  * {@code exposure: private} (qits-2811): the deployer puts it on {@code qits-private} and nowhere

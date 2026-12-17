@@ -98,6 +98,9 @@ public final class PlatformModel {
      */
     public static final String MAINTENANCE = "maintenance-goservice";
 
+    /** qits-release, the release flow the train opens its requests at (qits-4061). */
+    public static final String RELEASE = "release";
+
     /**
      * <b>The projects service's model name: {@code projects-goservice}</b> (qits-3398). It is
      * qits-projects-goservice, the Go service that replaced the retired Java
@@ -221,25 +224,31 @@ public final class PlatformModel {
      * <p>
      * <b>The registry is the Go service since qits-3560</b> ({@link #ARTIFACTS}): it holds the
      * seed's 443 and every publish of the boot goes to it. The Java qits-artifacts left the seed.
+     * <p>
+     * <b>qits-maintenance and qits-release joined on 2026-12-17 (qits-4061)</b>: the train opens
+     * one qits-release request per repository, and a consumer's request waits until
+     * qits-maintenance knows what its producers released. Both have no block in the seed STACK.
      */
     public static final List<String> CORE = List.of(
             "mirror", ARTIFACTS, GITHOST, PROJECTS,
             "containers", "deployments", "idp", CERTIFICATES, EVENTS, "system",
-            WORKSPACES, "network-access", "gateway", "dns", "oci-postgresql");
+            WORKSPACES, "network-access", "gateway", "dns", MAINTENANCE, RELEASE,
+            "oci-postgresql");
 
     /**
      * <b>The {@link #CORE} entries with no block in the generated seed STACK</b>: built here and
      * seed-deployed, but never hand-started, because nothing in the compose window dials them. The
      * deployer creates each fresh at its {@code seed-deploy-} phase. qits-certificates was the first
      * (qits-2524, qits-2645), qits-network-access the second (qits-2830), qits-gateway the third
-     * (qits-3284), qits-dns the fourth (qits-3256); see {@link #CORE}.
+     * (qits-3284), qits-dns the fourth (qits-3256), qits-maintenance and qits-release the fifth and
+     * sixth (qits-4061); see {@link #CORE}.
      * <p>
      * <b>A member with no release yet is passed by</b>: its seed image is not built
      * ({@code SeedPhases.seedImage}), and its seed deploy has no version to hand over. Nothing else
      * reads its image, and a repository that has never released may hold no Dockerfile at all.
      */
     public static final java.util.Set<String> SEED_DEPLOY_ONLY =
-            java.util.Set.of("network-access", "gateway", "dns");
+            java.util.Set.of("network-access", "gateway", "dns", MAINTENANCE, RELEASE);
 
     /**
      * <b>THE REPOSITORIES PHASE 1 DOES NOT BUILD BECAUSE NOTHING THE BOOT BRINGS UP CALLS THEM
@@ -265,15 +274,13 @@ public final class PlatformModel {
             "docs", "the documentation reader — nothing the boot brings up reads it",
             // Telemetry's sink: every service runs without it; its address only collects.
             "observability", "the telemetry sink — every service runs without it",
-            // A scheduled caller of five peers; nothing calls it, so nothing waits on it (qits-4039).
-            MAINTENANCE, "the bump scanner — a scheduled caller nothing waits on",
             // Technical processes (the deletion run); a caller of four peers nothing calls.
             "orchestrator", "technical processes — a scheduled caller nothing waits on",
             // The apex browser app; no service depends on it. Its PACTS are packed in phase 1.
             "landing-app", "the apex browser app — no service depends on it (its pacts are packed)",
             // The boot-order library (qits-3): its jar reaches the store by its release replay.
             "bootstrap-javalib",
-            "the boot-order library — only qits-maintenance (itself deferred) and this CLI link it",
+            "the boot-order library — only this CLI links it",
             // The outbound gateway (qits-3320, qits-3709): the train deploys it. Until then the bootstrap
             // writes the two records it needs (dns-records) and the seed qits-certificates orders
             // at Hetzner directly.
@@ -285,10 +292,7 @@ public final class PlatformModel {
             "agents", "the agent roster service — nothing the boot brings up calls it",
             // The process inside a long-running agent (qits-3320): only qits-agents-service pins its
             // protocol jar, and that service is deferred too.
-            "agents-daemon", "the agent's in-container daemon — only qits-agents-service (deferred) pins its protocol",
-            // The Go release flow (qits-3493): the train deploys it, and nothing the boot brings up
-            // before the train calls it.
-            "release", "the Go release flow — the train deploys it; nothing the boot brings up calls it");
+            "agents-daemon", "the agent's in-container daemon — only qits-agents-service (deferred) pins its protocol");
 
     /**
      * <b>THE REPOSITORIES THE MODEL CLONES THAT ARE NOT DEFERRED WORK AT ALL, each with the
@@ -347,10 +351,22 @@ public final class PlatformModel {
      * projects off the bus and holds an idp client. Until it has read the log to the head once, it
      * answers every name in the zone SERVFAIL; so moving it earlier would not let the services
      * before it resolve sooner.
+     * <p>
+     * <b>qits-maintenance and qits-release</b> (qits-4061) are listed here for their seed images
+     * and records, but deployed apart: see {@link #SEED_DEPLOYED_FOR_THE_TRAIN}.
      */
     public static final List<String> SEED_DEPLOYED = List.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns", "mirror",
-            GITHOST, "containers", "system", "network-access", "gateway", ARTIFACTS);
+            GITHOST, "containers", "system", "network-access", "gateway", MAINTENANCE, RELEASE,
+            ARTIFACTS);
+
+    /**
+     * <b>The seed deploys the train needs, after this host's target is connected</b> (qits-4061).
+     * The train releases through qits-release, which runs its steps on a target, and waits on
+     * qits-maintenance, which reads the registry. So both go live after the registry's seed deploy
+     * and the target, just before the train.
+     */
+    public static final List<String> SEED_DEPLOYED_FOR_THE_TRAIN = List.of(MAINTENANCE, RELEASE);
 
     /**
      * <b>The seed deploy that waits for {@code host-join}</b> (qits-3273). The seed registry
@@ -558,7 +574,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> GO_SEED_IMAGES =
             java.util.Set.of(GITHOST, WORKSPACES, ARTIFACTS, EVENTS, CERTIFICATES, PROJECTS,
-                    "gateway", "dns");
+                    "gateway", "dns", MAINTENANCE, RELEASE);
 
     /** Whether this seed image is built with Go — see {@link #GO_SEED_IMAGES}. */
     public static boolean goSeedImage(String name) {
@@ -898,7 +914,7 @@ public final class PlatformModel {
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "mirror", ARTIFACTS,
             GITHOST, "containers", "system", "deployments", "network-access", "gateway",
-            "dns");
+            "dns", MAINTENANCE, RELEASE);
 
     /** Whether the application named is {@code exposure: private} — see {@link #PRIVATE_EXPOSURE}. */
     public static boolean privateExposure(String name) {

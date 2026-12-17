@@ -3,12 +3,13 @@ package eu.wohlben.qits.cli.bootstrap.phases;
 import eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi;
 import eu.wohlben.qits.cli.bootstrap.api.BootstrapPublishCredential;
 import eu.wohlben.qits.cli.bootstrap.api.PdApi;
-import eu.wohlben.qits.cli.bootstrap.api.CiApi;
 import eu.wohlben.qits.cli.bootstrap.api.EdgeAddresses;
 import eu.wohlben.qits.cli.bootstrap.api.GitHostApi;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
 import eu.wohlben.qits.cli.bootstrap.api.IdpApi;
+import eu.wohlben.qits.cli.bootstrap.api.MaintenanceApi;
 import eu.wohlben.qits.cli.bootstrap.api.ProjectsApi;
+import eu.wohlben.qits.cli.bootstrap.api.ReleaseApi;
 import eu.wohlben.qits.cli.bootstrap.api.SystemApi;
 import eu.wohlben.qits.cli.bootstrap.config.BootstrapConfig;
 import eu.wohlben.qits.cli.bootstrap.config.DomainName;
@@ -61,7 +62,8 @@ public class Boot {
      * understands ({@link PlatformModel#EDGE_APPS}); the others are their applications' own
      * {@link PlatformModel#browserLabel}.
      */
-    public static final String CI_LABEL = "ci";
+    public static final String RELEASE_LABEL = "release";
+    public static final String MAINTENANCE_LABEL = "maintenance";
     public static final String DEPLOYMENTS_LABEL = "deployments";
     public static final String PROJECTS_LABEL = "projects";
     public static final String IDP_LABEL = "idp";
@@ -88,7 +90,10 @@ public class Boot {
     public final ArtifactsApi artifacts;
     /** The git host, a service of its own since the byte-plane split. */
     public final GitHostApi githost;
-    public final CiApi ci;
+    /** qits-release: the train opens one release request per repository (qits-4061). */
+    public final ReleaseApi release;
+    /** qits-maintenance: what a consumer's request waits on before it opens. */
+    public final MaintenanceApi maintenance;
     /** qits-system's targets doors, for this host's target. */
     public final SystemApi system;
     public final PdApi pd;
@@ -163,8 +168,10 @@ public class Boot {
                 this::storeReadAuthorization);
         this.githost = new GitHostApi(http, config.gitHostUrl(), config.gitHostApiUrl(),
                 this::githostToken);
-        this.ci = new CiApi(http, addresses.route(CI_LABEL, config.ciUrl()),
+        this.release = new ReleaseApi(http, addresses.route(RELEASE_LABEL, config.releaseUrl()),
                 this::bootstrapToken);
+        this.maintenance = new MaintenanceApi(http,
+                addresses.route(MAINTENANCE_LABEL, config.maintenanceUrl()), this::bootstrapToken);
         this.system = new SystemApi(http, config.systemUrl(), this::bootstrapToken);
         this.pd = new PdApi(http,
                 addresses.route(DEPLOYMENTS_LABEL, config.platformDeploymentsUrl()),
@@ -436,7 +443,7 @@ public class Boot {
 
     /**
      * <b>The bootstrap's own machine token</b>, for every call this run makes into the platform by
-     * hand — {@link CiApi}, {@link PdApi} and {@link ProjectsApi} all read it through this
+     * hand — {@link ReleaseApi}, {@link PdApi} and {@link ProjectsApi} all read it through this
      * reference, and present nothing else. Owner ruling 2026-10-18: a service calling another
      * sends ONLY its own bearer, never a forwarded-identity pair beside it and never a pair as a
      * fallback when there is none to present — so this never answers null. A caller that cannot be

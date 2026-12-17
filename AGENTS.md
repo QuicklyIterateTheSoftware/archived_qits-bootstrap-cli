@@ -42,7 +42,7 @@ That changes what care means here:
 
 - **The operational knowledge is in these comments and nowhere else** — ordering constraints, the
   409/PATCH reconcile, the release each deployable is restored to, the wire aliases the seed
-  services are named after, the mirror-prefix rewrite, the release replays, the lost-event
+  services are named after, the mirror-prefix rewrite, the release requests, the lost-event
   self-heal, the machine-token minting. They were ported from the script on purpose, and the script
   is no longer there to check them against. Do not thin them out.
 - **A behaviour change is a change to the only bring-up path there is.** Prove it with a real
@@ -81,34 +81,22 @@ forced. Add to that list rather than deviating quietly.
 - **Every phase is visible and every wait is observable.** A phase that polls something remote must
   go through `Waiter.await`, which prints what is being polled, what was last seen, the elapsed
   time and the deadline. A silent wait is a bug in this repository, whatever it is waiting for.
-  A wait on a ci build says more than that: `CiLogStream` relays the run's own output under a
-  `  ci| ` prefix, so a stalled build looks different from a slow one. qits-ci serves no SSE and no
-  websocket for run logs — following along is polling `GET /ci/api/runs/{runId}`, which answers with
-  each step's output whole and bounded, so the relay subtracts by overlap rather than by length. It
-  is a courtesy and never a dependency: reads that stop answering turn it off with one line.
+  A wait on a release request prints the request's state and queue reason on each poll.
   The deploy half of the same wait talks too: `DeployLogStream` relays the deployer's log lines
   about the application being waited for under a `  pd| ` prefix, read from `docker logs
   --timestamps` because what it wants is the deployer's own account of one application — a log line,
   not an event — while the docker socket is always there. Same courtesy rule: a read that fails
   relays nothing and fails nothing.
-- **A green run with no deployment row is WAITED OUT, never handed over — with one exception that
-  is not impatience.** A green release run announces one `SoftwareRelease` per published artifact
-  and the deployer's subscriber is durable, so a frame offered mid-cutover is owed and its own sweep
-  catches up. The EXCEPTION is a version running as a SEED image (see the four-steps bullet below):
-  the deployer already holds the seed deploy's request for it, so the run's `SoftwareRelease` is not
-  newer and deploys nothing, and the deploy phase hands the same version to `POST
-  /deployments/api/events/software-released` once, the moment the run is green. Never before the run
-  is green, never twice, never for an application not recorded as seed-deployed.
-  `/events/build-succeeded` is gone from the deployer and 404s; nothing here may go looking for a
-  sha-addressed intake again.
-  **The PUSH half of that rule is retired, and its retirement is the byte-plane split's dividend.**
-  qits-githost writes `SCMPublishCommit` to the eventstream outbox inside the push's own
-  transaction and qits-ci consumes it durably, so a ci that was down, restarting or mid-cutover
-  reads the push back. `POST /ci/api/events/post-receive` is gone from that service; a pushed sha
-  with no run is now a consumer catching up, and the wait says so in one line rather than
-  re-announcing into nothing.
+- **The train releases through qits-release and nothing else** (qits-4061, owner decision
+  2026-12-17). Per repository, in `BootOrder`'s order: push main, push `bootstrap/<main sha>` (one
+  commit on main adding `BOOTSTRAP.md`, made by `Git.commitAddingFile` with main's date so a rerun
+  makes the same commit), wait for qits-maintenance to list what the producers released earlier in
+  the train (a consumer only), open the request and wait for `FINALIZED`. A request that needs a
+  person stops the boot with its own words (`PipelinePhases.requestVerdict`); never work around one.
+  The consumer's owed pin bump is qits-maintenance's to join to the open request (qits-4064), not
+  this program's. Older pinned versions are not rebuilt.
 - **After `edge-ready`, the bearer-only APIs go through the edge, latched** (qits-1430, epic
-  qits-428). `EdgeAddresses` (`Boot.addresses`) is the one resolver: qits-ci, qits-projects, the idp
+  qits-428). `EdgeAddresses` (`Boot.addresses`) is the one resolver: qits-release, qits-projects, the idp
   and qits-artifacts are dialled at their aliases during the bootstrap and at
   `https://<label>.qits.<domain>` once `edge-ready` has proved that name, never back — but only a
   label whose application is PUBLIC moves (`PlatformModel.publicLabel`, qits-2811): today all four
@@ -345,8 +333,9 @@ forced. Add to that list rather than deviating quietly.
   seed build resolves a pinned `qits-<app>-golden-masters` module from the provider's
   `golden-masters/` at that release, packed the way the CLI's contract packager publishes it. (3) `edge-ready`, then this host's target, with the
   host joined to the private network between its declaration and its runner (`host-join`, see the
-  bullet below). (4) Only then the first build: the release replays, then
-  the train, in which the seed-deployed applications are deployed AGAIN from their release run's
+  bullet below). qits-maintenance and qits-release are seed-deployed after the target, because
+  the train needs both. (4) Only then the train: one qits-release request per publisher, then per
+  deployable, in which the seed-deployed applications are deployed AGAIN from their release's
   image. Three things hold it together and none may be quietly undone. **The version is the real
   tag**, never a stand-in: the deployer reads `deployments.yml` at it, and a
   missing tag deploys the defaults. **`SEED_DEPLOYED_<APP>` in `.qits-bootstrap.env` is written
@@ -408,15 +397,12 @@ forced. Add to that list rather than deviating quietly.
   rows again. The seed pullers no longer get a config volume at all: the deployer, the
   orchestrator and qits-system each write their own `config.json` under `/tmp/qits-docker` from
   their `QITS_RESOURCE_IDP_CLIENT_ID`/`_SECRET` pair at boot (qits-2266).
-- **A DEPLOYMENT IS A RELEASE, and there is no ref that deploys.** qits-projects tags a release
-  through qits-githost's primitives and publishes `SCMRelease`; the `release:` phase of the
-  repository's own `.config/qits/release.yml` — which qits-ci composes into a trigger document
-  selecting that event — builds that tag and publishes `qits/<app>:<version>`; qits-ci announces
-  `SoftwareRelease`; qits-deployments enters a deployment request and pulls that image into the one
-  designated platform environment. So this program seeds NO `environment/*` ref, derives none, and
+- **A DEPLOYMENT IS A RELEASE, and there is no ref that deploys.** qits-release builds a release
+  request, tags it, publishes `qits/<app>:<version>` and announces `SoftwareRelease`;
+  qits-deployments enters a deployment request and pulls that image into the one designated
+  platform environment. So this program seeds NO `environment/*` ref, derives none, and
   spells none in a generated file — the deployer's environments have no branch column to hold one.
-  What a bring-up does instead is restore two SCM facts per deployable (main, and the newest release
-  tag) and then say the one word that starts the release build. `environment-branch-retirement.md`
+  What a bring-up does instead is open one ordinary release request per repository. `environment-branch-retirement.md`
   is the hand procedure for a platform that still carries the old refs.
 - **One binary, two halves, ONE configuration contract.** Outside a container the binary launches
   itself inside one; inside it, it runs the phases. The host half reads the same `BootstrapConfig`
@@ -531,7 +517,7 @@ forced. Add to that list rather than deviating quietly.
   `PlatformModel.READ_ONLY_REPOS` (`RunState.platformRepos`, what `sources` clones), and what each
   repository is comes from its own declarations through `qits-bootstrap-graph`: a repository with
   a `deployments.yml` is deployed (less the database the seed holds), every other one is pushed,
-  and a pushed one another repository pins at a release version is replayed. `Boot.estate()`
+  and a pushed one another repository pins at a release version gets a release request. `Boot.estate()`
   derives that once per run (`Estate`, `BootOrder`); the `plan-train` phase turns it into one
   `push-`, `release-` and `deploy-` phase each, deploys ordered by the RUNTIME edges and
   `CutoverRules` — the one place a cutover reason no declaration carries is written down. A new
@@ -559,7 +545,7 @@ forced. Add to that list rather than deviating quietly.
   the phase) — the install line's container contract, plus the three shared volumes of this
   host (`QITS_SYSTEM_RUNNER_CREDENTIAL_VOLUME=qits_shared_dot_claude`, `_M2_VOLUME`,
   `_PNPM_VOLUME`) — and the runner rolls itself over from then on. It runs before the first release
-  replay, so qits-system is a seed service. It stays as the platform's own target; nothing
+  request, so qits-system is a seed service. It stays as the platform's own target; nothing
   decommissions it. Do not give it a settings row, a deployments.yml or a stack service: a
   deployer replacing the container would race the runner's own rollover. It replaced the CI runner
   (`runner-localhost`, `qits/qits-ci-runner`) and the workspaces runner.
@@ -718,7 +704,7 @@ forced. Add to that list rather than deviating quietly.
   `  ev| `, and the browser view puts beside the step output. Two reasons it is a poll and not the
   bus's socket: a subscriber is a durable consumer with a name, and this run is a spectator that
   comes and goes; and the service is one the boot DEPLOYS and redeploys, so there is nothing to
-  stay connected to. Its rules are `CiLogStream`'s courtesy rule taken further — a read that does
+  stay connected to. Its rules are `DeployLogStream`'s courtesy rule taken further — a read that does
   not answer says nothing and changes nothing, arriving and going away are both silent, and the
   feed starts at the HEAD of the log because a reseeded platform's history is not this run's.
   It must never be given a way to fail or slow a phase.

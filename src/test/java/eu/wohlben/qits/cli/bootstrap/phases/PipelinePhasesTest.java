@@ -1,6 +1,5 @@
 package eu.wohlben.qits.cli.bootstrap.phases;
 
-import eu.wohlben.qits.cli.bootstrap.api.CiApi;
 import eu.wohlben.qits.cli.bootstrap.api.HetznerZone;
 import eu.wohlben.qits.cli.bootstrap.api.Json;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
@@ -161,149 +160,189 @@ class PipelinePhasesTest {
         assertThat(PipelinePhases.deploymentVerdict("", "", "")).isNull();
     }
 
-    // --- what a ci run says ------------------------------------------------------------------------
+    // --- the train's release requests (qits-4061) ---------------------------------------------
 
-    /**
-     * The three red words. A word missing here reads as "still running", so the wait sits on a
-     * finished run until its timeout — which is what {@code TIMED_OUT} did before it was added.
-     */
-    @Test
-    void everyRedRunWordEndsTheWait() {
-        assertThat(PipelinePhases.isRedRunStatus("FAILED")).isTrue();
-        assertThat(PipelinePhases.isRedRunStatus("CONFIG_ERROR")).isTrue();
-        assertThat(PipelinePhases.isRedRunStatus("TIMED_OUT")).isTrue();
+    private static com.fasterxml.jackson.databind.JsonNode json(String body) {
+        return eu.wohlben.qits.cli.bootstrap.api.Json.parse(body);
     }
 
-    /** Green and unfinished runs keep the wait going. */
+    /** FINALIZED is done, and the version is what later consumers wait for. */
     @Test
-    void aGreenOrUnfinishedRunIsNotRed() {
-        assertThat(PipelinePhases.isRedRunStatus("SUCCESS")).isFalse();
-        assertThat(PipelinePhases.isRedRunStatus("RUNNING")).isFalse();
-        assertThat(PipelinePhases.isRedRunStatus("")).isFalse();
+    void aFinalizedRequestIsDoneWithItsVersion() {
+        PipelinePhases.RequestVerdict verdict = PipelinePhases.requestVerdict(json(
+                "{\"qualifiedId\":\"qits-rr-1\",\"state\":\"FINALIZED\",\"version\":\"2026.1217.1\","
+                        + "\"approvalRequired\":true,\"approvalState\":\"APPROVED\"}"));
+
+        assertThat(verdict.version()).isEqualTo("2026.1217.1");
+        assertThat(verdict.stop()).isNull();
     }
 
-    // --- the release the bring-up announces ------------------------------------------------------
-
-    private static final String PROJECT = PlatformModel.PROJECT;
-    private static final String STORAGE_ID = "0045af99-5245-49e7-9260-aba22ddcdb83";
-
-    /**
-     * <b>The payload, whole, in the shape qits-workspaces really publishes</b> — read out of the
-     * live event store on 2026-09-05 and pinned here, because it is the one announcement this
-     * program makes that another service's committed file has to select and another service's run
-     * row is built from. Keys alphabetical, which is what the bus's canonical JSON stores.
-     */
+    /** Every state that waits for a person stops the boot with the request's own words. */
     @Test
-    void theAnnouncedReleaseIsTheEventQitsWorkspacesPublishes() {
-        assertThat(PipelinePhases.releaseEvent(PROJECT, STORAGE_ID, "qits-qits",
-                "2026.905.141334", "3b095a54dcd21f8dee0993e0b1a4db03b9b13b8b"))
-                .isEqualTo("{\"name\":\"SCMRelease\",\"payload\":{"
-                        + "\"branch\":\"2026.905.141334\","
-                        + "\"commitSha\":\"3b095a54dcd21f8dee0993e0b1a4db03b9b13b8b\","
-                        + "\"projectId\":\"qits\","
-                        + "\"repository\":\"" + STORAGE_ID + "\","
-                        + "\"repositoryName\":\"qits-qits\","
-                        + "\"version\":\"2026.905.141334\"}}");
+    void aRequestThatNeedsAPersonStopsWithItsOwnWords() {
+        for (String state : List.of("REJECTED", "CONFLICTED", "SOURCE_MISSING", "WITHDRAWN",
+                "OBSOLETE")) {
+            PipelinePhases.RequestVerdict verdict = PipelinePhases.requestVerdict(json(
+                    "{\"qualifiedId\":\"qits-rr-2\",\"state\":\"" + state + "\","
+                            + "\"detail\":\"the build failed in qa\"}"));
+            assertThat(verdict.stop()).as(state)
+                    .isEqualTo("qits-rr-2 is " + state + ": the build failed in qa.");
+            assertThat(verdict.version()).isNull();
+        }
     }
 
-    /**
-     * <b>The project travels by its SLUG</b> (qits-3213), as the real SCMRelease and qits-ci's
-     * events beside it have since epic qits-2909, and the replay names exactly the slug it is given.
-     */
+    /** FAILED says whether qits-release tries again by itself. */
     @Test
-    void theProjectIsNamedByItsSlug() {
-        String event = PipelinePhases.releaseEvent(PlatformModel.PROJECT, STORAGE_ID,
-                "qits-qits", "2026.1205.90000", "abc123");
-
-        assertThat(event).contains("\"projectId\":\"qits\"")
-                .doesNotContainPattern("\"projectId\":\"[0-9a-f]{8}-");
+    void aFailedRequestSaysWhetherItIsRetried() {
+        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\",\"state\":\"FAILED\","
+                + "\"detail\":\"tag refused\",\"retryable\":true}")).stop())
+                .startsWith("r is FAILED: tag refused.").contains("tries the release again");
+        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\",\"state\":\"FAILED\","
+                + "\"retryable\":false}")).stop())
+                .startsWith("r is FAILED.").contains("not retried by itself");
     }
 
-    /**
-     * <b>{@code repository} is the STORAGE UUID and {@code repositoryName} the name, exactly as a
-     * real event spells them.</b> Selection is unaffected — qits-ci aliases a condition on
-     * {@code repository} onto the name field whenever the payload carries one, which is what lets
-     * the release document's {@code repository: {exact: qits-…}} match — the line qits-ci composes
-     * for itself out of {@code .config/qits/release.yml}, and that a hand-written
-     * {@code ci-event-release.yml} used to carry. What
-     * the UUID buys is the platform pass: {@code evaluatePlatform} looks the field up among its
-     * candidates by name first and by id second, and in the seed window that catalogue is the git
-     * host's listing, which answers ids and no names.
-     */
+    /** A failed deploy leaves the request RELEASED and retryable: that is a stop too. */
     @Test
-    void theRepositoryFieldIsTheStorageIdAndTheNameTravelsBesideIt() {
-        String event = PipelinePhases.releaseEvent(PROJECT, STORAGE_ID,
-                PlatformModel.repo("eventstream"), "2026.905.25646", "abc123");
-
-        assertThat(event).contains("\"repository\":\"" + STORAGE_ID + "\"")
-                .contains("\"repositoryName\":\"qits-eventstream-javalib\"");
+    void aReleasedRequestWhoseDeployFailedStops() {
+        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\",\"state\":\"RELEASED\","
+                + "\"detail\":\"deployment FAILED\",\"retryable\":true}")).stop())
+                .contains("deploy failed: deployment FAILED").contains("DEPLOY rerun");
+        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\","
+                + "\"state\":\"RELEASED\",\"deployHold\":true,\"deployHoldBy\":\"ada\","
+                + "\"deployHoldReason\":\"qits-12\"}")).stop())
+                .isEqualTo("r's deploy is held by ada: qits-12");
     }
 
-    /**
-     * <b>{@code branch} is the TAG.</b> A real event names the release request's backing branch,
-     * and that branch is deleted in the same operation that creates the tag — so a replay naming it
-     * would name a ref that no longer exists. A tag is a ref, {@code clone --branch} resolves one,
-     * and every release recipe that declares {@code checkout:} points its branch at {@code version}
-     * anyway.
-     */
+    /** An approval wait stops the boot and names each requirement that is not satisfied. */
     @Test
-    void theBranchIsTheTagBecauseTheBackingBranchIsGone() {
-        String event = PipelinePhases.releaseEvent(PROJECT, STORAGE_ID, "qits-stt-service",
-                "2026.901.90000", "def456");
+    void anApprovalWaitStopsNamingTheRequirement() {
+        PipelinePhases.RequestVerdict verdict = PipelinePhases.requestVerdict(json("""
+                {"qualifiedId":"qits-rr-3","state":"FOLDED","approvalRequired":true,
+                 "approvalState":"WAITING","approvalRequirements":[
+                   {"id":"pact-change","reason":"a pact changed","detail":["pacts/a.json"],
+                    "satisfied":false},
+                   {"id":"owner","reason":"done","detail":[],"satisfied":true}]}"""));
 
-        assertThat(event).contains("\"branch\":\"2026.901.90000\"")
-                .doesNotContain("release/");
+        assertThat(verdict.stop()).isEqualTo("qits-rr-3 waits for approval (WAITING): "
+                + "pact-change (a pact changed; pacts/a.json). A person approves it, then rerun");
+        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\","
+                + "\"state\":\"READY\",\"approvalRequired\":true,\"approvalState\":\"APPROVED\"}"))
+                .stop()).isNull();
     }
 
-    /**
-     * <b>A value this run does not know is an absent key</b>, never an empty string and never a
-     * JSON null. Absent is what a release published before the field existed looks like, and every
-     * reader already handles it — {@code sha: commitSha} under {@code optional: true} falls back to
-     * main's head rather than fetching the four characters {@code null}.
-     */
+    /** Anything else moves on by itself: the wait goes on, saying where the request stands. */
     @Test
-    void aFieldThisRunCannotFillIsLeftOutRatherThanEmptied() {
-        String event = PipelinePhases.releaseEvent(null, STORAGE_ID, "qits-stt-service",
-                "2026.901.90000", "");
+    void aMovingRequestIsWaitedFor() {
+        PipelinePhases.RequestVerdict verdict = PipelinePhases.requestVerdict(json(
+                "{\"qualifiedId\":\"qits-rr-4\",\"state\":\"PENDING\",\"approvalRequired\":false,"
+                        + "\"queue\":{\"reason\":\"behind qits-rr-3\"}}"));
 
-        assertThat(event).doesNotContain("projectId").doesNotContain("commitSha")
-                .doesNotContain("null").doesNotContain("\"\"");
-        assertThat(event).isEqualTo("{\"name\":\"SCMRelease\",\"payload\":{"
-                + "\"branch\":\"2026.901.90000\","
-                + "\"repository\":\"" + STORAGE_ID + "\","
-                + "\"repositoryName\":\"qits-stt-service\","
-                + "\"version\":\"2026.901.90000\"}}");
+        assertThat(verdict.stop()).isNull();
+        assertThat(verdict.version()).isNull();
+        assertThat(verdict.waiting()).isEqualTo("qits-rr-4 PENDING — behind qits-rr-3");
     }
 
-    /**
-     * <b>A release replay says exactly what a deploy says.</b> Both callers reach the one helper,
-     * so there is one shape and not two — which is what stopped the replays drifting when the
-     * recipes moved off {@code SCMPublishTag}.
-     */
+    /** The branch is named after main's commit, so a rerun finds its request again. */
     @Test
-    void theReplayAndTheDeployBuildTheSameShape() {
-        assertThat(PipelinePhases.releaseEvent(PROJECT, STORAGE_ID, "qits-ci-service",
-                "2026.812.101500", "0123abc"))
-                .isEqualTo(PipelinePhases.releaseEvent(PROJECT, STORAGE_ID, "qits-ci-service",
-                        "2026.812.101500", "0123abc"));
-        // One private method builds it, so the two phases cannot spell it differently: both call
-        // announceRelease, which is the only caller of this.
-        assertThat(PipelinePhases.class.getDeclaredMethods())
-                .filteredOn(method -> method.getName().equals("announceRelease")).hasSize(1);
+    void theBootstrapBranchIsNamedAfterMain() {
+        assertThat(PipelinePhases.bootstrapBranch("abc123")).isEqualTo("bootstrap/abc123");
+        assertThat(PipelinePhases.carries(json("{\"sources\":[{\"name\":\"main\"},"
+                + "{\"name\":\"bootstrap/abc123\"}]}"), "bootstrap/abc123")).isTrue();
+        assertThat(PipelinePhases.carries(json("{\"sources\":[{\"name\":\"main\"}]}"),
+                "bootstrap/abc123")).isFalse();
+        // The file it adds is no build input and nothing under .config/qits.
+        assertThat(PipelinePhases.BOOTSTRAP_FILE).isEqualTo("BOOTSTRAP.md");
+        assertThat(PipelinePhases.bootstrapNote("abc123")).contains("abc123").endsWith("\n");
+    }
+
+    private static final Coordinate EVENTSTREAM =
+            new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-eventstream");
+    private static final Coordinate GOLIB =
+            new Coordinate(Ecosystem.GO, "qits-eventstream-golib");
+
+    /** A consumer owes each release-version pin whose producer released earlier in the train. */
+    @Test
+    void aConsumerOwesThePinsItsProducersReleasedInTheTrain() {
+        List<eu.wohlben.qits.bootstrap.graph.Pin> pins = List.of(
+                new eu.wohlben.qits.bootstrap.graph.Pin(EVENTSTREAM, "2026.811.1", "pom.xml", "x"),
+                new eu.wohlben.qits.bootstrap.graph.Pin(GOLIB, "2026.1216.123852", "go.mod", "x"),
+                // Not at a release version: nothing bumps it to one.
+                new eu.wohlben.qits.bootstrap.graph.Pin(new Coordinate(Ecosystem.NPM,
+                        "@qits/angular"), "^1.2.0", "package.json", "x"),
+                // Its producer released nothing in this train.
+                new eu.wohlben.qits.bootstrap.graph.Pin(new Coordinate(Ecosystem.MAVEN,
+                        "eu.wohlben.qits:other"), "2026.1.1", "pom.xml", "x"));
+        Map<Coordinate, String> released = Map.of(EVENTSTREAM, "2026.1217.5", GOLIB,
+                "2026.1217.6", new Coordinate(Ecosystem.NPM, "@qits/angular"), "2026.1217.7");
+
+        assertThat(PipelinePhases.owed(pins, released))
+                .containsExactlyInAnyOrderEntriesOf(Map.of(EVENTSTREAM, "2026.1217.5",
+                        GOLIB, "2026.1217.6"));
     }
 
     /**
-     * <b>The door names the runs it started, and an empty list is the answer that WARNS.</b> No
-     * recipe selected the event, so nothing will publish this version — said once and loudly rather
-     * than waited out, which is what the whole release-timeout budget used to be spent on.
+     * The maintenance wait ends once every owed pin's {@code latest} has reached the version the
+     * train released. A Go pin is named by its module path and versioned {@code v0.…} there.
      */
     @Test
-    void anAnswerWithNoRunsIsARepositoryWithNoReleaseRecipe() {
-        assertThat(CiApi.triggeredRunIds(new Http.Response(200, "{\"runIds\":[]}"))).isEmpty();
-        assertThat(CiApi.triggeredRunIds(new Http.Response(200, "{\"runIds\":[\"r-1\",\"r-2\"]}")))
-                .containsExactly("r-1", "r-2");
-        // A refusal is not "no recipe": the caller retries it and then stops the boot.
-        assertThat(CiApi.triggeredRunIds(new Http.Response(503, ""))).isEmpty();
+    void theMaintenanceWaitEndsWhenLatestReachesTheReleasedVersion() {
+        Map<Coordinate, String> owed = Map.of(EVENTSTREAM, "2026.1217.5", GOLIB, "2026.1217.60000");
+        String behind = """
+                {"pins":[
+                  {"ecosystem":"maven","name":"eu.wohlben.qits:qits-eventstream","latest":"2026.1216.9"},
+                  {"ecosystem":"go","name":"qits.wohlben.eu/qits-eventstream-golib","latest":null}]}""";
+        String caughtUp = """
+                {"pins":[
+                  {"ecosystem":"maven","name":"eu.wohlben.qits:qits-eventstream","latest":"2026.1217.5"},
+                  {"ecosystem":"go","name":"qits.wohlben.eu/qits-eventstream-golib",
+                   "latest":"v0.20261217.60000"}]}""";
+
+        assertThat(PipelinePhases.maintenanceMissing(json(behind), owed)).containsExactlyInAnyOrder(
+                "eu.wohlben.qits:qits-eventstream 2026.1217.5 (latest 2026.1216.9)",
+                "qits-eventstream-golib 2026.1217.60000");
+        assertThat(PipelinePhases.maintenanceMissing(json(caughtUp), owed)).isEmpty();
+    }
+
+    /** Release versions compare as numbers, part by part. */
+    @Test
+    void releaseVersionsCompareAsNumbers() {
+        assertThat(PipelinePhases.compareRelease("2026.1217.5", "2026.917.9")).isPositive();
+        assertThat(PipelinePhases.compareRelease("2026.1217.5", "2026.1217.5")).isZero();
+        assertThat(PipelinePhases.newerRelease("2026.1217.5", "2026.1216.1")).isTrue();
+        assertThat(PipelinePhases.newerRelease("", "2026.1216.1")).isFalse();
+        assertThat(PipelinePhases.newerRelease("2026.1216.1", "2026.1216.1")).isFalse();
+    }
+
+    /** A main push refused because the git host is ahead is told apart from any other failure. */
+    @Test
+    void aMainTheGitHostHasMovedOnIsNotPushedOver() {
+        eu.wohlben.qits.cli.bootstrap.proc.ProcessResult ahead =
+                new eu.wohlben.qits.cli.bootstrap.proc.ProcessResult(1, List.of(), List.of(
+                        " ! [rejected]        main -> main (fetch first)"), false, false);
+        eu.wohlben.qits.cli.bootstrap.proc.ProcessResult refused =
+                new eu.wohlben.qits.cli.bootstrap.proc.ProcessResult(1, List.of(), List.of(
+                        "remote: 403 forbidden"), false, false);
+
+        assertThat(PipelinePhases.behind(ahead)).isTrue();
+        assertThat(PipelinePhases.behind(refused)).isFalse();
+    }
+
+    /**
+     * <b>One request per repository, in dependency order</b>: every publisher another repository
+     * pins, then every deployable in deploy order. Old pinned versions get no phase of their own.
+     */
+    @Test
+    void theTrainOpensOneRequestPerRepositoryInDependencyOrder() {
+        List<String> ids = new ArrayList<>();
+        ESTATE.order().replays().forEach(name -> ids.add("release-" + name));
+        ESTATE.order().deploys().forEach(name -> ids.add("deploy-" + name));
+
+        assertThat(ids).doesNotHaveDuplicates();
+        assertThat(ids.indexOf("release-integrations-quarkus"))
+                .isLessThan(ids.indexOf("release-eventstream"));
+        assertThat(ids.indexOf("release-eventstream")).isLessThan(ids.indexOf("deploy-idp"));
+        assertThat(ids.getLast()).isEqualTo("deploy-deployments");
     }
 
     // --- what a rerun deploys ----------------------------------------------------------------------
@@ -875,6 +914,9 @@ class PipelinePhasesTest {
                 "qits-projects-goservice/prod/QITS_PROJECTS_DESKS_OWNED",
                 "qits-projects-goservice/prod/QITS_PROJECTS_DISPATCH_OWNED",
                 "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX",
+                // qits-release names the CLI package and waits for a step's start (qits-4061).
+                "qits-release/prod/QITS_ARTIFACTS_CLI_PACKAGE",
+                "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT",
                 "qits-oci-postgresql/prod/POSTGRES_PASSWORD",
                 // qits-dns writes the zone (qits-3256, D6).
                 "qits-dns/prod/QITS_DNS_ZONE_MODE")) {
@@ -885,7 +927,9 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(13).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(15).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(http.bodies.get("PUT " + base + "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT"))
+                .isEqualTo("{\"value\":\"1800s\",\"secret\":false}");
         assertThat(http.bodies.get("PUT " + base
                 + "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX"))
                 .isEqualTo("{\"value\":\" \",\"secret\":false}");
@@ -911,7 +955,7 @@ class PipelinePhasesTest {
         assertThat(String.join("\n", ctx.lines)).doesNotContain("pg-superuser-secret")
                 .doesNotContain(boot.config.pushToken())
                 .contains("qits-oci-postgresql POSTGRES_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("13 settings");
+        assertThat(ctx.note).isEqualTo("15 settings");
     }
 
     /**
@@ -1613,27 +1657,8 @@ class PipelinePhasesTest {
                         "agents-daemon");
     }
 
-    // --- when a tag that already stands still needs its build ------------------------------------
+    // --- what a release publishes ------------------------------------------------------------
 
-    /**
-     * <b>The four cases, and the third one is the defect.</b> On 2026-09-05 qits-oci-workspace's
-     * release run built {@code qits/workspace-base:2026.905.92439} and then died pushing it. The
-     * tag stood, so the rerun skipped the version — and every later phase that pulls that image
-     * failed instead. A tag on the git host is evidence of a PUSH, never of a publish.
-     */
-    @Test
-    void aTagThatStandsStillNeedsItsBuildWhenTheRegistryIsMissingThePackage() {
-        // A fresh tag always does, whatever the registry says.
-        assertThat(PipelinePhases.needsRelease(true, true, false)).isTrue();
-        assertThat(PipelinePhases.needsRelease(true, true, true)).isTrue();
-        // The tag stands and the packages are there: nothing left to restore.
-        assertThat(PipelinePhases.needsRelease(false, true, true)).isFalse();
-        // The tag stands and a package is missing: ask for the build again.
-        assertThat(PipelinePhases.needsRelease(false, true, false)).isTrue();
-        // Not addressable — the npm publishers — so the tag is all the evidence there is.
-        assertThat(PipelinePhases.needsRelease(false, false, false)).isFalse();
-        assertThat(PipelinePhases.needsRelease(false, false, true)).isFalse();
-    }
 
     /**
      * <b>What each replay's run leaves behind, addressed by the RELEASE version</b>: the maven,
@@ -1705,7 +1730,6 @@ class PipelinePhasesTest {
      */
     @Test
     void theRegistryIsAskedAtTheDistributionApiRoot() {
-        assertThat(CiApi.class).isNotNull();
         assertThat(eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi.manifestUrl(
                 "http://prod-qits-artifacts:8080", "qits/workspace-base", "2026.905.92439"))
                 .isEqualTo("http://prod-qits-artifacts:8080/v2/qits/workspace-base/manifests/"
@@ -1729,88 +1753,10 @@ class PipelinePhasesTest {
                         + "/-/ui-components-2026.902.204627.tgz");
     }
 
-    /**
-     * The per-phase note says both numbers: a boot that replayed five npm versions and one that
-     * found all five already there did the same right thing and cost wildly different minutes.
-     */
-    @Test
-    void thePhaseSaysHowManyItReplayedAndHowManyWereAlreadyThere() {
-        assertThat(PipelinePhases.pinnedNote(0, 0)).isEmpty();
-        assertThat(PipelinePhases.pinnedNote(3, 2))
-                .isEqualTo(" (3 pinned replayed, 2 already held)");
-        assertThat(PipelinePhases.pinnedNote(0, 5))
-                .isEqualTo(" (0 pinned replayed, 5 already held)");
-    }
 
-    /**
-     * <b>The re-announce guard reads the SLOT file, and the fixtures are real ones.</b> The
-     * predicate behind it asked whether a recipe spelled {@code event: SCMRelease}, which is the
-     * retired trigger file's grammar: a {@code release.yml} declares no {@code event:} at all, so a
-     * repointed constant alone would have left this guard permanently false and the
-     * IMAGE_MISSING race of 2026-09-05 unguarded again, with nothing red to say so.
-     */
-    @Test
-    void aRepositoryDeclaringItsOwnReleaseSlotDeclaresAReleasePhase(
-            @org.junit.jupiter.api.io.TempDir Path src) throws Exception {
-        Path slots = src.resolve(eu.wohlben.qits.cli.bootstrap.api.CiApi.RELEASE_SLOTS);
-        Files.createDirectories(slots.getParent());
-        Files.writeString(slots, """
-                archetype: java-service
-                artifacts:
-                  - { type: docker, name: qits/qits-ci, sbom: .sbom/sbom.json }
-                release:
-                  - image: qits/build-images/node-docker-base:latest
-                    build: true
-                    script: |
-                      buildctl build --output "type=image,name=$ref,push=true"
-                """);
 
-        assertThat(PipelinePhases.declaresReleasePhase(src)).isTrue();
-    }
 
-    /**
-     * <b>An archetype counts on its own, and erring toward yes is the decision.</b> The steps of
-     * this repository's phase two live in qits-ci's
-     * {@code .config/qits/release-archetypes/java-service.yml} (shipped in qits-ci-service, or in a
-     * repository's own copy at that path), which one checkout cannot resolve —
-     * so a declared archetype is read as a declared phase. A false positive costs five more calls
-     * to a door that publishes nothing; a false negative costs the deploy.
-     */
-    @Test
-    void anArchetypeAloneDeclaresAReleasePhase(@org.junit.jupiter.api.io.TempDir Path src)
-            throws Exception {
-        Path slots = src.resolve(eu.wohlben.qits.cli.bootstrap.api.CiApi.RELEASE_SLOTS);
-        Files.createDirectories(slots.getParent());
-        Files.writeString(slots, "archetype: cli\n");
 
-        assertThat(PipelinePhases.declaresReleasePhase(src)).isTrue();
-    }
-
-    /**
-     * Phase one is not phase two. A slot file carrying only {@code release-request:} — the QA run,
-     * which publishes nothing — declares no release phase, and the column-zero anchoring is what
-     * keeps the prefix from answering for the key.
-     */
-    @Test
-    void aQaSlotAloneDeclaresNoReleasePhase(@org.junit.jupiter.api.io.TempDir Path src)
-            throws Exception {
-        Path slots = src.resolve(eu.wohlben.qits.cli.bootstrap.api.CiApi.RELEASE_SLOTS);
-        Files.createDirectories(slots.getParent());
-        Files.writeString(slots, """
-                release-request:
-                  - image: qits/build-images/maven-base:latest
-                    script: |
-                      ./mvnw -B -ntp verify
-                """);
-
-        assertThat(PipelinePhases.declaresReleasePhase(src)).isFalse();
-    }
-
-    /** No slot file is the one answer that is really a no: nothing declares, nothing is owed. */
-    @Test
-    void aCheckoutWithNoSlotFileDeclaresNothing(@org.junit.jupiter.api.io.TempDir Path src) {
-        assertThat(PipelinePhases.declaresReleasePhase(src)).isFalse();
-    }
 
     // --- the images a run is started from --------------------------------------------------------
 
@@ -1830,6 +1776,7 @@ class PipelinePhasesTest {
             "qits/build-images/node-base/manifests/latest",
             "qits/build-images/node-docker-base/manifests/latest",
             "qits/build-images/ci-slot/manifests/latest",
+            "qits/build-images/release-tools/manifests/latest",
             "qits/qits-system-runner/manifests/" + PIN);
 
     /**
@@ -1945,7 +1892,7 @@ class PipelinePhasesTest {
     }
 
     /**
-     * <b>A cold store: all seven are pushed, under the registry host, with the publishing pair in a
+     * <b>A cold store: all eight are pushed, under the registry host, with the publishing pair in a
      * config of the phase's own.</b> The credential is a file the command names — never an
      * argument — it is the pair docker's token dance needs, and the directory is gone when the
      * phase ends.
@@ -1972,13 +1919,13 @@ class PipelinePhasesTest {
         Boot boot = pushBoot(runner, http, Map.of());
         boot.state.bootstrapClientId = "prod-qits-bootstrap";
         boot.state.bootstrapSecret = "boot";
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(boot).imagesPublish().action().run(ctx);
 
         List<List<String>> pushes = runner.argv.stream()
                 .filter(command -> command.contains("push")).toList();
-        assertThat(pushes).hasSize(7).allSatisfy(command -> {
+        assertThat(pushes).hasSize(8).allSatisfy(command -> {
             assertThat(command).hasSize(5);
             assertThat(command.subList(0, 2)).containsExactly("docker", "--config");
             assertThat(command.get(3)).isEqualTo("push");
@@ -1990,11 +1937,12 @@ class PipelinePhasesTest {
                 "registry.qits.qits-dev.eu/qits/build-images/node-base:latest",
                 "registry.qits.qits-dev.eu/qits/build-images/node-docker-base:latest",
                 "registry.qits.qits-dev.eu/qits/build-images/ci-slot:latest",
+                "registry.qits.qits-dev.eu/qits/build-images/release-tools:latest",
                 "registry.qits.qits-dev.eu/qits/qits-system-runner:" + PIN);
         // The config names the registry host and carries the pair as docker login would.
         String auth = java.util.Base64.getEncoder().encodeToString(
                 "dyn-bootstrap-publish-1:s3cr3t-pair".getBytes(StandardCharsets.UTF_8));
-        assertThat(configs).hasSize(7).allSatisfy(config -> assertThat(config)
+        assertThat(configs).hasSize(8).allSatisfy(config -> assertThat(config)
                 .contains("\"registry.qits.qits-dev.eu\"").contains(auth));
         // Neither the secret nor its base64 is on a command line or in the log.
         assertThat(runner.lines()).noneMatch(line -> line.contains("s3cr3t-pair")
@@ -2016,9 +1964,9 @@ class PipelinePhasesTest {
         Boot boot = pushBoot(runner, store(STORE_IMAGES), Map.of());
 
         assertThatThrownBy(() -> new PipelinePhases(boot).imagesPublish().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
-                .hasMessageContaining("the registry holds all 7 images");
+                .hasMessageContaining("the registry holds all 8 images");
         assertThat(runner.argv).isEmpty();
     }
 
@@ -2026,10 +1974,10 @@ class PipelinePhasesTest {
     @Test
     void onlyTheImagesTheStoreLacksArePushed() throws Exception {
         ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.ok());
-        Boot boot = pushBoot(runner, store(STORE_IMAGES.subList(0, 6)),
+        Boot boot = pushBoot(runner, store(STORE_IMAGES.subList(0, 7)),
                 Map.of("QITS_MACHINE_AUTH", "0"));
 
-        new PipelinePhases(boot).imagesPublish().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).imagesPublish().action().run(new Recorder());
 
         assertThat(runner.argv.stream().filter(command -> command.contains("push"))
                 .map(List::getLast))
@@ -2045,7 +1993,7 @@ class PipelinePhasesTest {
         Boot boot = pushBoot(runner, store(List.of()), Map.of("QITS_MACHINE_AUTH", "0"));
 
         assertThatThrownBy(() -> new PipelinePhases(boot).imagesPublish().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("registry.qits.qits-dev.eu/qits/build-images/ci-base:latest")
                 .hasMessageContaining("rerun without QITS_SKIP_BUILD");
@@ -2094,7 +2042,7 @@ class PipelinePhasesTest {
         ScriptedRunner runner = seedImagesDocker(true);
         Boot boot = pushBoot(runner, seedStore(Map.of()), Map.of("QITS_MACHINE_AUTH", "0"));
 
-        new PipelinePhases(boot).seedImagesPublish().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).seedImagesPublish().action().run(new Recorder());
 
         assertThat(runner.lines()).contains(
                 "docker tag qits/idp:latest registry.qits.qits-dev.eu/qits/qits-idp:" + RELEASE,
@@ -2116,6 +2064,8 @@ class PipelinePhasesTest {
                 "registry.qits.qits-dev.eu/qits/qits-system:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-network-access:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-gateway:" + RELEASE,
+                "registry.qits.qits-dev.eu/qits/qits-maintenance-goservice:" + RELEASE,
+                "registry.qits.qits-dev.eu/qits/qits-release:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-artifacts-goservice:" + RELEASE);
         // The deployer's own image is not among them: its deployment stays last of the train.
         assertThat(runner.lines()).noneMatch(line -> line.contains("qits-deployments:"));
@@ -2133,7 +2083,7 @@ class PipelinePhasesTest {
                 .filter(name -> !name.equals("containers")).forEach(name -> held.put(name, 200));
         Boot boot = pushBoot(runner, seedStore(held), Map.of("QITS_MACHINE_AUTH", "0"));
 
-        new PipelinePhases(boot).seedImagesPublish().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).seedImagesPublish().action().run(new Recorder());
 
         assertThat(runner.argv.stream().filter(command -> command.contains("push"))
                 .map(List::getLast))
@@ -2144,9 +2094,9 @@ class PipelinePhasesTest {
                 .forEach(name -> held.put(name, 200));
         Boot rerun = pushBoot(again, seedStore(held), Map.of("QITS_MACHINE_AUTH", "0"));
         assertThatThrownBy(() -> new PipelinePhases(rerun).seedImagesPublish().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
-                .hasMessageContaining("the registry holds all 13 seed-deployed images");
+                .hasMessageContaining("the registry holds all 15 seed-deployed images");
         assertThat(again.lines()).noneMatch(line -> line.startsWith("docker tag")
                 || line.contains(" push "));
     }
@@ -2162,7 +2112,7 @@ class PipelinePhasesTest {
                 Map.of("QITS_MACHINE_AUTH", "0"));
 
         assertThatThrownBy(() -> new PipelinePhases(boot).seedImagesPublish().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits/qits-projects-goservice:" + RELEASE)
                 .hasMessageContaining("503");
@@ -2177,7 +2127,7 @@ class PipelinePhasesTest {
         Boot boot = pushBoot(runner, seedStore(Map.of()), Map.of("QITS_MACHINE_AUTH", "0"));
 
         assertThatThrownBy(() -> new PipelinePhases(boot).seedImagesPublish().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits/idp:latest")
                 .hasMessageContaining("rerun without QITS_SKIP_BUILD");
@@ -2281,7 +2231,7 @@ class PipelinePhasesTest {
             return new Http.Response(202, "");
         });
         Boot boot = deployBoot(runner, http, Map.of());
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(boot).seedDeploy("containers").action().run(ctx);
 
@@ -2313,7 +2263,7 @@ class PipelinePhasesTest {
                 deploymentRow("d-0", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1.abc")).body());
         Boot boot = deployBoot(runner, http, Map.of());
 
-        new PipelinePhases(boot).seedDeploy("containers").action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).seedDeploy("containers").action().run(new Recorder());
 
         assertThat(http.calls).doesNotContain(DOOR);
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
@@ -2327,102 +2277,254 @@ class PipelinePhasesTest {
         Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
 
         assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("containers").action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-containers " + RELEASE)
                 .hasMessageContaining("403");
     }
 
-    // --- step four: the train replaces a seed image -----------------------------------------------
+    /** A rerun after the train: a newer release is live, and the seed does not replace it. */
+    @Test
+    void aSeedIsNotHandedOverWhenANewerReleaseIsLive() throws Exception {
+        CannedHttp http = new CannedHttp().answer(DEPLOYMENTS, 200, deployments(
+                deploymentRow("d-9", "qits-containers", "2099.101.1", "ACTIVE",
+                        "prod-qits-containers.1.abc")).body());
+        Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
 
-    private static final String TRIGGER = "POST http://prod-qits-ci:8080/ci/api/events/trigger";
+        new PipelinePhases(boot).seedDeploy("containers").action().run(new Recorder());
 
-    private static final String RUN = "GET http://prod-qits-ci:8080/ci/api/runs/r-1";
+        assertThat(http.calls).doesNotContain(DOOR);
+        assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
+    }
 
-    /**
-     * The train's deploy of qits-containers over a platform whose seed image of it is ACTIVE at the release
-     * — with a healthy container, so "already live" would say yes. The run goes green on its
-     * second read; the listing gains a row once the door is posted.
-     */
-    private CannedHttp trainOverSeed(int[] doors) {
-        CannedHttp http = new CannedHttp();
-        String seedRow = deploymentRow("d-seed", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1.abc");
-        http.answer(DEPLOYMENTS, () -> doors[0] > 0
-                ? deployments(deploymentRow("d-release", "qits-containers", RELEASE, "ACTIVE",
-                        "prod-qits-containers.1.def"), seedRow)
-                : deployments(seedRow));
-        http.answer(TRIGGER, 200, "{\"runIds\":[\"r-1\"]}");
-        int[] reads = {0};
-        http.answer(RUN, () -> new Http.Response(200,
-                "{\"id\":\"r-1\",\"status\":\"" + (++reads[0] > 2 ? "SUCCESS" : "RUNNING")
-                        + "\",\"steps\":[]}"));
-        http.answer(DOOR, () -> {
-            doors[0]++;
-            return new Http.Response(202, "");
+    // --- step four: one qits-release request per repository (qits-4061) -------------------------
+
+    private static final String REQUESTS = "http://prod-qits-release:8080/release/api/repositories/"
+            + STORAGE_ID_OF_THE_APP + "/release-requests";
+    private static final String LIST = "GET " + REQUESTS + "?state=all";
+    private static final String OPEN = "POST " + REQUESTS;
+    private static final String READ = "GET " + REQUESTS + "/rr-1";
+    private static final String MAINTENANCE =
+            "GET http://prod-qits-maintenance-goservice:8080/maintenance/api/repositories/"
+                    + "qits-containers-service";
+    private static final String BRANCH = "bootstrap/" + MAIN_SHA;
+    private static final String COMMIT = "c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff";
+
+    /** {@link #deployBoot} over the estate fixture, which names who consumes what. */
+    private Boot trainBoot(ScriptedRunner runner, CannedHttp http, Map<String, String> env)
+            throws Exception {
+        Boot boot = deployBoot(runner, http, env);
+        boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
+        return boot;
+    }
+
+    /** {@link #deployDocker}, plus the plumbing the bootstrap commit is written with. */
+    private static ScriptedRunner trainGit() {
+        ScriptedRunner docker = deployDocker(List.of());
+        return new ScriptedRunner(command -> {
+            String line = String.join(" ", command);
+            if (line.contains(" show -s --format=%ct %cz")) {
+                return ScriptedRunner.ok("1765900000 +0100");
+            }
+            if (line.contains(" hash-object -w --stdin")) {
+                return ScriptedRunner.ok("b10bb10bb10bb10bb10bb10bb10bb10bb10bb10b");
+            }
+            if (line.contains(" write-tree")) {
+                return ScriptedRunner.ok("7ree7ree7ree7ree7ree7ree7ree7ree7ree7ree");
+            }
+            if (line.contains(" commit-tree ")) {
+                return ScriptedRunner.ok(COMMIT);
+            }
+            return docker.run(Cmd.of(command), null);
         });
+    }
+
+    private static String request(String state, String extra) {
+        return "{\"id\":\"rr-1\",\"qualifiedId\":\"qcs-rr-1\",\"state\":\"" + state + "\","
+                + "\"sources\":[{\"name\":\"main\"},{\"name\":\"" + BRANCH + "\"}]" + extra + "}";
+    }
+
+    /** A request that is PENDING on its first read and FINALIZED after. */
+    private static CannedHttp releasing(int[] reads) {
+        CannedHttp http = new CannedHttp();
+        http.answer(LIST, 200, "{\"requests\":[]}");
+        http.answer(OPEN, 200, "{\"request\":" + request("QUEUED", "")
+                + ",\"placement\":{\"outcome\":\"CREATED\",\"detail\":\"opened\"}}");
+        http.answer(READ, () -> new Http.Response(200, "{\"request\":" + (++reads[0] > 1
+                ? request("FINALIZED", ",\"version\":\"2026.1217.90000\"")
+                : request("PENDING", "")) + "}"));
+        http.answer(DEPLOYMENTS, 200, deployments().body());
         return http;
     }
 
     /**
-     * <b>A SEED-DEPLOYED APPLICATION IS DEPLOYED AGAIN FROM ITS RELEASE RUN'S IMAGE.</b> The
-     * release is announced as for any deployable, and once — only once — the run is green, the
-     * same version goes to the deployer's manual door: its SoftwareRelease is not newer than the
-     * seed deploy's request, so nothing else would put the real image live. "Already live" is not
-     * asked, because a seed image under the version answers yes. The record goes once the new row
-     * is ACTIVE.
+     * <b>Main, then the bootstrap branch, then the request, then FINALIZED.</b> The branch holds
+     * one commit on main that adds BOOTSTRAP.md, written with a temporary index and main's date.
+     * The seed record goes once the release is in.
      */
     @Test
-    void aSeedDeployedApplicationIsHandedOverAgainOnceItsReleaseRunIsGreen() throws Exception {
+    void theTrainReleasesARepositoryThroughOneRequest() throws Exception {
         Files.writeString(temp.resolve(".qits-bootstrap.env"),
                 "SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE + "\n", StandardCharsets.UTF_8);
-        int[] doors = {0};
-        CannedHttp http = trainOverSeed(doors);
-        Boot boot = deployBoot(deployDocker(List.of("prod-qits-containers.1.abc|Up 3 hours (healthy)")),
-                http, Map.of("QITS_DEPLOY_TIMEOUT", "PT5S"));
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        int[] reads = {0};
+        CannedHttp http = releasing(reads);
+        ScriptedRunner runner = trainGit();
+        Boot boot = trainBoot(runner, http, Map.of());
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(boot).deploy("containers").action().run(ctx);
 
-        assertThat(http.calls).contains(TRIGGER);
-        assertThat(doors[0]).isEqualTo(1);
-        // Not before the run is green: the door comes after the reads that answered SUCCESS.
-        int door = http.calls.indexOf(DOOR);
-        assertThat(http.calls.subList(0, door).stream().filter(RUN::equals).count())
-                .isGreaterThanOrEqualTo(3);
-        assertThat(http.bodies.get(DOOR)).contains("\"application\":\"qits-containers\"",
-                "\"version\":\"" + RELEASE + "\"");
-        assertThat(ctx.logs).noneMatch(line -> line.startsWith("!! "));
+        List<String> lines = runner.lines();
+        int main = indexOf(lines, line -> line.endsWith("main:refs/heads/main"));
+        int branch = indexOf(lines, line -> line.endsWith(COMMIT + ":refs/heads/" + BRANCH));
+        assertThat(main).isNotNegative().isLessThan(branch);
+        String commit = lines.get(indexOf(lines, line -> line.contains(" commit-tree ")));
+        assertThat(commit).contains("-p " + MAIN_SHA);
+        assertThat(lines).anyMatch(line -> line.contains("update-index --add --cacheinfo "
+                + "100644,b10bb10bb10bb10bb10bb10bb10bb10bb10bb10b,BOOTSTRAP.md"));
+        Cmd commitTree = runner.cmds.stream()
+                .filter(cmd -> cmd.command().contains("commit-tree")).findFirst().orElseThrow();
+        assertThat(commitTree.environment()).containsEntry("GIT_AUTHOR_DATE", "1765900000 +0100")
+                .containsEntry("GIT_COMMITTER_DATE", "1765900000 +0100")
+                .containsEntry("GIT_AUTHOR_NAME", "qits-bootstrap");
+        assertThat(http.bodies.get(OPEN)).isEqualTo("{\"branch\":\"" + BRANCH + "\"}");
+        assertThat(http.headers.get(OPEN)).containsEntry("Authorization", "Bearer bootstrap-bearer");
+        assertThat(reads[0]).isEqualTo(2);
+        assertThat(ctx.logs).anyMatch(line -> line.contains("2026.1217.90000 FINALIZED"));
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE);
     }
 
-    /**
-     * <b>Every other deployment keeps the rule: a green run with no row is WAITED OUT, never handed
-     * over.</b> An application not recorded as seed-deployed is not given to the manual door,
-     * however long its row takes.
-     */
-    @Test
-    void anApplicationThatIsNotSeedDeployedIsNeverHandedOver() throws Exception {
-        int[] doors = {0};
-        CannedHttp http = trainOverSeed(doors);
-        // The same listing, but no container behind the ACTIVE row: not live, so it is built.
-        Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
-
-        new PipelinePhases(boot).deploy("containers").action().run(ctx);
-
-        assertThat(http.calls).contains(TRIGGER).doesNotContain(DOOR);
-        assertThat(ctx.logs).anyMatch(line -> line.startsWith("!! qits-containers: no terminal deployment"));
+    private static int indexOf(List<String> lines, java.util.function.Predicate<String> test) {
+        for (int i = 0; i < lines.size(); i++) {
+            if (test.test(lines.get(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
-    /** A seed recorded at an OLDER version is not this case: the newer release deploys itself. */
+    /** A rerun finds the FINALIZED request of its branch and pushes nothing. */
     @Test
-    void onlyASeedOfTheSameVersionIsHandedOverAgain() {
-        assertThat(PipelinePhases.redeploysAfterGreen(java.util.Optional.of(RELEASE), RELEASE))
-                .isTrue();
-        assertThat(PipelinePhases.redeploysAfterGreen(java.util.Optional.of("2026.901.10000"),
-                RELEASE)).isFalse();
-        assertThat(PipelinePhases.redeploysAfterGreen(java.util.Optional.empty(), RELEASE))
-                .isFalse();
+    void aRerunPassesARequestAlreadyFinalized() throws Exception {
+        CannedHttp http = new CannedHttp().answer(LIST, 200, "{\"requests\":["
+                + request("FINALIZED", ",\"version\":\"2026.1217.90000\"") + "]}");
+        ScriptedRunner runner = trainGit();
+        Boot boot = trainBoot(runner, http, Map.of());
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+                .run(new Recorder()))
+                .isInstanceOf(PhaseSkipped.class)
+                .hasMessageContaining("2026.1217.90000");
+        assertThat(http.calls).doesNotContain(OPEN);
+        assertThat(runner.lines()).noneMatch(line -> line.contains(" push "));
+    }
+
+    /** NO_SHORT_SLUG is waited out; the next answer opens the request. */
+    @Test
+    void aRepositoryWithoutAShortSlugIsAskedAgain() throws Exception {
+        int[] reads = {0};
+        CannedHttp http = releasing(reads);
+        int[] opens = {0};
+        http.answer(OPEN, () -> ++opens[0] == 1
+                ? new Http.Response(409, "{\"code\":\"NO_SHORT_SLUG\",\"message\":\"no slug\"}")
+                : new Http.Response(200, "{\"request\":" + request("QUEUED", "")
+                        + ",\"placement\":{\"outcome\":\"CREATED\"}}"));
+        Boot boot = trainBoot(trainGit(), http, Map.of());
+
+        new PipelinePhases(boot).deploy("containers").action().run(new Recorder());
+
+        assertThat(opens[0]).isEqualTo(2);
+    }
+
+    /** A request that needs a person stops the boot with its own words. */
+    @Test
+    void aRejectedRequestStopsTheBootWithItsWords() throws Exception {
+        CannedHttp http = releasing(new int[] {0});
+        http.answer(READ, 200, "{\"request\":"
+                + request("REJECTED", ",\"detail\":\"Rejected: its build failed.\"") + "}");
+        Boot boot = trainBoot(trainGit(), http, Map.of());
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+                .run(new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("qits-containers-service: qcs-rr-1 is REJECTED: Rejected: its build "
+                        + "failed..");
+    }
+
+    /** An approval wait stops the boot and names what it waits for. */
+    @Test
+    void anApprovalWaitStopsTheBootNamingTheRequirement() throws Exception {
+        CannedHttp http = releasing(new int[] {0});
+        http.answer(READ, 200, "{\"request\":" + request("FOLDED", ",\"approvalRequired\":true,"
+                + "\"approvalState\":\"WAITING\",\"approvalRequirements\":[{\"id\":\"pacts\","
+                + "\"reason\":\"a pact changed\",\"detail\":[],\"satisfied\":false}]") + "}");
+        Boot boot = trainBoot(trainGit(), http, Map.of());
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+                .run(new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("waits for approval")
+                .hasMessageContaining("pacts (a pact changed)");
+    }
+
+    /** A request that never gets to FINALIZED times out, saying where it stood. */
+    @Test
+    void aRequestThatIsNeverFinalizedTimesOut() throws Exception {
+        CannedHttp http = releasing(new int[] {0});
+        http.answer(READ, 200, "{\"request\":" + request("PENDING", "") + "}");
+        Boot boot = trainBoot(trainGit(), http, Map.of("QITS_RELEASE_TIMEOUT", "PT0.05S"));
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+                .run(new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("was not FINALIZED")
+                .hasMessageContaining("qcs-rr-1 PENDING");
+    }
+
+    /**
+     * <b>A consumer's request waits for qits-maintenance</b>: its producer released earlier in
+     * the train, and the request is opened only once maintenance's {@code latest} for that pin has
+     * reached the released version. A 404 is a repository not scanned yet.
+     */
+    @Test
+    void aConsumerRequestOpensOnlyOnceMaintenanceKnowsTheRelease() throws Exception {
+        int[] reads = {0};
+        CannedHttp http = releasing(reads);
+        int[] asks = {0};
+        http.answer(MAINTENANCE, () -> switch (++asks[0]) {
+            case 1 -> new Http.Response(404, "{\"message\":\"no repository\"}");
+            case 2 -> new Http.Response(200, "{\"pins\":[{\"ecosystem\":\"maven\","
+                    + "\"name\":\"eu.wohlben.qits:qits-containers-driver\","
+                    + "\"latest\":\"2026.1009.100140\"}]}");
+            default -> new Http.Response(200, "{\"pins\":[{\"ecosystem\":\"maven\","
+                    + "\"name\":\"eu.wohlben.qits:qits-containers-driver\","
+                    + "\"latest\":\"2026.1217.50000\"}]}");
+        });
+        Boot boot = trainBoot(trainGit(), http, Map.of());
+        PipelinePhases phases = new PipelinePhases(boot);
+        phases.recordRelease("containers-driver", "2026.1217.50000");
+
+        phases.deploy("containers").action().run(new Recorder());
+
+        assertThat(asks[0]).isEqualTo(3);
+        assertThat(http.calls.indexOf(OPEN))
+                .isGreaterThan(http.calls.lastIndexOf(MAINTENANCE));
+    }
+
+    /** Maintenance that never learns the release stops the boot, naming what is missing. */
+    @Test
+    void aMaintenanceThatNeverLearnsTheReleaseStopsTheBoot() throws Exception {
+        CannedHttp http = releasing(new int[] {0});
+        http.answer(MAINTENANCE, 200, "{\"pins\":[]}");
+        Boot boot = trainBoot(trainGit(), http, Map.of("QITS_MAINTENANCE_TIMEOUT", "PT0.05S"));
+        PipelinePhases phases = new PipelinePhases(boot);
+        phases.recordRelease("containers-driver", "2026.1217.50000");
+
+        assertThatThrownBy(() -> phases.deploy("containers").action().run(new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("QITS_MAINTENANCE_TIMEOUT")
+                .hasMessageContaining("eu.wohlben.qits:qits-containers-driver 2026.1217.50000");
+        assertThat(http.calls).doesNotContain(OPEN);
     }
 
     // --- the edge the target dials ---------------------------------------------------------------
@@ -2485,7 +2587,7 @@ class PipelinePhasesTest {
         http.answer(PUBLIC_NAMES.get(1), 200, "");
         http.answer(PUBLIC_NAMES.get(2), 405, "");
         http.answer(PUBLIC_NAMES.get(3), 401, "");
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(edgeBoot(http, DOMAIN)).namesReady().action().run(ctx);
 
@@ -2503,7 +2605,7 @@ class PipelinePhasesTest {
                 .answer(PUBLIC_NAMES.get(3), 200, "");
 
         assertThatThrownBy(() -> new PipelinePhases(edgeBoot(http, DOMAIN)).namesReady().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("https://system.qits.qits-dev.eu/system/api/targets/install.sh: "
                         + "no answer (" + UNTRUSTED)
@@ -2521,7 +2623,7 @@ class PipelinePhasesTest {
             CannedHttp http = new CannedHttp();
 
             assertThatThrownBy(() -> new PipelinePhases(edgeBoot(http, env)).namesReady().action()
-                    .run(new CiLogStreamTest.Recorder()))
+                    .run(new Recorder()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("'" + mode + "'")
                     .hasMessageContaining("production");
@@ -2538,7 +2640,7 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp();
 
         assertThatThrownBy(() -> new PipelinePhases(edgeBoot(http, Map.of())).namesReady().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage(eu.wohlben.qits.cli.bootstrap.config.DomainName.missingRefusal(false));
         assertThat(http.calls).isEmpty();
@@ -2566,10 +2668,11 @@ class PipelinePhasesTest {
         http.answer("FORM " + boot.config.idpDialUrl() + "/token", 200,
                 "{\"access_token\":\"alias-token\",\"expires_in\":3600}");
 
-        boot.ci.health();
+        boot.release.requests("r");
         boot.pd.health();
         assertThat(http.calls).contains("FORM " + boot.config.idpDialUrl() + "/token",
-                "GET " + boot.config.ciUrl() + "/q/health/ready");
+                "GET " + boot.config.releaseUrl()
+                        + "/release/api/repositories/r/release-requests?state=all");
         assertThat(boot.projects.base()).isEqualTo(boot.config.projectsUrl());
         assertThat(boot.artifacts.base()).isEqualTo(boot.config.artifactsUrl());
         // The push host is the public name before the latch too — there is no other — and it is
@@ -2578,15 +2681,16 @@ class PipelinePhasesTest {
         assertThat(boot.registryCertificateProven()).isFalse();
         assertThat(boot.storeReadAuthorization()).isNull();
 
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
         new PipelinePhases(boot).namesReady().action().run(ctx);
 
         http.calls.clear();
-        boot.ci.health();
+        boot.release.requests("r");
         boot.projects.health();
         boot.pd.health();
         assertThat(http.calls).containsExactly(
-                "GET " + boot.config.ciUrl() + "/q/health/ready",
+                "GET " + boot.config.releaseUrl()
+                        + "/release/api/repositories/r/release-requests?state=all",
                 "GET " + boot.config.projectsUrl() + "/projects/q/health/ready",
                 "GET " + boot.config.platformDeploymentsUrl() + "/q/health/ready");
         assertThat(boot.storeReadAuthorization()).isNull();
@@ -2595,15 +2699,14 @@ class PipelinePhasesTest {
         assertThat(boot.registryCertificateProven()).isTrue();
         assertThat(boot.addresses.edgeReady()).isTrue();
         assertThat(boot.addresses.throughEdge(Boot.PROJECTS_LABEL)).isFalse();
-        // qits-ci's name is no longer probed (qits-4058), so the train's calls to it stay on the
-        // alias.
-        assertThat(boot.addresses.proven(Boot.CI_LABEL)).isFalse();
+        // qits-release's name is not probed, so the train's calls to it stay on the alias.
+        assertThat(boot.addresses.proven(Boot.RELEASE_LABEL)).isFalse();
         assertThat(ctx.logs).anyMatch(line -> line.contains("stays on their aliases over qits-private"));
 
         // The proof holds through a later pass that fails.
         PUBLIC_NAMES.forEach(name -> http.answer(name, 503, ""));
         assertThatThrownBy(() -> new PipelinePhases(boot).namesReady().action()
-                .run(new CiLogStreamTest.Recorder())).isInstanceOf(IllegalStateException.class);
+                .run(new Recorder())).isInstanceOf(IllegalStateException.class);
         assertThat(boot.projects.base()).isEqualTo(boot.config.projectsUrl());
         assertThat(boot.addresses.proven(Boot.PROJECTS_LABEL)).isTrue();
         assertThat(boot.registryCertificateProven()).isTrue();
@@ -2617,7 +2720,7 @@ class PipelinePhasesTest {
         Boot boot = edgeBoot(http, DOMAIN);
 
         assertThatThrownBy(() -> new PipelinePhases(boot).namesReady().action()
-                .run(new CiLogStreamTest.Recorder())).isInstanceOf(IllegalStateException.class);
+                .run(new Recorder())).isInstanceOf(IllegalStateException.class);
 
         assertThat(boot.addresses.edgeReady()).isFalse();
         assertThat(boot.projects.base()).isEqualTo(boot.config.projectsUrl());
@@ -2637,7 +2740,7 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp();
         PUBLIC_NAMES.forEach(name -> http.answer(name, 401, ""));
         Boot boot = edgeBoot(http, DOMAIN);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(boot).namesReady().action().run(ctx);
 
@@ -2675,7 +2778,7 @@ class PipelinePhasesTest {
         Boot boot = edgeBoot(http, DOMAIN);
 
         assertThatThrownBy(() -> new PipelinePhases(boot).namesReady().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("https://system.qits.qits-dev.eu/system/api/targets/install.sh"
                         + ": 421: Misdirected Request");
@@ -2694,7 +2797,7 @@ class PipelinePhasesTest {
         Boot boot = edgeBoot(http, DOMAIN, false);
 
         assertThatThrownBy(() -> new PipelinePhases(boot).namesReady().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no resolver is deployed yet")
                 .hasMessageContaining("qits-dns")
@@ -2753,7 +2856,7 @@ class PipelinePhasesTest {
                         ++asked[0] < 3 ? rrsets(null, NODE) : rrsets(null, NODE, REGISTRY_CNAME)))
                 .answer(ZONE_POST, 201, "{}");
         Boot boot = dnsBoot(http);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(boot).dnsRecords().action().run(ctx);
 
@@ -2818,7 +2921,7 @@ class PipelinePhasesTest {
                 .answer(zonePage("private"), 200, rrsets(null))
                 .answer(zonePage("public"), 200, rrsets(null, NODE, REGISTRY_CNAME))
                 .answer("POST " + ZONE, 201, "{}");
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(seedRecordBoot(http)).seedRecord(ctx, "idp", "qits-idp");
 
@@ -2841,7 +2944,7 @@ class PipelinePhasesTest {
                         rrsets(null, owned("idp.qits", "A", IDP_VIP, "private", 60)))
                 .answer(zonePage("public"), 200, rrsets(null));
 
-        new PipelinePhases(seedRecordBoot(http)).seedRecord(new CiLogStreamTest.Recorder(), "idp",
+        new PipelinePhases(seedRecordBoot(http)).seedRecord(new Recorder(), "idp",
                 "qits-idp");
 
         assertThat(http.calls).containsOnly(zonePage("private"), zonePage("public"));
@@ -2857,7 +2960,7 @@ class PipelinePhasesTest {
                 .answer(zonePage("public"), 200, rrsets(null))
                 .answer(set, 201, "{}");
 
-        new PipelinePhases(seedRecordBoot(http)).seedRecord(new CiLogStreamTest.Recorder(), "idp",
+        new PipelinePhases(seedRecordBoot(http)).seedRecord(new Recorder(), "idp",
                 "qits-idp");
 
         assertThat(http.calls).containsExactly(zonePage("private"), zonePage("public"), set);
@@ -2876,7 +2979,7 @@ class PipelinePhasesTest {
                 .answer(delete, 204, "")
                 .answer("POST " + ZONE, 201, "{}");
 
-        new PipelinePhases(seedRecordBoot(http)).seedRecord(new CiLogStreamTest.Recorder(), "idp",
+        new PipelinePhases(seedRecordBoot(http)).seedRecord(new Recorder(), "idp",
                 "qits-idp");
 
         assertThat(http.calls).containsExactly(zonePage("private"), zonePage("public"), delete,
@@ -2890,7 +2993,7 @@ class PipelinePhasesTest {
                 .answer(zonePage("private"), 200, rrsets(null))
                 .answer(zonePage("public"), 200, rrsets(null))
                 .answer("POST " + ZONE, 409, "{\"error\":{\"code\":\"uniqueness_error\"}}");
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(seedRecordBoot(http)).seedRecord(ctx, "idp", "qits-idp");
 
@@ -2903,7 +3006,7 @@ class PipelinePhasesTest {
     void anApplicationAfterQitsDnsWritesNothing() throws Exception {
         CannedHttp http = new CannedHttp();
 
-        new PipelinePhases(seedRecordBoot(http)).seedRecord(new CiLogStreamTest.Recorder(),
+        new PipelinePhases(seedRecordBoot(http)).seedRecord(new Recorder(),
                 "mirror", "qits-mirror");
 
         assertThat(http.calls).isEmpty();
@@ -2916,7 +3019,7 @@ class PipelinePhasesTest {
                 rrsets(null, NODE, REGISTRY_CNAME));
         Boot boot = dnsBoot(http);
 
-        new PipelinePhases(boot).dnsRecords().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).dnsRecords().action().run(new Recorder());
 
         assertThat(http.calls).containsOnly(zonePage(1));
     }
@@ -2930,7 +3033,7 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp().answer(zonePage(1), 200, rrsets(null, NODE))
                 .answer(ZONE_POST, 409, "{\"error\":{\"code\":\"uniqueness_error\"}}");
         Boot boot = dnsBoot(http);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         assertThatThrownBy(() -> new PipelinePhases(boot).dnsRecords().action().run(ctx))
                 .isInstanceOf(IllegalStateException.class)
@@ -2950,7 +3053,7 @@ class PipelinePhasesTest {
         Boot boot = dnsBoot(http);
 
         assertThatThrownBy(() -> new PipelinePhases(boot).dnsRecords().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("node A holds [198.51.100.9], not 203.0.113.7")
                 .hasMessageNotContaining("CNAME");
@@ -2964,7 +3067,7 @@ class PipelinePhasesTest {
                 .answer(zonePage(2), 200, rrsets(null, REGISTRY_CNAME));
         Boot boot = dnsBoot(http);
 
-        new PipelinePhases(boot).dnsRecords().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).dnsRecords().action().run(new Recorder());
 
         // Read once to plan the writes (none: both are on some page), once by the wait.
         assertThat(http.calls).containsExactly(zonePage(1), zonePage(2), zonePage(1), zonePage(2));
@@ -2978,7 +3081,7 @@ class PipelinePhasesTest {
         Boot boot = dnsBoot(http);
 
         assertThatThrownBy(() -> new PipelinePhases(boot).dnsRecords().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("the zone was not read: zones/qits-dev.eu/rrsets answered 401")
                 .hasMessageNotContaining(HETZNER_TOKEN);
@@ -3003,7 +3106,7 @@ class PipelinePhasesTest {
         Boot boot = edgeBoot(http, DOMAIN);
         assertThat(boot.registryCertificateProven()).isFalse();
 
-        new PipelinePhases(boot).registryReady().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(boot).registryReady().action().run(new Recorder());
 
         assertThat(asked[0]).isEqualTo(3);
         assertThat(http.calls).containsOnly(REGISTRY_V2);
@@ -3011,7 +3114,7 @@ class PipelinePhasesTest {
         assertThat(boot.registryHost()).isEqualTo("registry.qits.qits-dev.eu");
         assertThat(boot.artifacts.base()).isEqualTo(boot.config.artifactsUrl());
         assertThat(boot.addresses.throughEdge(Boot.REGISTRY_LABEL)).isFalse();
-        assertThat(boot.addresses.throughEdge(Boot.CI_LABEL)).isFalse();
+        assertThat(boot.addresses.throughEdge(Boot.RELEASE_LABEL)).isFalse();
         assertThat(boot.projects.base()).isEqualTo(boot.config.projectsUrl());
     }
 
@@ -3030,7 +3133,7 @@ class PipelinePhasesTest {
         Boot boot = runnerBoot(runner, http, env);
 
         assertThatThrownBy(() -> new PipelinePhases(boot).registryReady().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("https://registry.qits.qits-dev.eu/v2/: no answer ("
                         + UNTRUSTED)
@@ -3039,7 +3142,7 @@ class PipelinePhasesTest {
 
         for (Phase push : List.of(new PipelinePhases(boot).imagesPublish(),
                 new PipelinePhases(boot).seedImagesPublish())) {
-            assertThatThrownBy(() -> push.action().run(new CiLogStreamTest.Recorder()))
+            assertThatThrownBy(() -> push.action().run(new Recorder()))
                     .as(push.id())
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("no push before registry.qits.qits-dev.eu serves a "
@@ -3058,7 +3161,7 @@ class PipelinePhasesTest {
             Boot boot = edgeBoot(http, env);
 
             assertThatThrownBy(() -> new PipelinePhases(boot).registryReady().action()
-                    .run(new CiLogStreamTest.Recorder()))
+                    .run(new Recorder()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("'" + mode + "'")
                     .hasMessageContaining("production");
@@ -3075,7 +3178,7 @@ class PipelinePhasesTest {
         boot.addresses.ready(List.of(Boot.REGISTRY_LABEL));
 
         assertThatThrownBy(() -> new PipelinePhases(boot).registryReady().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("registry.qits.qits-dev.eu is already proven");
         assertThat(http.calls).isEmpty();
@@ -3392,7 +3495,7 @@ class PipelinePhasesTest {
         ScriptedRunner runner = hostDocker(false, ScriptedRunner.ok("joined the private network as "
                 + "100.96.0.16"), REACHED, "401");
         Boot boot = joinBoot(runner);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(boot).hostJoin().action().run(ctx);
 
@@ -3446,7 +3549,7 @@ class PipelinePhasesTest {
     @Test
     void theRegistryIsProvedThroughTheTunnelsResolverFromTheHost() throws Exception {
         ScriptedRunner runner = hostDocker(true, ScriptedRunner.ok(), REACHED, "401");
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(joinBoot(runner)).registryTunnel().action().run(ctx);
 
@@ -3467,7 +3570,7 @@ class PipelinePhasesTest {
     void aHostAlreadyJoinedAsTheTargetOnlyWaits() throws Exception {
         ScriptedRunner runner = hostDocker(true, ScriptedRunner.failed("must not run"), REACHED,
                 "401");
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         new PipelinePhases(joinBoot(runner)).hostJoin().action().run(ctx);
 
@@ -3499,7 +3602,7 @@ class PipelinePhasesTest {
             ScriptedRunner runner = hostDocker(false, ScriptedRunner.failed(refusal), REACHED, "401");
 
             assertThatThrownBy(() -> new PipelinePhases(joinBoot(runner)).hostJoin().action()
-                    .run(new CiLogStreamTest.Recorder()))
+                    .run(new Recorder()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("qits-node-tunnel join did not join this host")
                     .hasMessageContaining(refusal)
@@ -3522,7 +3625,7 @@ class PipelinePhasesTest {
                         : base.run(Cmd.of(command), null));
 
         assertThatThrownBy(() -> new PipelinePhases(joinBoot(runner)).hostJoin().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .hasMessageContaining("fetching qits-node-tunnel")
                 .hasMessageContaining("401 Unauthorized");
         assertThat(runner.lines().getLast()).isEqualTo("docker rm -f qits-bootstrap-host-join");
@@ -3539,7 +3642,7 @@ class PipelinePhasesTest {
                 ScriptedRunner.failed("qits-node-tunnel is not active"), "401");
 
         assertThatThrownBy(() -> new PipelinePhases(joinBoot(runner)).hostJoin().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("gave up waiting for this host's qits0 tunnel to 100.96.0.1")
                 .hasMessageContaining("last seen: qits-node-tunnel is not active")
@@ -3558,7 +3661,7 @@ class PipelinePhasesTest {
                         ? ScriptedRunner.failed("no TCP connect to 100.96.0.1:53")
                         : base.run(Cmd.of(command), null));
 
-        new PipelinePhases(joinBoot(runner)).hostJoin().action().run(new CiLogStreamTest.Recorder());
+        new PipelinePhases(joinBoot(runner)).hostJoin().action().run(new Recorder());
 
         assertThat(polls.get()).isEqualTo(3);
         // The registry is proved by registry-tunnel, after its seed deploy (qits-3273).
@@ -3575,7 +3678,7 @@ class PipelinePhasesTest {
             ScriptedRunner runner = hostDocker(true, ScriptedRunner.ok(), REACHED, probe);
 
             assertThatThrownBy(() -> new PipelinePhases(joinBoot(runner)).registryTunnel().action()
-                    .run(new CiLogStreamTest.Recorder()))
+                    .run(new Recorder()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("https://registry.qits.qits-dev.eu/v2/ through 100.96.0.1")
                     .hasMessageContaining("last seen: " + probe)
@@ -3612,7 +3715,7 @@ class PipelinePhasesTest {
         boot.state.targetId = null;
 
         assertThatThrownBy(() -> new PipelinePhases(boot).hostJoin().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class);
         assertThat(runner.lines()).isEmpty();
     }
@@ -3676,7 +3779,7 @@ class PipelinePhasesTest {
                 .answer(TG_MANIFEST, 200, "")
                 .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
         Boot boot = tgPhaseBoot(runner, http);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         startTarget(boot, ctx);
 
@@ -3763,7 +3866,7 @@ class PipelinePhasesTest {
                 .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
         Boot boot = tgPhaseBoot(runner, http);
         PipelinePhases phases = new PipelinePhases(boot);
-        CiLogStreamTest.Recorder ctx = new CiLogStreamTest.Recorder();
+        Recorder ctx = new Recorder();
 
         phases.localhostTarget().action().run(ctx);
 
@@ -3793,7 +3896,7 @@ class PipelinePhasesTest {
         Boot boot = tgPhaseBoot(runner, http);
         boot.state.targetId = "left-by-an-earlier-phase";
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("somebody's");
         assertThat(beyondTheBearer(http)).containsExactly("GET " + TARGETS);
@@ -3802,7 +3905,7 @@ class PipelinePhasesTest {
         assertThat(temp.resolve(".qits-bootstrap.env")).doesNotExist();
 
         assertThatThrownBy(() -> new PipelinePhases(boot).localhostTargetConnected()
-                .action().run(new CiLogStreamTest.Recorder()))
+                .action().run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("started no runner");
         assertThat(beyondTheBearer(http)).containsExactly("GET " + TARGETS);
@@ -3815,7 +3918,7 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 503, "down");
         Boot boot = tgPhaseBoot(runner, http);
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("did not list its targets");
         assertThat(runner.argv).isEmpty();
@@ -3850,7 +3953,7 @@ class PipelinePhasesTest {
                 .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         assertThat(runner.lines()).contains("docker tag qits/qits-system-runner:" + TG_PIN + " "
                 + TG_IMAGE_REF);
@@ -3869,7 +3972,7 @@ class PipelinePhasesTest {
                 tgRow(RUNNER_ID, "localhost", true, false, "2026-10-23T10:00:00Z", null)));
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         assertThat(runner.lines()).contains("docker ps -a --filter label=qits.system.runner.process="
                 + RUNNER_ID + " --format {{.Names}} {{.State}}", "docker start " + TG_CONTAINER);
@@ -3890,7 +3993,7 @@ class PipelinePhasesTest {
                 tgRow(RUNNER_ID, "localhost", true, true, "2026-10-23T10:00:00Z", null)));
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker start")
                 || line.startsWith("docker create"));
@@ -3910,7 +4013,7 @@ class PipelinePhasesTest {
                 tgRow(RUNNER_ID, "localhost", true, false, "2026-10-23T10:00:00Z", null)));
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         assertThat(tgCalls(http)).containsExactly("GET " + TARGETS);
         assertThat(runOf(runner)).isNotNull()
@@ -3932,7 +4035,7 @@ class PipelinePhasesTest {
                 .answer("POST " + TARGETS + "/" + RUNNER_ID + "/registration-token", 409, "{}");
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         assertThat(runOf(runner)).isNotNull()
                 .doesNotContain("QITS_SYSTEM_RUNNER_REGISTRATION_TOKEN");
@@ -3945,7 +4048,7 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 200, tgListing());
         Boot boot = runnerPhaseBoot(runner, http, Map.of("QITS_MACHINE_AUTH", "0"));
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("QITS_MACHINE_AUTH=0");
         assertThat(tgCalls(http)).containsExactly("GET " + TARGETS);
@@ -3963,7 +4066,7 @@ class PipelinePhasesTest {
                 .answer("POST " + TARGETS, 503, "This qits-system commissions no credentials");
         Boot boot = tgPhaseBoot(runner, refused);
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("503").hasMessageContaining("commissions no credentials");
         assertThat(runOf(runner)).isNull();
@@ -3973,7 +4076,7 @@ class PipelinePhasesTest {
                         false, false, null, null) + ",\"installLine\":\"secret-looking-body\"}");
         Boot second = tgPhaseBoot(runner, tokenless);
 
-        assertThatThrownBy(() -> startTarget(second, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(second, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no registration token")
                 .hasMessageNotContaining("secret-looking-body");
@@ -3989,7 +4092,7 @@ class PipelinePhasesTest {
                 .answer(TG_MANIFEST, 404, "");
         Boot boot = tgPhaseBoot(runner, http);
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits/qits-system-runner:" + TG_PIN)
                 .hasMessageContaining("rerun without QITS_SKIP_BUILD");
@@ -4010,7 +4113,7 @@ class PipelinePhasesTest {
                 tgRow(RUNNER_ID, "localhost", true, false, "2026-10-23T10:00:00Z", null)));
         Boot boot = tgPhaseBoot(runner, http);
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("target localhost (" + RUNNER_ID)
                 .hasMessageContaining("qits-system-runner-state-7c1d2f0e")
@@ -4031,7 +4134,7 @@ class PipelinePhasesTest {
                 .answer(rotate, 200, tgRegistration(RUNNER_ID, "qits_tok_rotated789"));
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         assertThat(tgCalls(http)).containsExactly("GET " + TARGETS, rotate);
         assertThat(http.headers.get(rotate))
@@ -4063,7 +4166,7 @@ class PipelinePhasesTest {
         Boot boot = runnerPhaseBoot(runner, http, Map.of("QITS_EDGE_READY_TIMEOUT", "PT0.2S",
                 "QITS_POLL_INTERVAL", "PT0.001S"));
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no resolver is deployed yet")
                 .hasMessageContaining("qits-dns")
@@ -4088,7 +4191,7 @@ class PipelinePhasesTest {
                 tgRow(RUNNER_ID, "localhost", true, false, "2026-10-23T10:00:00Z", null)));
         Boot boot = tgPhaseBoot(runner, http);
 
-        startTarget(boot, new CiLogStreamTest.Recorder());
+        startTarget(boot, new Recorder());
 
         List<String> lines = runner.lines();
         int removed = lines.indexOf(lines.stream().filter(line -> line.startsWith("docker rm ")
@@ -4127,7 +4230,7 @@ class PipelinePhasesTest {
                 .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
         Boot boot = tgPhaseBoot(runner, http);
 
-        assertThatThrownBy(() -> startTarget(boot, new CiLogStreamTest.Recorder()))
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("joining the target container to qits-private failed");
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker rm ")
@@ -4156,7 +4259,7 @@ class PipelinePhasesTest {
         boot.state.targetId = RUNNER_ID;
 
         new PipelinePhases(boot).localhostTargetConnected().action()
-                .run(new CiLogStreamTest.Recorder());
+                .run(new Recorder());
 
         assertThat(beyondTheBearer(http)).containsExactly("GET " + TARGETS, greenlight,
                 "GET " + TARGETS);
@@ -4175,7 +4278,7 @@ class PipelinePhasesTest {
         boot.state.targetId = RUNNER_ID;
 
         new PipelinePhases(boot).localhostTargetConnected().action()
-                .run(new CiLogStreamTest.Recorder());
+                .run(new Recorder());
 
         assertThat(beyondTheBearer(http)).containsExactly("GET " + TARGETS);
     }
@@ -4192,7 +4295,7 @@ class PipelinePhasesTest {
         boot.state.targetId = RUNNER_ID;
 
         assertThatThrownBy(() -> new PipelinePhases(boot).localhostTargetConnected().action()
-                .run(new CiLogStreamTest.Recorder()))
+                .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("still quarantined")
                 .hasMessageContaining("awaiting its first health check");
@@ -4225,7 +4328,8 @@ class PipelinePhasesTest {
 
         assertThat(images.stream().map(image -> image.repository() + ":" + image.tag()))
                 .endsWith("qits/qits-system-runner:7", "qits/workspace-base:1", "qits/workspace:10");
-        assertThat(PipelinePhases.storeImages("7")).hasSize(SeedPhases.STEP_IMAGES.size() + 1);
+        // The step images, then release-tools (qits-4061), then the runner.
+        assertThat(PipelinePhases.storeImages("7")).hasSize(SeedPhases.STEP_IMAGES.size() + 2);
     }
 
     /**

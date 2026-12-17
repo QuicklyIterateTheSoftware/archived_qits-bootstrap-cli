@@ -725,6 +725,26 @@ public class Docker {
     }
 
     /**
+     * The same, and also exported as a layout into {@link #OCI_SEED_VOLUME} for a later build to
+     * start from (qits-4061: ci-slot, which release-tools starts from).
+     *
+     * @param exportLayout the layout to export the image to, or null for none
+     */
+    public ProcessResult buildWithFile(String tag, Path dockerfile, Path context,
+                                       List<String> extraBuildArgs, String target,
+                                       String exportLayout, Consumer<String> out) {
+        if (exportLayout != null) {
+            ensureVolume(OCI_SEED_VOLUME, out);
+            ProcessResult cleared = runner.run(Cmd.of(clearLayoutCommand(exportLayout)), out);
+            if (!cleared.ok()) {
+                return cleared;
+            }
+        }
+        return buildkitBuild(tag, dockerfile.getParent(), dockerfile.getFileName().toString(),
+                context, extraBuildArgs, Map.of(), List.of(), exportLayout, target, out);
+    }
+
+    /**
      * <b>The run's store of PLATFORM-BUILT BASE images</b> (qits-889), one OCI image layout per
      * image under {@code /<layout>}. qits-buildkitd is a daemon of its own: it cannot read the host
      * daemon's image store, so an image this run built and {@code docker load}ed is invisible to a

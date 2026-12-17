@@ -24,10 +24,24 @@ public final class PhaseReads {
     private PhaseReads() {
     }
 
-    /** The release replays' and deploys' {@code SCMRelease}, as the phase composes it for ci. */
-    public static String releaseEvent(String projectId, String repositoryId, String repoName,
-                                      String version, String commitSha) {
-        return PipelinePhases.releaseEvent(projectId, repositoryId, repoName, version, commitSha);
+    /** {@code release-*}: what the train makes of one read of a release request. */
+    public static String[] requestVerdict(Http.Response answer) {
+        PipelinePhases.RequestVerdict verdict =
+                PipelinePhases.requestVerdict(
+                        eu.wohlben.qits.cli.bootstrap.api.Json.parse(answer.body()).path("request"));
+        return new String[] {verdict.version(), verdict.stop(), verdict.waiting()};
+    }
+
+    /** {@code release-*}: whether a listed request carries the branch. */
+    public static boolean carries(JsonNode request, String branch) {
+        return PipelinePhases.carries(request, branch);
+    }
+
+    /** {@code release-*}: the {@code latest} qits-maintenance lists for a pin, as a calver. */
+    public static String maintenanceLatest(Http.Response answer, String ecosystem, String name) {
+        return PipelinePhases.latestOf(eu.wohlben.qits.cli.bootstrap.api.Json.parse(answer.body()),
+                new eu.wohlben.qits.bootstrap.graph.Coordinate(
+                        eu.wohlben.qits.bootstrap.graph.Ecosystem.valueOf(ecosystem), name));
     }
 
     /** {@code qits-project}: the {@code qits} project's id in a listing. */

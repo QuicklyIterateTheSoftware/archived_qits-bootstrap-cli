@@ -572,12 +572,15 @@ class PlatformModelTest {
         // in the seed stack.
         // The registry is the Go service since qits-3560; the Java one left the seed, and the
         // train deploys it.
+        // qits-maintenance and qits-release are in it since 2026-12-17 (qits-4061): the train
+        // releases every repository through qits-release, and waits on qits-maintenance.
         assertThat(PlatformModel.CORE).containsExactlyInAnyOrder(
                 "mirror", "artifacts-goservice", "githost-goservice", "projects-goservice",
                 "containers", "deployments", "idp", "certificates-goservice", "events-goservice", "system",
-                "workspaces-goservice", "network-access", "gateway", "dns", "oci-postgresql");
-        assertThat(PlatformModel.SEED_DEPLOY_ONLY)
-                .containsExactlyInAnyOrder("network-access", "gateway", "dns");
+                "workspaces-goservice", "network-access", "gateway", "dns", "maintenance-goservice",
+                "release", "oci-postgresql");
+        assertThat(PlatformModel.SEED_DEPLOY_ONLY).containsExactlyInAnyOrder("network-access",
+                "gateway", "dns", "maintenance-goservice", "release");
         // qits-public is a train deploy, never seeded: no service the boot brings up claims a
         // path on it.
         assertThat(PlatformModel.CORE).doesNotContain("public");
@@ -604,8 +607,12 @@ class PlatformModelTest {
         assertThat(PlatformModel.SEED_DEPLOYED).containsExactly(
                 "idp", "certificates-goservice", "projects-goservice", "workspaces-goservice", "events-goservice", "dns", "mirror",
                 "githost-goservice", "containers", "system", "network-access",
-                "gateway", "artifacts-goservice");
-        // The registry's seed deploy waits for host-join (qits-3273), and it is the last.
+                "gateway", "maintenance-goservice", "release", "artifacts-goservice");
+        // The registry's seed deploy waits for host-join (qits-3273), and it is the last of this
+        // list. qits-maintenance's and qits-release's wait for the target (qits-4061).
+        assertThat(PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN)
+                .containsExactly("maintenance-goservice", "release");
+        assertThat(PlatformModel.SEED_DEPLOYED).containsAll(PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN);
         assertThat(PlatformModel.SEED_DEPLOYED.getLast())
                 .isEqualTo(PlatformModel.SEED_DEPLOYED_AFTER_HOST_JOIN);
         assertThat(PlatformModel.SEED_DEPLOYED).doesNotContain("deployments", "oci-postgresql");
@@ -983,10 +990,10 @@ class PlatformModelTest {
         deploysBefore(List.of(PlatformModel.PROJECTS, "mirror", PlatformModel.ARTIFACTS, PlatformModel.GITHOST),
                 PlatformModel.MAINTENANCE,
                 "its scheduler reads those four");
-        // NOT A SEED SERVICE, and that is the whole difference from the orchestrator's rollout:
-        // nothing calls it, so nothing waits on it. No seed block, no seed image, no placeholder
-        // bundle — the train restores it from its last release like any other application.
-        assertThat(PlatformModel.CORE).doesNotContain(PlatformModel.MAINTENANCE);
+        // A SEED SERVICE since qits-4061: the train waits on it. It is seed-deployed by the
+        // deployer, after the registry, with no block in the seed stack.
+        assertThat(PlatformModel.CORE).contains(PlatformModel.MAINTENANCE);
+        assertThat(PlatformModel.SEED_DEPLOY_ONLY).contains(PlatformModel.MAINTENANCE);
         assertThat(PlatformModel.seedUiPath(PlatformModel.MAINTENANCE)).isEmpty();
         // It carries version identity, so a restoring boot stands it at its newest release rather
         // than shipping main.
@@ -1334,12 +1341,11 @@ class PlatformModelTest {
     @Test
     void deferredToPhaseFourIsExactlyTheSixSatellitesAndNotBuiltTheThreeRetiredEntries() {
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet()).containsExactlyInAnyOrder(
-                "stt", "docs", "observability", "maintenance-goservice", "orchestrator", "landing-app",
+                "stt", "docs", "observability", "orchestrator", "landing-app",
                 "bootstrap-javalib", "public",
                 // qits-3320, qits-3709: deployed by the train, and nothing the boot brings up calls them.
-                "egress-goservice", "toggles", "agents", "agents-daemon",
-                // qits-3493: the same terms.
-                "release");
+                "egress-goservice", "toggles", "agents", "agents-daemon");
+        // qits-maintenance and qits-release left it: the seed builds them (qits-4061).
         assertThat(PlatformModel.NOT_BUILT.keySet()).containsExactlyInAnyOrder(
                 "oci-workspace-editor");
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet())
