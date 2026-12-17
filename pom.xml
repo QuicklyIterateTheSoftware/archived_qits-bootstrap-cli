@@ -65,11 +65,12 @@
         <qits.idp-golden-masters.version>2026.1215.110042</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1213.221827</qits.artifacts-goservice-golden-masters.version>
-        <!-- qits-system's (qits-1535): the targets doors the target-* phases call. The pinned
-             release predates the targets module, so every row against it is pending until a
-             qits-maintenance bump brings its states. qits-workspaces has no pin any more: the
-             bootstrap calls none of its doors since the target replaced its runner. -->
-        <qits.system-golden-masters.version>2026.1216.212008</qits.system-golden-masters.version>
+        <!-- qits-system's (qits-1535): the targets doors the target-* phases call, published by
+             qits-system-goservice. Moved by hand once in qits-4010, while its bump was blocked,
+             because createTarget lost its ci reservation in that same release. qits-workspaces has
+             no pin any more: the bootstrap calls none of its doors since the target replaced its
+             runner. -->
+        <qits.system-golden-masters.version>2026.1217.184118</qits.system-golden-masters.version>
         <qits.containers-golden-masters.version>2026.1210.152914</qits.containers-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
              as the providers' verifiers and every other consumer on the estate. -->

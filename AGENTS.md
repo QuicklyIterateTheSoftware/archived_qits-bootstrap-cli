@@ -553,8 +553,8 @@ forced. Add to that list rather than deviating quietly.
   writes any of the three — `SeedPhases.dockerConfig` and the `docker-configs` phase are gone.
 - **This host's TARGET holds the socket as a CONTAINER, and never as a deployment.** Every CI run
   is a lease on a qits-system target since qits-1547 (and every workspace one since qits-1535), so
-  `target-localhost` declares target `localhost` at `POST /system/api/targets` (reservations: ci from
-  `TargetSlots`, workspace 1, desk 1) and `target-runner` starts the normal `qits/qits-system-runner` image the way
+  `target-localhost` declares target `localhost` at `POST /system/api/targets` (reservations:
+  workspace 1, desk 1; total slots from `TargetSlots`) and `target-runner` starts the normal `qits/qits-system-runner` image the way
   qits-2775 starts its successor: `docker create` with the resolver edge's VIP and upstreams as
   `--dns`, `docker network connect qits-private`, `docker start` (qits-2811; no resolver edge fails
   the phase) — the install line's container contract, plus the three shared volumes of this

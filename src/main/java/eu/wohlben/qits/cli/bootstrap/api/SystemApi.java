@@ -79,10 +79,8 @@ public class SystemApi {
      * <p>
      * <b>Never {@link Http.Response#describe()} a successful answer</b>: its body carries the token.
      */
-    public Http.Response createTarget(String name, String description, int ci, int workspace,
-                                      int desk) {
-        String reservations = "{\"ci\":" + ci + ",\"workspace\":" + workspace + ",\"desk\":" + desk
-                + "}";
+    public Http.Response createTarget(String name, String description, int workspace, int desk) {
+        String reservations = "{\"workspace\":" + workspace + ",\"desk\":" + desk + "}";
         return http.postJson(base + "/api/targets",
                 Json.object("name", name, "description", description,
                         "reservations", Json.verbatim(reservations)),

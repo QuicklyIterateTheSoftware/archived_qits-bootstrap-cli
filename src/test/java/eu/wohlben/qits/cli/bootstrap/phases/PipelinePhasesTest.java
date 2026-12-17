@@ -3152,7 +3152,6 @@ class PipelinePhasesTest {
             throws Exception {
         Map<String, String> config = new java.util.HashMap<>(DOMAIN);
         config.putAll(env);
-        config.putIfAbsent("QITS_CI_CONCURRENT_BUILDS", "2");
         http.answer("FORM http://prod-qits-idp:8080/idp/token", 200,
                 "{\"access_token\":\"bootstrap-bearer\",\"expires_in\":3600}");
         Boot boot = runnerBoot(runner, http, config);
@@ -3685,11 +3684,10 @@ class PipelinePhasesTest {
         startTarget(boot, ctx);
 
         int slots = eu.wohlben.qits.cli.bootstrap.platform.TargetSlots.targetSlotsFor(
-                eu.wohlben.qits.cli.bootstrap.platform.TargetSlots.hostMemoryBytes(), 2, 2);
-        // min_ci is this host's concurrent builds (QITS_CI_CONCURRENT_BUILDS=2 in this boot).
+                eu.wohlben.qits.cli.bootstrap.platform.TargetSlots.hostMemoryBytes(), 2);
         assertThat(http.bodies.get("POST " + TARGETS))
                 .isEqualTo("{\"name\":\"localhost\",\"description\":\"this platform's own host,"
-                        + " declared by qits-bootstrap\",\"reservations\":{\"ci\":2,\"workspace\":1,"
+                        + " declared by qits-bootstrap\",\"reservations\":{\"workspace\":1,"
                         + "\"desk\":1}}");
         assertThat(http.headers.get("POST " + TARGETS))
                 .containsEntry("Authorization", "Bearer bootstrap-bearer");

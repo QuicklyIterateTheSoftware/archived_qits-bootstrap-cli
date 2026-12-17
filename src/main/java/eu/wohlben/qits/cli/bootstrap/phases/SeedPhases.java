@@ -13,7 +13,6 @@ import eu.wohlben.qits.cli.bootstrap.config.WrapperDir;
 import eu.wohlben.qits.cli.bootstrap.engine.Phase;
 import eu.wohlben.qits.cli.bootstrap.engine.PhaseContext;
 import eu.wohlben.qits.cli.bootstrap.platform.BootstrapState;
-import eu.wohlben.qits.cli.bootstrap.platform.TargetSlots;
 import eu.wohlben.qits.cli.bootstrap.platform.ComposeTemplate;
 import eu.wohlben.qits.cli.bootstrap.platform.Docker;
 import eu.wohlben.qits.cli.bootstrap.platform.DomainTokens;
@@ -195,13 +194,6 @@ public class SeedPhases {
             ctx.log("  docker compose: present");
             ctx.log("  " + Docker.BUILDKITD + " (" + Docker.BUILDKIT_IMAGE
                     + "): enforced 9g memory and 4 cpu limits");
-            // PRINTED, because it is derived and because getting it wrong stops the machine rather
-            // than the boot: the builds it sizes run on the host daemon, outside every cgroup this
-            // run sets.
-            ctx.log("  qits-ci concurrent builds: " + boot.config.ciConcurrentBuildsEffective()
-                    + " (" + (boot.config.ciConcurrentBuilds().isPresent()
-                            ? "QITS_CI_CONCURRENT_BUILDS override, "
-                            : "") + TargetSlots.describe(TargetSlots.hostMemoryBytes()) + ")");
             boot.state.swarm = ensureSwarm(boot.docker, ctx::log);
             ctx.log("  swarm: " + boot.state.swarm);
             noteRegistryMirror(ctx);

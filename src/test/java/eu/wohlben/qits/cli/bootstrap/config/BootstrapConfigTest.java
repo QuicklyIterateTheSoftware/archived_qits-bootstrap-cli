@@ -22,20 +22,14 @@ class BootstrapConfigTest {
     }
 
     /**
-     * <b>The build concurrency is unset by default and COMPUTED, and an operator's value wins.</b>
-     * The formula is {@link eu.wohlben.qits.cli.bootstrap.platform.TargetSlots}'s and is tested
-     * there; what is proved here is that {@code QITS_CI_CONCURRENT_BUILDS} reaches this knob at all
-     * — the override exists because the number that has to be right is the one on the host.
+     * {@code QITS_CI_CONCURRENT_BUILDS} went with the ci slot type (qits-4010). An old {@code .env}
+     * that still sets it must not stop a boot.
      */
     @Test
-    void ciConcurrentBuildsIsComputedUnlessAnOperatorSaysOtherwise() {
-        assertThat(from(Map.of()).ciConcurrentBuilds()).isEmpty();
-        assertThat(from(Map.of()).ciConcurrentBuildsEffective()).isGreaterThanOrEqualTo(1);
+    void anOldEnvWithTheRetiredCiConcurrencyStillLoads() {
+        BootstrapConfig config = from(Map.of("QITS_CI_CONCURRENT_BUILDS", "2"));
 
-        BootstrapConfig pinned = from(Map.of("QITS_CI_CONCURRENT_BUILDS", "4"));
-
-        assertThat(pinned.ciConcurrentBuilds()).contains(4);
-        assertThat(pinned.ciConcurrentBuildsEffective()).isEqualTo(4);
+        assertThat(config.envName()).isEqualTo(from(Map.of()).envName());
     }
 
     @Test

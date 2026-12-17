@@ -790,11 +790,11 @@ final class BootstrapContract {
             new Case(SYSTEM, Trigger.phase("target-localhost"), "no target", "createTarget",
                     Request.json("POST", "/system/api/targets",
                             "{\"name\":\"lab\",\"description\":\"the lab box\","
-                                    + "\"reservations\":{\"ci\":2,\"workspace\":2,\"desk\":1}}"),
+                                    + "\"reservations\":{\"workspace\":2,\"desk\":1}}"),
                     201, List.of("$.target.id", "$.registrationToken", "$.installLine"),
                     (base, params, recorded, op) -> {
                         JsonNode answer = eu.wohlben.qits.cli.bootstrap.api.Json.parse(
-                                system(base).createTarget("lab", "the lab box", 2, 2, 1).body());
+                                system(base).createTarget("lab", "the lab box", 2, 1).body());
                         assertThat(SystemApi.targetOf(answer).path("id").asText()).isNotBlank();
                         assertThat(SystemApi.registrationToken(answer)).isPresent();
                         assertThat(SystemApi.runnerUrl(answer.path("installLine").asText()))

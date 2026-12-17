@@ -3480,10 +3480,8 @@ public class PipelinePhases {
     static final String TARGET_TOKEN_ENV = "QITS_SYSTEM_RUNNER_REGISTRATION_TOKEN";
 
     /**
-     * What the target is declared with, and why. A workspace and a desk are kept free on this
-     * host whatever else it runs; CI gets its share from {@link TargetSlots} ({@code min_ci}, the
-     * host's concurrent builds), because since qits-1547 every CI run of this platform — the first
-     * release replay of this boot included — is a CI lease on this target.
+     * What the target is declared with: a workspace and a desk are kept free on this host
+     * whatever else it runs. Its total slots come from {@link TargetSlots}.
      */
     static final int TARGET_MIN_WORKSPACE = 1;
 
@@ -3778,8 +3776,7 @@ public class PipelinePhases {
             // the private edge.
             PrivateEdgeResolvers.Resolvers resolvers = awaitResolverEdge(ctx,
                     boot.config.edgeReadyTimeout(), "This host's target runner and its leases");
-            int minCi = boot.config.ciConcurrentBuildsEffective();
-            int slots = TargetSlots.targetSlotsFor(TargetSlots.hostMemoryBytes(), minCi,
+            int slots = TargetSlots.targetSlotsFor(TargetSlots.hostMemoryBytes(),
                     TARGET_MIN_WORKSPACE + TARGET_MIN_DESK);
 
             String id;
@@ -3787,7 +3784,7 @@ public class PipelinePhases {
             boolean registered = false;
             if (decision.claim() == RunnerClaim.DECLARE) {
                 Http.Response created = boot.system.createTarget(LOCALHOST_RUNNER,
-                        TARGET_DESCRIPTION, minCi, TARGET_MIN_WORKSPACE, TARGET_MIN_DESK);
+                        TARGET_DESCRIPTION, TARGET_MIN_WORKSPACE, TARGET_MIN_DESK);
                 if (created.status() != 201) {
                     // Only a refusal is described: a 2xx body carries the token.
                     throw new IllegalStateException("declaring target " + LOCALHOST_RUNNER
@@ -3802,7 +3799,7 @@ public class PipelinePhases {
                 issued = targetIssued(answer, "the create");
                 ctx.log("  declared target " + LOCALHOST_RUNNER + " (" + id + "): reservations "
                         + "workspace " + TARGET_MIN_WORKSPACE + ", desk " + TARGET_MIN_DESK
-                        + ", ci " + minCi + "; " + slots + " slots — recorded in "
+                        + "; " + slots + " slots — recorded in "
                         + recorded.file());
             } else {
                 id = requireTargetId(Json.text(decision.row(), "id"));
