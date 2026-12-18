@@ -176,6 +176,20 @@ public interface BootstrapConfig {
     Optional<String> acmeExtraSans();
 
     /**
+     * <b>The platform's Android signing key</b> (qits-2397): a path to a PKCS#12 keystore to
+     * import, or {@code new} to have the platform make one. Required when the estate holds an
+     * {@code archetype: android-app} repository, because an app signed with one key can never be
+     * updated by another. {@link AndroidSigningKey} checks the shape and the pairing.
+     */
+    Optional<String> androidSigningKey();
+
+    /** The keystore's password, in a file of its own; required with a keystore path. */
+    Optional<String> androidSigningKeyPasswordFile();
+
+    /** The directory {@code new} writes the made key to; required with {@code new}. */
+    Optional<String> androidSigningKeyOut();
+
+    /**
      * The Hetzner Cloud token for the domain's zone, and it has two holders (qits-2618). The SEED
      * edge reads it from a swarm secret and calls Hetzner directly, for the first certificate and
      * the first records; the deployer setting {@code qits-egress QITS_EGRESS_SECRET_HETZNER_DNS}

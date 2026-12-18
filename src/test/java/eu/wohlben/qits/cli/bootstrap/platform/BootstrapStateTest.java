@@ -214,4 +214,32 @@ class BootstrapStateTest {
 
         assertThat(reread.bootstrapSecret(client)).contains("secret-" + client);
     }
+
+    /**
+     * <b>The release sealing key is made once and kept</b> (qits-2397): a different one leaves the
+     * sealed signing key unreadable, so it is written the moment it is made, a rerun reads it
+     * back, and a write of another key keeps it.
+     */
+    @Test
+    void theReleaseSealingKeyIsMadeOnceAndKept() throws Exception {
+        Path file = temp.resolve(BootstrapState.FILE_NAME);
+        Files.writeString(file, "IDP_SECRET_PROD_QITS_BOOTSTRAP=kept-secret\n");
+        BootstrapState first = new BootstrapState(file);
+        first.read();
+
+        String made = first.releaseSealingKey(new java.security.SecureRandom());
+
+        assertThat(java.util.Base64.getDecoder().decode(made)).hasSize(32);
+        assertThat(Files.readString(file)).contains(BootstrapState.RELEASE_SEALING_KEY + "=" + made)
+                .contains("IDP_SECRET_PROD_QITS_BOOTSTRAP=kept-secret");
+
+        BootstrapState rerun = new BootstrapState(file);
+        rerun.read();
+        rerun.put("REPO_ID_QITS_CI", "some-id");
+        rerun.write();
+        rerun.read();
+        assertThat(rerun.releaseSealingKey(new java.security.SecureRandom())).isEqualTo(made);
+        assertThat(Files.readString(file).split(BootstrapState.RELEASE_SEALING_KEY + "=", -1))
+                .hasSize(2);
+    }
 }

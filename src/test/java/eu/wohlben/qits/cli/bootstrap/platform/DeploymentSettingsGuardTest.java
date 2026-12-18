@@ -29,7 +29,7 @@ class DeploymentSettingsGuardTest {
             String hetznerToken) {
         return new DeploymentSettings.Inputs("prod", "qits-dev.eu", port, true, "production",
                 "hostmaster@qits-dev.eu", hetznerToken, "203.0.113.7", extraSans, "pg-superuser-secret",
-                "push-token-secret");
+                "push-token-secret", "sealing-key-secret");
     }
 
     private static List<String> keys(List<DeploymentSettings.Setting> settings) {
@@ -68,6 +68,8 @@ class DeploymentSettingsGuardTest {
                 // qits-release's CLI package and step start wait (qits-4061). No event-name prefix.
                 "qits-release QITS_ARTIFACTS_CLI_PACKAGE",
                 "qits-release QITS_RELEASE_STEP_START_TIMEOUT",
+                // The key qits-release seals the Android signing key with (qits-2397).
+                "qits-release QITS_RELEASE_SEALING_KEY",
                 "qits-oci-postgresql POSTGRES_PASSWORD");
     }
 
@@ -116,6 +118,7 @@ class DeploymentSettingsGuardTest {
                         "qits-deployments QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                         "qits-egress-goservice QITS_EGRESS_SECRET_HETZNER_DNS",
                         "qits-githost-goservice QITS_REPOSITORIES_GIT_PUSH_TOKEN",
+                        "qits-release QITS_RELEASE_SEALING_KEY",
                         "qits-oci-postgresql POSTGRES_PASSWORD");
         // A blank value names nothing to hide; the one blank, the event prefix, is no credential.
         for (DeploymentSettings.Setting setting : settings) {
@@ -161,7 +164,7 @@ class DeploymentSettingsGuardTest {
         for (DeploymentSettings.Inputs in : List.of(inputs(8080, List.of(), "hetzner-secret"),
                 inputs(8080, List.of(), ""),
                 new DeploymentSettings.Inputs("prod", "qits-dev.eu", 8080, false, "off",
-                        "hostmaster@qits-dev.eu", "", "203.0.113.7", List.of(), "pg", "push"))) {
+                        "hostmaster@qits-dev.eu", "", "203.0.113.7", List.of(), "pg", "push", "sealing-key-secret"))) {
             List<DeploymentSettings.Setting> settings = DeploymentSettings.of(in);
             assertThat(value(settings, "qits-dns", "QITS_DNS_ZONE_MODE")).isEqualTo("write");
             assertThat(settings).noneMatch(setting -> setting.application().equals("qits-edge"));
@@ -179,7 +182,7 @@ class DeploymentSettingsGuardTest {
             List<DeploymentSettings.Setting> settings = DeploymentSettings.of(
                     new DeploymentSettings.Inputs("prod", "qits-dev.eu", 8080, !"off".equals(mode),
                             mode, "hostmaster@qits-dev.eu", "token", "203.0.113.7", List.of(),
-                            "pg", "push"));
+                            "pg", "push", "sealing-key-secret"));
 
             assertThat(value(settings, "qits-certificates", "QITS_CERTIFICATES_ACME_MODE"))
                     .as(mode).isEqualTo(mode);
@@ -194,7 +197,7 @@ class DeploymentSettingsGuardTest {
     @Test
     void aMissingRequiredValueStopsRatherThanWritingAnEmptyRow() {
         assertThatThrownBy(() -> DeploymentSettings.of(new DeploymentSettings.Inputs("prod",
-                "qits-dev.eu", 8080, true, "production", "a@b", "", "203.0.113.7", List.of(), null, "push")))
+                "qits-dev.eu", 8080, true, "production", "a@b", "", "203.0.113.7", List.of(), null, "push", "sealing-key-secret")))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD")
                 .hasMessageNotContaining("push");

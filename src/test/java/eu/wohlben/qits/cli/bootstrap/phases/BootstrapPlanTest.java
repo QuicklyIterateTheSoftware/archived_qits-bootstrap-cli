@@ -95,7 +95,8 @@ class BootstrapPlanTest {
         // the landmine hangs rather than failing over.
         assertThat(ids(phases)).startsWith("preflight", "network", "ipv6-loopback", "host-oom",
                 "host-bbr", "bootstrap-ingress-prepare", "bootstrap-ingress", "wrapper", "sources",
-                "recorded-state", "seed-golden-masters", "seed-pacts", "maven-seed");
+                "recorded-state", "android-signing-key-check", "seed-golden-masters", "seed-pacts",
+                "maven-seed");
         // The repositories are created before the train is planned, and every push it plans comes
         // before every replay and every deploy.
         assertThat(ids(phases)).containsSubsequence(
@@ -397,11 +398,13 @@ class BootstrapPlanTest {
             // (qits-2830); the registry's seed deploy frees 443 and the platform's names are
             // proved through the tunnel right before the runner dials them (qits-3273).
             int target = ids.indexOf("target-localhost");
-            assertThat(ids.subList(target - 1, target + 10)).containsExactly(
+            assertThat(ids.subList(target - 1, target + 11)).containsExactly(
                     "seed-deploy-gateway", "target-localhost", "host-join", "seed-deploy-artifacts-goservice",
                     "registry-tunnel", "names-ready", "target-runner", "target-connected",
                     // What the train needs, after the registry and the target (qits-4061).
-                    "seed-deploy-maintenance-goservice", "seed-deploy-release", "plan-train");
+                    "seed-deploy-maintenance-goservice", "seed-deploy-release",
+                    // The Android signing key, once qits-release answers (qits-2397).
+                    "android-signing-key", "plan-train");
             assertThat(ids.stream().filter(id -> id.startsWith("target-"))).hasSize(3);
             assertThat(ids).doesNotContain("runner-localhost", "runner-connected",
                     "workspaces-runner-localhost", "workspaces-runner-connected");

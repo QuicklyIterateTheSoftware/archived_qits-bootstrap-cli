@@ -9,8 +9,9 @@ import java.util.function.Supplier;
  * qits-release: the service that turns a branch into a release request, builds it, tags it,
  * deploys it and merges it to main (qits-4061).
  * <p>
- * The bootstrap asks it three things: to open a request for one branch, to show one request, and
- * to list a repository's requests. It presents its own bearer, which holds {@code qits:system}.
+ * The bootstrap asks it to open a request for one branch, to show one request, and to list a
+ * repository's requests; and it settles the platform's Android signing key through the four
+ * signing-key doors (qits-2397). It presents its own bearer, which holds {@code qits:system}.
  */
 public class ReleaseApi {
 
@@ -67,6 +68,37 @@ public class ReleaseApi {
     /** Every request of one repository, open and closed: {@code {"requests": [...]}}. */
     public Http.Response requests(String repoId) {
         return http.get(repository(repoId) + "?state=all", headers());
+    }
+
+    private String androidKey() {
+        return base() + "/release/api/signing-keys/android";
+    }
+
+    /** {@code getSigningKey}: the stored key's fingerprint and source; 404 when none is stored. */
+    public Http.Response signingKey() {
+        return http.get(androidKey(), headers());
+    }
+
+    /** {@code createSigningKey}: make the key; 201, or 409 {@code signing-key-exists}. */
+    public Http.Response createSigningKey() {
+        return http.post(androidKey(), headers());
+    }
+
+    /**
+     * {@code importSigningKey}: store this PKCS#12 keystore, given in base64. 201 when none was stored, 200 when the
+     * same key is, 409 {@code signing-key-differs} naming both fingerprints otherwise.
+     */
+    public Http.Response importSigningKey(String keystoreBase64, String password) {
+        return http.putJson(androidKey() + "/keystore", Json.object(
+                "keystore", keystoreBase64, "password", password), headers());
+    }
+
+    /**
+     * {@code exportSigningKey}: the keystore (base64), its password, alias and fingerprint.
+     * {@code confirm} is the stored fingerprint; that is the confirmation.
+     */
+    public Http.Response exportSigningKey(String confirm) {
+        return http.postJson(androidKey() + "/export", Json.object("confirm", confirm), headers());
     }
 
     private static String encode(String segment) {

@@ -20,6 +20,7 @@ public final class BootstrapPlan {
     public static List<Phase> build(Boot boot) {
         SeedPhases seed = new SeedPhases(boot);
         PipelinePhases pipeline = new PipelinePhases(boot);
+        AndroidSigningKeyPhases signingKey = new AndroidSigningKeyPhases(boot);
         List<Phase> phases = new ArrayList<>();
 
         phases.add(seed.preflight());
@@ -50,6 +51,9 @@ public final class BootstrapPlan {
         phases.add(seed.wrapper());
         phases.add(seed.sources());
         phases.add(seed.recordedState());
+        // AN ANDROID APP NEEDS ITS SIGNING KEY NAMED (qits-2397), and the run says so here, as soon
+        // as the checkouts it is read from exist, rather than hours later at qits-release's deploy.
+        phases.add(signingKey.check());
 
         if (boot.config.skipBuild()) {
             phases.add(seed.skipBuildGate());
@@ -357,6 +361,10 @@ public final class BootstrapPlan {
         for (String name : PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN) {
             phases.add(pipeline.seedDeploy(name));
         }
+        // THE ANDROID SIGNING KEY, once qits-release answers with its sealing key (qits-2397):
+        // imported, kept, or made — and a made key stops the run until a person has its files.
+        // Before the train, whose release of an app would need it.
+        phases.add(signingKey.settle());
         // STEP FOUR: THE TRAIN, and the one part of the plan that is not known up front. What is
         // pushed, what is released and in which order are what the checkouts DECLARE (qits-3:
         // BootOrder over CutoverRules), and the checkouts do not exist until `sources` has cloned

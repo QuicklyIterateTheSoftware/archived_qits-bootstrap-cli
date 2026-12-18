@@ -160,6 +160,40 @@ public class BootstrapState {
         put(REPO_ID_PREFIX + PlatformModel.clientKey(repo), storageId);
     }
 
+    /**
+     * <b>The key qits-release seals its signing key with</b> (qits-2397): 32 random bytes, base64,
+     * written as qits-release's secret setting {@code QITS_RELEASE_SEALING_KEY}. Made once, on the
+     * first run, whether or not the estate holds an Android app, so a key made later always has a
+     * sealing key. A different one would leave the sealed key unreadable — qits-release then
+     * refuses to start — so a rerun keeps what this file holds. Losing this line loses the key.
+     */
+    public static final String RELEASE_SEALING_KEY = "RELEASE_SEALING_KEY";
+
+    /**
+     * The keystore and password file an earlier run imported as the Android signing key, so a run
+     * told nothing imports the same key again — a clean rebuild then keeps the key its app was
+     * signed with.
+     */
+    public static final String ANDROID_SIGNING_KEY = "ANDROID_SIGNING_KEY";
+    public static final String ANDROID_SIGNING_KEY_PASSWORD_FILE = "ANDROID_SIGNING_KEY_PASSWORD_FILE";
+
+    /**
+     * The recorded sealing key, or a new one made from {@code random} and written at once — before
+     * any setting carries it, so no rerun can make a second.
+     */
+    public String releaseSealingKey(java.security.SecureRandom random) throws IOException {
+        Optional<String> kept = value(RELEASE_SEALING_KEY);
+        if (kept.isPresent()) {
+            return kept.get();
+        }
+        byte[] bytes = new byte[32];
+        random.nextBytes(bytes);
+        String made = java.util.Base64.getEncoder().encodeToString(bytes);
+        put(RELEASE_SEALING_KEY, made);
+        write();
+        return made;
+    }
+
     /** What a previous run minted, if it minted one. */
     public Optional<String> registerToken() {
         return value(REGISTER_TOKEN_KEY);

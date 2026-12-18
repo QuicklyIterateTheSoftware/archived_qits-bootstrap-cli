@@ -1,6 +1,7 @@
 package eu.wohlben.qits.cli.bootstrap;
 
 import eu.wohlben.qits.cli.bootstrap.config.Acme;
+import eu.wohlben.qits.cli.bootstrap.config.AndroidSigningKey;
 import eu.wohlben.qits.cli.bootstrap.config.BootstrapConfig;
 import eu.wohlben.qits.cli.bootstrap.config.DomainName;
 import eu.wohlben.qits.cli.bootstrap.config.ExtraSans;
@@ -140,6 +141,26 @@ public class BootstrapCommand implements Callable<Integer> {
                     + "(QITS_ACME_EXTRA_SANS).")
     String[] acmeExtraSans;
 
+    /**
+     * The platform's Android signing key (qits-2397): a keystore to import, or {@code new}. See
+     * {@link AndroidSigningKey}; an estate holding an Android app refuses to run without it.
+     */
+    @CommandLine.Option(names = "--android-signing-key", paramLabel = "<path>|new",
+            description = "The Android signing key: a PKCS#12 keystore to import, or new to make "
+                    + "one. Required when the estate holds an Android app "
+                    + "(QITS_ANDROID_SIGNING_KEY).")
+    String androidSigningKey;
+
+    @CommandLine.Option(names = "--android-signing-key-password-file", paramLabel = "<path>",
+            description = "The file holding the keystore's password. Required with a keystore "
+                    + "path (QITS_ANDROID_SIGNING_KEY_PASSWORD_FILE).")
+    String androidSigningKeyPasswordFile;
+
+    @CommandLine.Option(names = "--android-signing-key-out", paramLabel = "<dir>",
+            description = "Where --android-signing-key=new writes the made key and its password, "
+                    + "mode 0600. Required with new (QITS_ANDROID_SIGNING_KEY_OUT).")
+    String androidSigningKeyOut;
+
     @Override
     public Integer call() throws Exception {
         BootstrapConfig effective = new OverridableConfig(config)
@@ -152,6 +173,9 @@ public class BootstrapCommand implements Callable<Integer> {
                 .acmeMode(acmeMode)
                 .acmeEmail(acmeEmail)
                 .acmeExtraSans(acmeExtraSans == null ? null : String.join(",", acmeExtraSans))
+                .androidSigningKey(androidSigningKey)
+                .androidSigningKeyPasswordFile(androidSigningKeyPasswordFile)
+                .androidSigningKeyOut(androidSigningKeyOut)
                 .tui(noTui ? Boolean.FALSE : null);
 
         // BEFORE either half does anything, and on the host half too: every one of these values
@@ -179,6 +203,9 @@ public class BootstrapCommand implements Callable<Integer> {
             if (refusal != null) {
                 throw new IllegalArgumentException(refusal);
             }
+            // Which signing-key options go together, and that a named file is one — on the host
+            // half too, where a missing path would otherwise become a root-owned mount point.
+            AndroidSigningKey.of(effective);
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
             return 2;

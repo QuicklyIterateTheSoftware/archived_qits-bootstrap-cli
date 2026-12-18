@@ -116,6 +116,10 @@ final class BootstrapContract {
      */
     static final Map<String, String> CALLER = Map.of("Authorization", "{authorization}");
 
+    /** The fingerprint qits-release's signing-key states record (qits-2397). */
+    static final String SIGNING_KEY_SHA256 = "02:FE:EF:64:91:37:29:1D:6A:12:4C:FD:8D:1A:0E:D9:FC:00"
+            + ":0D:B8:C6:13:61:04:07:A3:20:37:F3:77:59:18";
+
     /** What the auth-plane probes in {@code seed-health} present: a bearer no idp issued. */
     static final Map<String, String> JUNK_BEARER = PhaseReads.PROBE_BEARER;
 
@@ -487,6 +491,74 @@ final class BootstrapContract {
                         assertThat(verdict[1]).contains(" is REJECTED: ");
                     },
                     "params repoId, requestId; a REJECTED request with its detail"),
+
+            // qits-release, the Android signing key (qits-2397) -----------------------------------
+            new Case(RELEASE, Trigger.phase("android-signing-key (new, a key is stored)"),
+                    "a generated android signing key", "getSigningKey",
+                    Request.get("/release/api/signing-keys/android"),
+                    200, List.of("$.certificateSha256"),
+                    (base, params, recorded, op) -> {
+                        Http.Response answer = release(base).signingKey();
+                        assertThat(answer.status()).isEqualTo(200);
+                        assertThat(MAPPER.readTree(answer.body()).path("certificateSha256")
+                                .asText()).contains(":");
+                    },
+                    "a stored key answers 200 with its certificateSha256"),
+            new Case(RELEASE, Trigger.phase("android-signing-key (new, none stored)"),
+                    "no signing key", "getSigningKey",
+                    Request.get("/release/api/signing-keys/android"),
+                    404, List.of(),
+                    (base, params, recorded, op) -> assertThat(release(base).signingKey().status())
+                            .isEqualTo(404),
+                    "no stored key answers 404"),
+            new Case(RELEASE, Trigger.phase("android-signing-key (new, none stored)"),
+                    "no signing key", "createSigningKey",
+                    Request.post("/release/api/signing-keys/android"),
+                    201, List.of("$.certificateSha256"),
+                    (base, params, recorded, op) -> {
+                        Http.Response answer = release(base).createSigningKey();
+                        assertThat(answer.status()).isEqualTo(201);
+                        assertThat(MAPPER.readTree(answer.body()).path("certificateSha256")
+                                .asText()).contains(":");
+                    },
+                    "the body-less POST answers 201 with the made key's certificateSha256"),
+            new Case(RELEASE, Trigger.phase("android-signing-key (new, made meanwhile)"),
+                    "a generated android signing key", "createSigningKey",
+                    Request.post("/release/api/signing-keys/android"),
+                    409, List.of(),
+                    (base, params, recorded, op) -> assertThat(release(base).createSigningKey()
+                            .status()).isEqualTo(409),
+                    "a stored key answers the body-less POST 409 signing-key-exists"),
+            new Case(RELEASE, Trigger.phase("android-signing-key (new, the export)"),
+                    "a generated android signing key", "exportSigningKey",
+                    Request.json("POST", "/release/api/signing-keys/android/export",
+                            "{\"confirm\":\"" + SIGNING_KEY_SHA256 + "\"}"),
+                    200, List.of("$.keystore", "$.password"),
+                    (base, params, recorded, op) -> {
+                        Http.Response answer = release(base).exportSigningKey(SIGNING_KEY_SHA256);
+                        assertThat(answer.status()).isEqualTo(200);
+                        JsonNode body = MAPPER.readTree(answer.body());
+                        assertThat(java.util.Base64.getDecoder().decode(
+                                body.path("keystore").asText())).isNotEmpty();
+                        assertThat(body.path("password").asText()).isNotBlank();
+                    },
+                    "{\"confirm\": <the stored certificateSha256>} answers the keystore (base64)"
+                            + " and its password"),
+            new Case(RELEASE, Trigger.phase("android-signing-key (a keystore path)"),
+                    "no signing key", "importSigningKey",
+                    Request.json("PUT", "/release/api/signing-keys/android/keystore",
+                            recordedJson(RELEASE, "no signing key", "importSigningKey")),
+                    201, List.of("$.certificateSha256"),
+                    (base, params, recorded, op) -> {
+                        Http.Response answer = release(base).importSigningKey(
+                                op.body().path("keystore").asText(),
+                                op.body().path("password").asText());
+                        assertThat(answer.status()).isEqualTo(201);
+                        assertThat(MAPPER.readTree(answer.body()).path("certificateSha256")
+                                .asText()).contains(":");
+                    },
+                    "{keystore (base64), password} of a PKCS#12 keystore answers 201 with its"
+                            + " certificateSha256"),
 
             // qits-maintenance (qits-4061) -----------------------------------------------------
             new Case(MAINTENANCE, Trigger.phase("release-<repository>, deploy-<application> (the maintenance wait)"),
@@ -920,6 +992,20 @@ final class BootstrapContract {
     // --- the clients, at the paths the rows spell -------------------------------------------------
     // One address per client, relative to a mock server's root, shared with BootstrapCallGuardTest
     // so that what the guard records is in the rows' own coordinates.
+
+    /**
+     * The JSON body a provider recorded for one (state, operation), for a row whose body is data
+     * the bootstrap reads from a file — a keystore — and so cannot be spelled here. Until the
+     * provider records it, a body no recording has, which keeps the row pending.
+     */
+    static String recordedJson(Provider provider, String state, String operationId) {
+        GoldenMasters recordings = provider.recordings();
+        if (!recordings.holds(state, operationId)) {
+            return "{\"keystore\":\"\",\"password\":\"\"}";
+        }
+        JsonNode body = recordings.operation(state, operationId).body();
+        return body == null ? "{}" : body.toString();
+    }
 
     static ReleaseApi release(String base) {
         return new ReleaseApi(new Http(), () -> base, () -> "Bearer pact");

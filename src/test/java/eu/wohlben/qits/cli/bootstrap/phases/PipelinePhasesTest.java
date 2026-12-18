@@ -9,6 +9,7 @@ import eu.wohlben.qits.cli.bootstrap.engine.Phase;
 import eu.wohlben.qits.cli.bootstrap.engine.PhaseContext;
 import eu.wohlben.qits.cli.bootstrap.engine.PhaseSkipped;
 import eu.wohlben.qits.cli.bootstrap.engine.Waiter;
+import eu.wohlben.qits.cli.bootstrap.platform.BootstrapState;
 import eu.wohlben.qits.cli.bootstrap.platform.ComposeTemplate;
 import eu.wohlben.qits.cli.bootstrap.platform.Docker;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
@@ -917,6 +918,8 @@ class PipelinePhasesTest {
                 // qits-release names the CLI package and waits for a step's start (qits-4061).
                 "qits-release/prod/QITS_ARTIFACTS_CLI_PACKAGE",
                 "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT",
+                // The sealing key, made on this first run and recorded (qits-2397).
+                "qits-release/prod/QITS_RELEASE_SEALING_KEY",
                 "qits-oci-postgresql/prod/POSTGRES_PASSWORD",
                 // qits-dns writes the zone (qits-3256, D6).
                 "qits-dns/prod/QITS_DNS_ZONE_MODE")) {
@@ -927,7 +930,12 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(15).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(16).allMatch(call -> call.startsWith("PUT " + base));
+        BootstrapState recorded = new BootstrapState(temp.resolve(BootstrapState.FILE_NAME));
+        recorded.read();
+        String sealingKey = recorded.value(BootstrapState.RELEASE_SEALING_KEY).orElseThrow();
+        assertThat(http.bodies.get("PUT " + base + "qits-release/prod/QITS_RELEASE_SEALING_KEY"))
+                .isEqualTo("{\"value\":\"" + sealingKey + "\",\"secret\":true}");
         assertThat(http.bodies.get("PUT " + base + "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT"))
                 .isEqualTo("{\"value\":\"1800s\",\"secret\":false}");
         assertThat(http.bodies.get("PUT " + base
@@ -954,8 +962,15 @@ class PipelinePhasesTest {
                 .containsEntry("Authorization", "Bearer publish-token");
         assertThat(String.join("\n", ctx.lines)).doesNotContain("pg-superuser-secret")
                 .doesNotContain(boot.config.pushToken())
+                .doesNotContain(sealingKey)
                 .contains("qits-oci-postgresql POSTGRES_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("15 settings");
+        assertThat(ctx.note).isEqualTo("16 settings");
+
+        // A rerun writes the same sealing key: a different one would leave the sealed signing
+        // key unreadable.
+        new PipelinePhases(boot).deploymentSettings().action().run(new Ctx());
+        assertThat(http.bodies.get("PUT " + base + "qits-release/prod/QITS_RELEASE_SEALING_KEY"))
+                .contains(sealingKey);
     }
 
     /**

@@ -1836,12 +1836,20 @@ public class PipelinePhases {
             String env = boot.config.envName();
             String domain = boot.config.requiredDomain();
             Acme.Mode mode = Acme.mode(boot.config);
+            // Made on the first run and kept: see BootstrapState.RELEASE_SEALING_KEY.
+            BootstrapState recorded = new BootstrapState(
+                    boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME));
+            recorded.read();
+            boolean sealingKeyKept = recorded.value(BootstrapState.RELEASE_SEALING_KEY).isPresent();
+            String sealingKey = recorded.releaseSealingKey(new java.security.SecureRandom());
+            ctx.log("  release sealing key: " + (sealingKeyKept ? "kept" : "made, and recorded in "
+                    + BootstrapState.FILE_NAME));
             List<DeploymentSettings.Setting> settings = DeploymentSettings.of(
                     new DeploymentSettings.Inputs(env, domain, boot.config.port(),
                             mode != Acme.Mode.OFF, mode.word(), Acme.email(boot.config, domain),
                             boot.config.dnsHetznerToken().map(String::strip).orElse(""),
                             PublicIp.of(boot.config), ExtraSans.of(boot.config, domain),
-                            boot.state.pgSuperuserPassword, boot.config.pushToken()));
+                            boot.state.pgSuperuserPassword, boot.config.pushToken(), sealingKey));
             for (DeploymentSettings.Setting setting : settings) {
                 ctx.status("writing " + setting + " in " + env);
                 Http.Response answer = boot.pd.putSetting(setting.application(), env,

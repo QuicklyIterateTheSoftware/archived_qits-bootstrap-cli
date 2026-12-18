@@ -219,4 +219,44 @@ class ContainerRunTest {
                 WRAPPER.resolve(".qits-bootstrap-src"), true, List.of("bootstrap"))))
                 .containsExactly(workDir);
     }
+
+    /**
+     * <b>The Android signing key's files are mounted where they are</b> (qits-2397): the keystore
+     * and its password file to import, which a person keeps anywhere, or the directory a made key
+     * is written to.
+     */
+    @Test
+    void theAndroidSigningKeyFilesAreMountedAtTheirOwnPaths(@org.junit.jupiter.api.io.TempDir Path keys)
+            throws Exception {
+        Path ks = java.nio.file.Files.writeString(keys.resolve("release.p12"), "x");
+        Path pw = java.nio.file.Files.writeString(keys.resolve("release.password"), "y");
+        assertThat(ContainerRun.mounts(plan(TestConfig.from(Map.of(
+                "QITS_ANDROID_SIGNING_KEY", ks.toString(),
+                "QITS_ANDROID_SIGNING_KEY_PASSWORD_FILE", pw.toString())), Map.of(), WRAPPER,
+                WRAPPER.resolve(".qits-bootstrap-src"), true, List.of("bootstrap"))))
+                .containsExactlyInAnyOrder(WRAPPER, ks, pw);
+
+        Path out = keys.resolve("out");
+        assertThat(ContainerRun.mounts(plan(TestConfig.from(Map.of(
+                "QITS_ANDROID_SIGNING_KEY", "new", "QITS_ANDROID_SIGNING_KEY_OUT", out.toString())),
+                Map.of(), WRAPPER, WRAPPER.resolve(".qits-bootstrap-src"), true,
+                List.of("bootstrap"))))
+                .containsExactlyInAnyOrder(WRAPPER, out);
+    }
+
+    /** A run told nothing mounts the keystore an earlier run imported, so it can import it again. */
+    @Test
+    void theRecordedSigningKeyIsMountedWhenNothingIsGiven(@org.junit.jupiter.api.io.TempDir Path dir)
+            throws Exception {
+        Path wrapper = java.nio.file.Files.createDirectories(dir.resolve("qits-qits"));
+        Path keys = java.nio.file.Files.createDirectories(dir.resolve("keys"));
+        Path ks = java.nio.file.Files.writeString(keys.resolve("release.p12"), "x");
+        Path pw = java.nio.file.Files.writeString(keys.resolve("release.password"), "y");
+        java.nio.file.Files.writeString(wrapper.resolve(".qits-bootstrap.env"),
+                "ANDROID_SIGNING_KEY=" + ks + "\nANDROID_SIGNING_KEY_PASSWORD_FILE=" + pw + "\n");
+
+        assertThat(ContainerRun.mounts(plan(TestConfig.from(Map.of()), Map.of(), wrapper, true,
+                wrapper, wrapper.resolve(".qits-bootstrap-src"), true, List.of("bootstrap"))))
+                .containsExactlyInAnyOrder(wrapper, ks, pw);
+    }
 }

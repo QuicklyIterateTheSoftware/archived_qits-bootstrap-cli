@@ -1,7 +1,9 @@
 package eu.wohlben.qits.cli.bootstrap.host;
 
+import eu.wohlben.qits.cli.bootstrap.config.AndroidSigningKey;
 import eu.wohlben.qits.cli.bootstrap.config.BootstrapConfig;
 import eu.wohlben.qits.cli.bootstrap.config.WrapperDir;
+import eu.wohlben.qits.cli.bootstrap.platform.BootstrapState;
 import eu.wohlben.qits.cli.bootstrap.platform.Docker;
 import eu.wohlben.qits.cli.bootstrap.proc.Cmd;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
@@ -157,6 +159,13 @@ public final class HostLauncher {
             Path sources = workDir.resolve(config.src()).normalize();
             Files.createDirectories(sources);
             Path logFile = workDir.resolve(config.logFile()).normalize();
+            // The signing key's out directory too, for the same reason: docker would make it as
+            // root, and the run could not write the key into it.
+            for (Path path : androidSigningKeyPaths(config, wrapper.path())) {
+                if (!Files.exists(path)) {
+                    Files.createDirectories(path);
+                }
+            }
             Path progressFile = workDir.resolve(".qits-bootstrap-progress.json").normalize();
             Files.writeString(progressFile, new BootState(config.tailLines()).snapshotJson());
 
@@ -180,6 +189,23 @@ public final class HostLauncher {
         // JLine has a real tty to repaint, and so the exit code arrives unaltered.
         Process payload = new ProcessBuilder(argv).inheritIO().start();
         return payload.waitFor();
+    }
+
+    /**
+     * <b>The Android signing key's files, for the payload to read and write at their own paths</b>
+     * (qits-2397): the keystore and its password file to import — the ones given, or the ones an
+     * earlier run recorded in {@code .qits-bootstrap.env} — or the directory {@code new} writes
+     * to. None when nothing was asked, or when the answer does not parse: {@code call()} has
+     * already refused a bad option, and a bad recorded path is the phase's to name.
+     */
+    public static List<Path> androidSigningKeyPaths(BootstrapConfig config, Path wrapper) {
+        try {
+            BootstrapState recorded = new BootstrapState(wrapper.resolve(BootstrapState.FILE_NAME));
+            recorded.read();
+            return AndroidSigningKey.asked(config, recorded).mounts();
+        } catch (IOException | IllegalArgumentException unreadable) {
+            return List.of();
+        }
     }
 
     private static boolean startSupervisor(Docker docker, String image, Path workDir,

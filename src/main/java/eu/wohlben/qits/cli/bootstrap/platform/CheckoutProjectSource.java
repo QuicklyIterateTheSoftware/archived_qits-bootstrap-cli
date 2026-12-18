@@ -159,6 +159,7 @@ public final class CheckoutProjectSource implements ProjectSource {
     private final Map<String, Set<Coordinate>> produces = new LinkedHashMap<>();
     private final Map<String, Deployment> deployments = new LinkedHashMap<>();
     private final Map<String, Set<Coordinate>> publishedIfChanged = new LinkedHashMap<>();
+    private final Map<String, String> archetypes = new LinkedHashMap<>();
 
     private CheckoutProjectSource(Map<String, RepositoryFiles> files) {
         this.repositories = List.copyOf(files.keySet());
@@ -169,6 +170,7 @@ public final class CheckoutProjectSource implements ProjectSource {
                 consumes.put(repository, pins(repo));
                 produces.put(repository, coordinates(repo));
                 publishedIfChanged.put(repository, ifChanged(repo));
+                archetype(repo).ifPresent(archetype -> archetypes.put(repository, archetype));
                 repo.read(DeploymentDeclaration.PATH)
                         .map(DeploymentDeclaration::parse)
                         .ifPresent(deployment -> deployments.put(repository, deployment));
@@ -222,6 +224,30 @@ public final class CheckoutProjectSource implements ProjectSource {
      */
     public Set<Coordinate> publishedIfChanged(String repository) {
         return publishedIfChanged.getOrDefault(repository, Set.of());
+    }
+
+    /**
+     * The {@code archetype:} its {@code .config/qits/release.yml} names, if any. It decides
+     * nothing about how this program builds the repository (owner ruling 2026-11-03); the one
+     * reader is the Android signing key's refusal, which asks whether the estate holds an app.
+     */
+    public Optional<String> archetype(String repository) {
+        return Optional.ofNullable(archetypes.get(repository));
+    }
+
+    /** {@code archetype:} at the top of {@code release.yml}, read the way {@link #ifChanged} reads it. */
+    static Optional<String> archetype(RepositoryFiles files) {
+        Optional<String> release = files.read(ReleaseDeclaration.PATH);
+        if (release.isEmpty()) {
+            return Optional.empty();
+        }
+        Object document = new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor
+                .SafeConstructor(new org.yaml.snakeyaml.LoaderOptions())).load(release.get());
+        if (document instanceof Map<?, ?> top && top.get("archetype") != null) {
+            String archetype = String.valueOf(top.get("archetype")).strip();
+            return archetype.isEmpty() ? Optional.empty() : Optional.of(archetype);
+        }
+        return Optional.empty();
     }
 
     /** The value of {@code publish:} that makes an artifact's publish conditional. */

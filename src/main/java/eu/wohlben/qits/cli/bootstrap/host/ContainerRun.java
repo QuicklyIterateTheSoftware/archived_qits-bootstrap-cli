@@ -173,6 +173,12 @@ public final class ContainerRun {
         add(mounts, plan.sources());
         // The run log, by its directory — the file itself may not exist yet.
         add(mounts, plan.logFile().getParent());
+        // The Android signing key's keystore and password file, or the directory a made key is
+        // written to (qits-2397) — wherever the person keeps them, which is often outside all of
+        // the above.
+        for (Path path : HostLauncher.androidSigningKeyPaths(plan.config(), plan.wrapper())) {
+            add(mounts, path);
+        }
         mounts.sort(Comparator.comparing(Path::toString));
         return List.copyOf(mounts);
     }

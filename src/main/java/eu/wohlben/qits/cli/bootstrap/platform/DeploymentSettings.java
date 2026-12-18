@@ -62,7 +62,8 @@ public final class DeploymentSettings {
     /** What this run knows that the settings are made of. */
     public record Inputs(String envName, String domain, int port, boolean acmeEnabled,
             String acmeMode, String acmeEmail, String hetznerToken, String nodeAddress,
-            List<String> extraSans, String postgresPassword, String pushToken) {
+            List<String> extraSans, String postgresPassword, String pushToken,
+            String releaseSealingKey) {
     }
 
     /**
@@ -155,6 +156,11 @@ public final class DeploymentSettings {
         String release = PlatformModel.application(PlatformModel.RELEASE);
         settings.add(plain(release, "QITS_ARTIFACTS_CLI_PACKAGE", "qits-platform-access-cli"));
         settings.add(plain(release, "QITS_RELEASE_STEP_START_TIMEOUT", "1800s"));
+        // The key qits-release seals the Android signing key with (qits-2397). A setting of the
+        // deployer, so it lives in another database on another volume than the sealed key: a dump
+        // of qits-release's database alone opens nothing. Kept in .qits-bootstrap.env, because a
+        // different one leaves the stored key unreadable.
+        settings.add(secret(release, "QITS_RELEASE_SEALING_KEY", in.releaseSealingKey()));
 
         // The superuser the deployer's admin password above logs in as. No phase of this boot
         // deploys postgres — it stays the seed service — so this row is for a deployer that ever

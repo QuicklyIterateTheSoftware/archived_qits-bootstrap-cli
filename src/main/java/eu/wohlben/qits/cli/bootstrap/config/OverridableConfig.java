@@ -21,6 +21,9 @@ public class OverridableConfig implements BootstrapConfig {
     private String acmeMode;
     private String acmeEmail;
     private String acmeExtraSans;
+    private String androidSigningKey;
+    private String androidSigningKeyPasswordFile;
+    private String androidSigningKeyOut;
 
     public OverridableConfig(BootstrapConfig base) {
         this.base = base;
@@ -83,6 +86,24 @@ public class OverridableConfig implements BootstrapConfig {
      */
     public OverridableConfig acmeExtraSans(String value) {
         this.acmeExtraSans = value == null || value.isBlank() ? null : value.strip();
+        return this;
+    }
+
+    /** {@code --android-signing-key}; blank is no answer, so {@code .env} keeps it. */
+    public OverridableConfig androidSigningKey(String value) {
+        this.androidSigningKey = value == null || value.isBlank() ? null : value.strip();
+        return this;
+    }
+
+    /** {@code --android-signing-key-password-file}; blank is no answer. */
+    public OverridableConfig androidSigningKeyPasswordFile(String value) {
+        this.androidSigningKeyPasswordFile = value == null || value.isBlank() ? null : value.strip();
+        return this;
+    }
+
+    /** {@code --android-signing-key-out}; blank is no answer. */
+    public OverridableConfig androidSigningKeyOut(String value) {
+        this.androidSigningKeyOut = value == null || value.isBlank() ? null : value.strip();
         return this;
     }
 
@@ -169,6 +190,23 @@ public class OverridableConfig implements BootstrapConfig {
     @Override
     public Optional<String> acmeExtraSans() {
         return acmeExtraSans != null ? Optional.of(acmeExtraSans) : base.acmeExtraSans();
+    }
+
+    @Override
+    public Optional<String> androidSigningKey() {
+        return androidSigningKey != null ? Optional.of(androidSigningKey) : base.androidSigningKey();
+    }
+
+    @Override
+    public Optional<String> androidSigningKeyPasswordFile() {
+        return androidSigningKeyPasswordFile != null ? Optional.of(androidSigningKeyPasswordFile)
+                : base.androidSigningKeyPasswordFile();
+    }
+
+    @Override
+    public Optional<String> androidSigningKeyOut() {
+        return androidSigningKeyOut != null ? Optional.of(androidSigningKeyOut)
+                : base.androidSigningKeyOut();
     }
 
     @Override

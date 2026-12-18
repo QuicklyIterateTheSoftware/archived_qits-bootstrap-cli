@@ -112,6 +112,21 @@ public record Estate(BootOrder order, CheckoutProjectSource source, ProjectGraph
         return Map.copyOf(byName);
     }
 
+    /** The archetype of the Android apps this estate releases (qits-2397). */
+    public static final String ANDROID_APP = "android-app";
+
+    /**
+     * <b>The repositories whose {@code release.yml} names {@code archetype: android-app}</b>, by
+     * repository name, sorted. A platform that releases one needs its signing key settled before
+     * qits-release deploys: see {@code AndroidSigningKey}.
+     */
+    public List<String> androidApps() {
+        return source.repositories().stream()
+                .filter(repository -> source.archetype(repository)
+                        .map(ANDROID_APP::equals).orElse(false))
+                .toList();
+    }
+
     /** Every repository the boot clones: {@link #repos} then the read-only ones. */
     public List<String> sourceRepos() {
         Set<String> all = new LinkedHashSet<>(repos());
