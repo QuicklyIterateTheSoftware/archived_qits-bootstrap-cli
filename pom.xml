@@ -62,10 +62,10 @@
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
              per repository and waits for maintenance to take in what it released. -->
-        <qits.release-golden-masters.version>2026.1218.152614</qits.release-golden-masters.version>
+        <qits.release-golden-masters.version>2026.1218.200555</qits.release-golden-masters.version>
         <qits.maintenance-golden-masters.version>2026.1217.174603</qits.maintenance-golden-masters.version>
         <qits.deployments-golden-masters.version>2026.1216.174828</qits.deployments-golden-masters.version>
-        <qits.idp-golden-masters.version>2026.1215.110042</qits.idp-golden-masters.version>
+        <qits.idp-golden-masters.version>2026.1218.200539</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1218.184927</qits.artifacts-goservice-golden-masters.version>
         <!-- qits-system's (qits-1535): the targets doors the target-* phases call, published by
@@ -73,7 +73,7 @@
              because createTarget lost its ci reservation in that same release. qits-workspaces has
              no pin any more: the bootstrap calls none of its doors since the target replaced its
              runner. -->
-        <qits.system-golden-masters.version>2026.1218.104635</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1218.200547</qits.system-golden-masters.version>
         <qits.containers-golden-masters.version>2026.1210.152914</qits.containers-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
              as the providers' verifiers and every other consumer on the estate. -->
