@@ -58,7 +58,7 @@
              (qits-1149). One pin per provider that publishes golden masters; qits-maintenance
              bumps them, and a changed answer the bootstrap cannot read goes red here before it
              ships. Do not hand-edit them to chase a release. -->
-        <qits.projects-goservice-golden-masters.version>2026.1218.131615</qits.projects-goservice-golden-masters.version>
+        <qits.projects-goservice-golden-masters.version>2026.1219.134936</qits.projects-goservice-golden-masters.version>
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
              per repository and waits for maintenance to take in what it released. -->
