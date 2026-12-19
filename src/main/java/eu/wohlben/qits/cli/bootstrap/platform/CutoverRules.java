@@ -114,14 +114,14 @@ public final class CutoverRules {
             maintenance(PlatformModel.ARTIFACTS),
             maintenance(PlatformModel.GITHOST),
             system("containers"),
-            system("orchestrator"),
+            system(PlatformModel.ORCHESTRATOR),
             system(PlatformModel.MAINTENANCE));
 
     private CutoverRules() {
     }
 
     private static Rule orchestrator(String before) {
-        return new Rule(before, "orchestrator",
+        return new Rule(before, PlatformModel.ORCHESTRATOR,
                 "Its first process is the platform's unified deletion run, which drives"
                         + " qits-artifacts, qits-containers and the deployer, and each of"
                         + " those three is above it here. [...] it holds a scheduler, so a cutover"

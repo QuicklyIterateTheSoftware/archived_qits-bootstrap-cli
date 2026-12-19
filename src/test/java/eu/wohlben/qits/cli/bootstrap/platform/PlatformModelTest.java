@@ -333,7 +333,8 @@ class PlatformModelTest {
         // The Go service since qits-4039; the Java one is retired and no part of the model.
         expected.put("maintenance-goservice", "qits-maintenance-goservice");
         expected.put("mirror", "qits-mirror-service");
-        expected.put("orchestrator", "qits-orchestrator-service");
+        // The Go service since qits-4212; the Java one is retired and no part of the model.
+        expected.put("orchestrator-goservice", "qits-orchestrator-goservice");
         expected.put("system", "qits-system-service");
         // The frontends. Both model spellings collapse into one grammar: a client takes its
         // service's component and plane.
@@ -502,7 +503,7 @@ class PlatformModelTest {
                 "observability", "idp", "stt", "projects-goservice",
                 "workspaces-goservice", "events-goservice", "mirror", "artifacts-goservice",
                 "githost-goservice", "docs",
-                "containers", "orchestrator", "maintenance-goservice", "system",
+                "containers", "orchestrator-goservice", "maintenance-goservice", "system",
                 "deployments", "certificates-goservice", "network-access",
                 "dns", "gateway", "public", "egress-goservice", "toggles", "agents",
                 "platform-access-monorepo", "release");
@@ -663,8 +664,8 @@ class PlatformModelTest {
                 "mirror", "system")) {
             assertThat(PlatformModel.seedUiPath(retired)).as(retired).isEmpty();
         }
-        assertThat(PlatformModel.seedUiPath("orchestrator")).isEmpty();
-        assertThat(PlatformModel.CORE).doesNotContain("orchestrator");
+        assertThat(PlatformModel.seedUiPath(PlatformModel.ORCHESTRATOR)).isEmpty();
+        assertThat(PlatformModel.CORE).doesNotContain(PlatformModel.ORCHESTRATOR);
         assertThat(PlatformModel.seedUiPath("edge")).isEmpty();
         assertThat(PlatformModel.seedUiPath("oci-postgresql")).isEmpty();
     }
@@ -940,26 +941,26 @@ class PlatformModelTest {
      */
     @Test
     void theOrchestratorIsDeployedAfterEveryPeerItCalls() {
-        deploysBefore(List.of(PlatformModel.ARTIFACTS, "containers"), "orchestrator",
+        deploysBefore(List.of(PlatformModel.ARTIFACTS, "containers"), PlatformModel.ORCHESTRATOR,
                 "it calls them from a scheduler");
-        deploysBefore("orchestrator", "deployments", "the self-update handoff is last");
-        // A platform service: what a deletion run reclaims is one machine's, however many tiers
-        // share it, so there is one instance and its alias carries no tier.
-        assertThat(PlatformModel.wireAlias("orchestrator", "dev")).isEqualTo("dev-qits-orchestrator");
-        assertThat(PlatformModel.wireAlias("orchestrator", "prod"))
-                .isEqualTo("prod-qits-orchestrator");
-        assertThat(PlatformModel.wireAlias("orchestrator", "preprod"))
-                .isEqualTo("preprod-qits-orchestrator");
-        assertThat(PlatformModel.pdNamePrefix("orchestrator", "prod"))
-                .isEqualTo("qits-pd-prod-qits-orchestrator-");
+        deploysBefore(PlatformModel.ORCHESTRATOR, "deployments", "the self-update handoff is last");
+        // A Go service since qits-4212: deploys as qits-orchestrator-goservice.
+        assertThat(PlatformModel.wireAlias(PlatformModel.ORCHESTRATOR, "dev"))
+                .isEqualTo("dev-qits-orchestrator-goservice");
+        assertThat(PlatformModel.wireAlias(PlatformModel.ORCHESTRATOR, "prod"))
+                .isEqualTo("prod-qits-orchestrator-goservice");
+        assertThat(PlatformModel.wireAlias(PlatformModel.ORCHESTRATOR, "preprod"))
+                .isEqualTo("preprod-qits-orchestrator-goservice");
+        assertThat(PlatformModel.pdNamePrefix(PlatformModel.ORCHESTRATOR, "prod"))
+                .isEqualTo("qits-pd-prod-qits-orchestrator-goservice-");
         // A service in the directory its ROLE puts it in, and the Dockerfile where every service
         // keeps one.
-        assertThat(PlatformModel.repoPath("orchestrator"))
-                .isEqualTo("services/qits-orchestrator-service");
-        assertThat(PlatformModel.dockerfilePath("orchestrator"))
+        assertThat(PlatformModel.repoPath(PlatformModel.ORCHESTRATOR))
+                .isEqualTo("services/qits-orchestrator-goservice");
+        assertThat(PlatformModel.dockerfilePath(PlatformModel.ORCHESTRATOR))
                 .isEqualTo("docker/Dockerfile");
         // Published whole: it has no module a consumer resolves.
-        assertThat(PlatformModel.mavenModule("orchestrator")).isEmpty();
+        assertThat(PlatformModel.mavenModule(PlatformModel.ORCHESTRATOR)).isEmpty();
     }
 
     /**
@@ -970,12 +971,11 @@ class PlatformModelTest {
      */
     @Test
     void theOrchestratorsCredentialArrivesWithItsOwnDeployment() {
-        assertThat(PlatformModel.SEED_IDP_CLIENT_APPS).doesNotContain("orchestrator");
-        assertThat(ESTATE.deploys()).contains("orchestrator");
-        // Its client id is its wire alias, which says the plane: one deletion run reclaims one
-        // MACHINE however many tiers share it.
-        assertThat(PlatformModel.wireAlias("orchestrator", "prod"))
-                .isEqualTo("prod-qits-orchestrator");
+        assertThat(PlatformModel.SEED_IDP_CLIENT_APPS).doesNotContain(PlatformModel.ORCHESTRATOR);
+        assertThat(ESTATE.deploys()).contains(PlatformModel.ORCHESTRATOR);
+        // Its client id is its wire alias.
+        assertThat(PlatformModel.wireAlias(PlatformModel.ORCHESTRATOR, "prod"))
+                .isEqualTo("prod-qits-orchestrator-goservice");
     }
 
     /**
@@ -1044,7 +1044,7 @@ class PlatformModelTest {
      */
     @Test
     void theBaseSystemPanelsAreDeployedLastOfThePlatformTierAndCallNoPeer() {
-        deploysBefore(List.of("containers", "orchestrator", PlatformModel.MAINTENANCE), "system",
+        deploysBefore(List.of("containers", PlatformModel.ORCHESTRATOR, PlatformModel.MAINTENANCE), "system",
                 "its cutover drops every open terminal");
         // A SEED SERVICE since qits-1547, and not for its panels: the localhost target registers
         // with its targets module before the first release replay. Its console was retired with
@@ -1253,7 +1253,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.reservedSlugs("dev", ESTATE.deploys())).isEqualTo("dev,"
                 + "access-mcp-service,agents,artifacts-goservice,certificates,certificates-goservice,containers,deployments,dns,docs,edge,egress,egress-goservice,"
                 + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,mirror,network-access,"
-                + "observability,orchestrator,projects,projects-goservice,public,registry,release,"
+                + "observability,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
                 + "stt,system,toggles,workspaces,workspaces-goservice");
     }
 
@@ -1341,7 +1341,7 @@ class PlatformModelTest {
     @Test
     void deferredToPhaseFourIsExactlyTheSixSatellitesAndNotBuiltTheThreeRetiredEntries() {
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet()).containsExactlyInAnyOrder(
-                "stt", "docs", "observability", "orchestrator", "landing-app",
+                "stt", "docs", "observability", "orchestrator-goservice", "landing-app",
                 "bootstrap-javalib", "public",
                 // qits-3320, qits-3709: deployed by the train, and nothing the boot brings up calls them.
                 "egress-goservice", "toggles", "agents", "agents-daemon");

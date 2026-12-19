@@ -935,7 +935,7 @@ class BootstrapPlanTest {
                     .isTrue();
         }
         // The brief's six, each with its one-line reason.
-        assertThat(deferred).containsKeys("stt", "docs", "observability", "orchestrator",
+        assertThat(deferred).containsKeys("stt", "docs", "observability", "orchestrator-goservice",
                 "landing-app");
         // The train needs these two, so the seed builds them (qits-4061).
         assertThat(built).containsKeys("maintenance-goservice", "release");
