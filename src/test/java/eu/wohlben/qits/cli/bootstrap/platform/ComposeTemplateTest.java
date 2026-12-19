@@ -45,7 +45,6 @@ class ComposeTemplateTest {
         values.put("PG_EVENTS_PASSWORD", "bbbbccccddddeeee");
         values.put("PG_ARTIFACTS_PASSWORD", "cafecafecafecafe");
         values.put("PG_ARTIFACTS_EVENTSTREAM_PASSWORD", "efacefacefacefac");
-        values.put("PG_PLATFORM_MIRROR_PASSWORD", "1234123412341234");
         values.put("PG_GITHOST_PASSWORD", "5678567856785678");
         values.put("PG_GITHOST_EVENTSTREAM_PASSWORD", "9abc9abc9abc9abc");
         values.put("PG_PROJECTS_PASSWORD", "7777888899990000");
@@ -197,7 +196,6 @@ class ComposeTemplateTest {
                 .doesNotContain("${PG_ARTIFACTS_PASSWORD}")
                 .doesNotContain("${PG_ARTIFACTS_EVENTSTREAM_PASSWORD}")
                 .doesNotContain("${ARTIFACTS_VOLUME}")
-                .doesNotContain("${PG_PLATFORM_MIRROR_PASSWORD}")
                 .doesNotContain("${PG_GITHOST_PASSWORD}")
                 .doesNotContain("${PG_GITHOST_EVENTSTREAM_PASSWORD}")
                 .doesNotContain("${PG_PROJECTS_PASSWORD}")
@@ -591,7 +589,7 @@ class ComposeTemplateTest {
     void theByteplanePublishesNoHostPortAnywhere() {
         String compose = ComposeTemplate.compose(tokens());
 
-        for (String service : List.of(ENV + "-qits-mirror", ENV + "-qits-githost-goservice")) {
+        for (String service : List.of(ENV + "-qits-githost-goservice")) {
             assertThat(serviceBlock(compose, service)).as("ports of %s", service)
                     .doesNotContain("ports:");
         }
@@ -770,7 +768,6 @@ class ComposeTemplateTest {
     void theByteplaneIsThreeServicesWithThreeStoresAndThreeDoors() {
         String compose = ComposeTemplate.compose(tokens());
         String artifacts = serviceBlock(compose, ENV + "-qits-artifacts-goservice");
-        String mirror = serviceBlock(compose, ENV + "-qits-mirror");
         String githost = serviceBlock(compose, ENV + "-qits-githost-goservice");
 
         // The hosted store: the Go registry since qits-3560. Its seed twin serves 443 itself
@@ -797,17 +794,6 @@ class ComposeTemplateTest {
                 // The git host left, and every knob it owned left with it.
                 .doesNotContain("QITS_REPOSITORIES_GIT_")
                 .doesNotContain("QITS_CI_INTAKE_URL");
-
-        // The caches: a platform service with its own database, reached at mirror.<env>.localhost
-        // through the edge — and the cached bytes are rows in that same database, so this container
-        // is stateless too.
-        assertThat(compose).contains("image: qits/mirror:latest");
-        assertThat(mirror).doesNotContain("ports:")
-                .contains("QITS_RESOURCE_DB_URL: "
-                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_platform_mirror")
-                .contains("QITS_RESOURCE_DB_PASSWORD: \"1234123412341234\"")
-                .doesNotContain("QITS_ARTIFACTS_BLOBS_DIR")
-                .doesNotContain("volumes:");
 
         // The git host: two databases, because the outbox is a lineage of its own, and the
         // repositories on a volume — the Go service keeps them as bare repositories on disk
@@ -1302,7 +1288,7 @@ class ComposeTemplateTest {
                 .toList();
 
         assertThat(dialled).contains("qits_artifacts_goservice",
-                "qits_artifacts_goservice_eventstream", "qits_platform_mirror");
+                "qits_artifacts_goservice_eventstream");
         assertThat(dialled)
                 .containsExactlyInAnyOrderElementsOf(SeedPhases.SEED_DATABASES);
     }

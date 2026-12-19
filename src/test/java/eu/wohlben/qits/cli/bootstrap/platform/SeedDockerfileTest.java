@@ -516,29 +516,11 @@ class SeedDockerfileTest {
                 .hasMessageContaining("per directory");
     }
 
-    /**
-     * <b>qits-mirror-service derives no Central url</b> — it IS the Central cache and resolves
-     * Central directly through an empty ARG — so only the hosted Maven is rewritten, and that is
-     * enough.
-     */
-    @Test
-    void theMirrorHasNoCentralCacheToReplace() {
-        String rewritten = SeedDockerfile.localMaven(
-                SeedDockerfile.rewrite(fixture("qits-mirror-service.Dockerfile")),
-                "qits-mirror-service/docker/Dockerfile");
-
-        assertThat(rewritten)
-                .contains("export QITS_MAVEN_REPOSITORY_URL=\"file:///qits-m2\"; \\")
-                .contains("ARG QITS_MAVEN_CENTRAL_URL=\n")
-                .doesNotContain("repo.maven.apache.org/maven2\"");
-        assertThat(count(rewritten, SeedDockerfile.SEED_M2_MOUNT)).isEqualTo(1);
-    }
-
     /** Cutting a file into instructions loses nothing: the pieces are the file again. */
     @Test
     void theInstructionsAreTheWholeFile() {
         for (String name : List.of("qits-network-access-service.Dockerfile",
-                "qits-containers-service.Dockerfile", "qits-mirror-service.Dockerfile",
+                "qits-containers-service.Dockerfile",
                 "qits-system-runner-daemon.Dockerfile.musl-builder")) {
             String dockerfile = fixture(name);
             assertThat(String.join("", SeedDockerfile.instructions(dockerfile)))

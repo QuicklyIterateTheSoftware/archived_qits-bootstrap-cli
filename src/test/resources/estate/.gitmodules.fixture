@@ -124,12 +124,6 @@
 	ignore = all
 	update = merge
 	branch = main
-[submodule "qits-mirror-service"]
-	path = components/qits-mirror/qits-mirror-service
-	url = ../qits-mirror-service.git
-	ignore = all
-	update = merge
-	branch = main
 [submodule "qits-githost-goservice"]
 	path = components/qits-githost/qits-githost-goservice
 	url = ../qits-githost-goservice.git

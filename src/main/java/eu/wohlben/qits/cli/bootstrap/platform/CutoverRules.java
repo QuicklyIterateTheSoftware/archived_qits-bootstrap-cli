@@ -94,10 +94,6 @@ public final class CutoverRules {
     public static final List<Rule> RULES = List.of(
             new Rule(EVERY_OTHER, "deployments",
                     "qits-deployments at the very end — its deployment is the self-update handoff."),
-            new Rule("mirror", PlatformModel.ARTIFACTS,
-                    "every image build and every dependency resolution after it goes through the"
-                            + " mirror, so its cutover belongs before the services whose builds it"
-                            + " feeds rather than in the middle of them."),
             new Rule(PlatformModel.ARTIFACTS, PlatformModel.GITHOST,
                     "The byte plane's three sit together, and their order inside it is forced."
                             + " qits-githost comes after qits-artifacts"),
@@ -110,7 +106,6 @@ public final class CutoverRules {
             orchestrator(PlatformModel.ARTIFACTS),
             orchestrator("containers"),
             maintenance(PlatformModel.PROJECTS),
-            maintenance("mirror"),
             maintenance(PlatformModel.ARTIFACTS),
             maintenance(PlatformModel.GITHOST),
             system("containers"),
