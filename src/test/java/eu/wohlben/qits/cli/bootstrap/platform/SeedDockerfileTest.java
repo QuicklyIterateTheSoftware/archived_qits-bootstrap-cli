@@ -38,6 +38,25 @@ class SeedDockerfileTest {
         assertThat(rewritten).doesNotContain("mirror.qits.");
     }
 
+    /** Unified registry pull-through prefixes rewrite back to upstream while hosted paths stay. */
+    @Test
+    void rewritesUnifiedRegistryPullThroughPrefixesToUpstream() {
+        String dockerfile = """
+                ARG QITS_DOMAIN=wohlben.eu
+                FROM registry.qits.${QITS_DOMAIN}/quay/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25 AS build
+                FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6
+                COPY --from=registry.qits.${QITS_DOMAIN}/hub/library/node:24-alpine /usr/local /usr/local
+                FROM registry.qits.${QITS_DOMAIN}/qits/build-images/ci-base:latest
+                """;
+
+        String rewritten = SeedDockerfile.rewrite(dockerfile);
+
+        assertThat(rewritten).contains("FROM quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25");
+        assertThat(rewritten).contains("FROM registry.access.redhat.com/ubi9/ubi-minimal:9.6");
+        assertThat(rewritten).contains("COPY --from=docker.io/library/node:24-alpine");
+        assertThat(rewritten).contains("FROM registry.qits.${QITS_DOMAIN}/qits/build-images/ci-base:latest");
+    }
+
     /**
      * <b>The spelling before qits-1402 is still rewritten</b>, because the fleet releases one
      * repository at a time and a cold start meets both — possibly in one file, as an ARG default
@@ -439,6 +458,24 @@ class SeedDockerfileTest {
                 .contains("    QITS_MAVEN_CENTRAL_URL=\"https://repo.maven.apache.org/maven2\" \\\n")
                 .contains("-Dqits.maven.repository.url=\"file:///qits-m2\" \\\n");
         assertThat(count(rewritten, SeedDockerfile.SEED_M2_MOUNT)).isEqualTo(1);
+        assertThat(buildLines(rewritten))
+                .noneMatch(line -> line.contains("registry.qits.") || line.contains("mirror.qits."));
+    }
+
+    /** Unified registry Maven Central URLs are also rewritten back to upstream during seed. */
+    @Test
+    void localMavenRewritesUnifiedCentralUrlToo() {
+        String dockerfile = """
+                RUN QITS_MAVEN_REPOSITORY_URL="https://registry.qits.${QITS_DOMAIN}/artifacts/maven/maven" \\
+                    QITS_MAVEN_CENTRAL_URL="https://registry.qits.${QITS_DOMAIN}/artifacts/maven/central" \\
+                    ./mvnw package
+                """;
+
+        String rewritten = SeedDockerfile.localMaven(SeedDockerfile.rewrite(dockerfile), "x/docker/Dockerfile");
+
+        assertThat(rewritten)
+                .contains("QITS_MAVEN_REPOSITORY_URL=\"file:///qits-m2\"")
+                .contains("QITS_MAVEN_CENTRAL_URL=\"https://repo.maven.apache.org/maven2\"");
         assertThat(buildLines(rewritten))
                 .noneMatch(line -> line.contains("registry.qits.") || line.contains("mirror.qits."));
     }

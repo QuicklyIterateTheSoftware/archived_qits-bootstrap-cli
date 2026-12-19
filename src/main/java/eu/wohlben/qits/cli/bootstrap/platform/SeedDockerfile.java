@@ -62,7 +62,9 @@ public final class SeedDockerfile {
      * Change this ONLY together with the fleet: the two spellings have to be the same string or
      * the rewrite is a no-op.
      */
-    public static final String MIRROR_HOST = "mirror.qits.${QITS_DOMAIN}";
+    public static final String MIRROR_HOST = "registry.qits.${QITS_DOMAIN}";
+
+    public static final String TRANSITIONAL_MIRROR_HOST = "mirror.qits.${QITS_DOMAIN}";
 
     /**
      * <b>The spelling before qits-1402, still rewritten.</b> The fleet does not release in one
@@ -76,11 +78,12 @@ public final class SeedDockerfile {
     }
 
     /**
-     * Both spellings the fleet's committed Dockerfiles may carry: {@link #MIRROR_HOST} and
-     * {@link #LEGACY_MIRROR_HOST}.
+     * The spellings the fleet's committed Dockerfiles may carry: {@link #MIRROR_HOST},
+     * {@link #TRANSITIONAL_MIRROR_HOST} and {@link #LEGACY_MIRROR_HOST}.
      */
     public static String rewrite(String dockerfile) {
-        return seedOnly(upstreams(upstreams(dockerfile, MIRROR_HOST), LEGACY_MIRROR_HOST));
+        return seedOnly(upstreams(upstreams(upstreams(dockerfile, MIRROR_HOST), TRANSITIONAL_MIRROR_HOST),
+                LEGACY_MIRROR_HOST));
     }
 
     public static String read(Path dockerfile) throws IOException {
@@ -160,9 +163,9 @@ public final class SeedDockerfile {
     private static final Pattern REGISTRY_URL = Pattern.compile(
             "https?://registry\\.qits\\.\\$\\{?QITS_DOMAIN\\}?/artifacts/maven/maven");
 
-    /** The Maven Central cache, spelled the same way. qits-mirror's own Dockerfile has none. */
+    /** The Maven Central cache, spelled either the unified registry path or legacy mirror path. */
     private static final Pattern CENTRAL_URL = Pattern.compile(
-            "https?://mirror\\.qits\\.\\$\\{?QITS_DOMAIN\\}?/mirror/maven/central");
+            "https?://(?:registry\\.qits\\.\\$\\{?QITS_DOMAIN\\}?/artifacts/maven/central|mirror\\.qits\\.\\$\\{?QITS_DOMAIN\\}?/mirror/maven/central)");
 
     /** What may not survive in a {@code RUN} or {@code ADD} of a seed build. */
     private static final List<String> PLATFORM_HOSTS = List.of("registry.qits.", "mirror.qits.");
