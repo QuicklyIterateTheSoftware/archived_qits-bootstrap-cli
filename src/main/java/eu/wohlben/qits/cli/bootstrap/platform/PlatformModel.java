@@ -261,7 +261,7 @@ public final class PlatformModel {
      * <p>
      * The brief's six are genuine satellites, each wanted later; {@code bootstrap-javalib} joined them
      * in qits-3 on the same terms — its only consumers are a deferred service and this CLI — and
-     * qits-egress, qits-toggles, qits-agents and qits-agents-daemon in qits-3320, qits-release in qits-3493. {@link #NOT_BUILT} is the
+     * qits-egress and qits-toggles in qits-3320, qits-release in qits-3493. {@link #NOT_BUILT} is the
      * other half of what that coverage test found: repositories the model clones that nothing
      * built here is waiting on at all.
      */
@@ -287,12 +287,7 @@ public final class PlatformModel {
             "egress-goservice", "the outbound gateway — the train deploys it; until then the seed calls Hetzner directly",
             // Feature toggles (qits-3320): its callers, qits-orchestrator and qits-landing-app, are
             // deferred themselves.
-            "toggles", "feature toggles — its callers qits-orchestrator and qits-landing-app are deferred",
-            // The agent roster (qits-3320): nothing the boot brings up before the train calls it.
-            "agents", "the agent roster service — nothing the boot brings up calls it",
-            // The process inside a long-running agent (qits-3320): only qits-agents-service pins its
-            // protocol jar, and that service is deferred too.
-            "agents-daemon", "the agent's in-container daemon — only qits-agents-service (deferred) pins its protocol");
+            "toggles", "feature toggles — its callers qits-orchestrator and qits-landing-app are deferred");
 
     /**
      * <b>THE REPOSITORIES THE MODEL CLONES THAT ARE NOT DEFERRED WORK AT ALL, each with the
@@ -714,14 +709,12 @@ public final class PlatformModel {
             Map.entry("dns", "qits-dns-service"),
             Map.entry("gateway", "qits-gateway-service"),
             Map.entry("public", "qits-public-service"),
-            // THE SAME FIX FOR TWO MORE (qits-3320). Each deployments.yml names the application
-            // without the role, so without an entry the train waited for qits-toggles-service and
-            // qits-agents-service, rows the deployer never writes.
-            // qits-agents-daemon needs none: it derives agents-daemon and deploys nothing.
+            // THE SAME FIX FOR ONE MORE (qits-3320). Its deployments.yml names the application
+            // without the role, so without an entry the train waited for qits-toggles-service,
+            // a row the deployer never writes.
             // THE OUTBOUND GATEWAY IS THE GO SERVICE (qits-3709): qits-egress-goservice, model
             // egress-goservice by the plain derivation.
             Map.entry("toggles", "qits-toggles-service"),
-            Map.entry("agents", "qits-agents-service"),
             // And one more (qits-3493): qits-release-service declares the application
             // qits-release, so without an entry the train waited for qits-release-service.
             Map.entry("release", "qits-release-service"),

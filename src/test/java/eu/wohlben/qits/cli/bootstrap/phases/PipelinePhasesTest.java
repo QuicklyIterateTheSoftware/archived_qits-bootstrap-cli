@@ -1667,9 +1667,7 @@ class PipelinePhasesTest {
                         "system-runner-daemon", "projects-daemon", "runner", "oci",
                         "integrations-golib", "eventstream-golib",
                         // The Go workspaces service pins it (qits-3354).
-                        "system-golib",
-                        // qits-agents-service pins qits-agents-daemon-protocol (qits-3320).
-                        "agents-daemon");
+                        "system-golib");
     }
 
     // --- what a release publishes ------------------------------------------------------------

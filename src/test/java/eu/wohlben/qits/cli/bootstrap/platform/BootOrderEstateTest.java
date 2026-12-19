@@ -77,7 +77,7 @@ class BootOrderEstateTest {
                 // qits-3259, qits-3262).
                 "dns", "gateway", "public",
                 // Under their model names too (qits-3320, qits-3709).
-                "egress-goservice", "toggles", "agents",
+                "egress-goservice", "toggles",
                 // The MCP service, by the repository that releases it (qits-3494): no longer
                 // read-only, so the train deploys it.
                 "platform-access-monorepo",
@@ -111,9 +111,7 @@ class BootOrderEstateTest {
                 // The Go githost's go.mod pins both at a release (qits-3155).
                 "integrations-golib", "eventstream-golib",
                 // The Go workspaces service's go.mod pins it at a release (qits-3354).
-                "system-golib",
-                // qits-agents-service pins its protocol jar at a release (qits-3320).
-                "agents-daemon");
+                "system-golib");
         assertThat(order.replays())
                 .as("qits/workspace-editor and qits-workspace-editor-image are pinned by nobody"
                         + " (NOT_BUILT: no consumer since qits-1152), so the editor is pushed only")
