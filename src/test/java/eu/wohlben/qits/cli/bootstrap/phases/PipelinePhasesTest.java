@@ -4359,7 +4359,7 @@ class PipelinePhasesTest {
         assertThat(lines).anyMatch(line -> line.startsWith("not built:"));
         assertThat(lines).anyMatch(line -> line.contains("qits-stt-service — speech-to-text"))
                 .anyMatch(line -> line.contains("qits-landing-app — "))
-                .anyMatch(line -> line.contains("qits-orchestrator-service — "))
+                .anyMatch(line -> line.contains("qits-orchestrator-goservice — "))
                 .anyMatch(line -> line.contains("qits-workspace-editor-oci — "));
         // The retired runner and client left the wrapper, so the boot clones them no more and the
         // summary has nothing to say about them.

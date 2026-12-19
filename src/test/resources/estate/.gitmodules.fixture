@@ -148,9 +148,9 @@
 	ignore = all
 	update = merge
 	branch = main
-[submodule "qits-orchestrator-service"]
-	path = components/qits-orchestrator/qits-orchestrator-service
-	url = ../qits-orchestrator-service.git
+[submodule "qits-orchestrator-goservice"]
+	path = components/qits-orchestrator/qits-orchestrator-goservice
+	url = ../qits-orchestrator-goservice.git
 	ignore = all
 	update = merge
 	branch = main

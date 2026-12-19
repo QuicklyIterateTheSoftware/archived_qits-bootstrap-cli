@@ -98,6 +98,14 @@ public final class PlatformModel {
      */
     public static final String MAINTENANCE = "maintenance-goservice";
 
+    /**
+     * <b>The technical-processes orchestrator's model name: {@code orchestrator-goservice}</b>
+     * (qits-4212). It is qits-orchestrator-goservice, the Go service that replaced the retired Java
+     * qits-orchestrator-service; it deploys as {@code qits-orchestrator-goservice} (wire alias
+     * {@code <env>-qits-orchestrator-goservice}) and serves the host {@code orchestrator}.
+     */
+    public static final String ORCHESTRATOR = "orchestrator-goservice";
+
     /** qits-release, the release flow the train opens its requests at (qits-4061). */
     public static final String RELEASE = "release";
 
@@ -274,8 +282,8 @@ public final class PlatformModel {
             "docs", "the documentation reader — nothing the boot brings up reads it",
             // Telemetry's sink: every service runs without it; its address only collects.
             "observability", "the telemetry sink — every service runs without it",
-            // Technical processes (the deletion run); a caller of four peers nothing calls.
-            "orchestrator", "technical processes — a scheduled caller nothing waits on",
+            // Technical processes (the deletion run); a caller of four peers nothing calls (qits-4212).
+            ORCHESTRATOR, "technical processes — a scheduled caller nothing waits on",
             // The apex browser app; no service depends on it. Its PACTS are packed in phase 1.
             "landing-app", "the apex browser app — no service depends on it (its pacts are packed)",
             // The boot-order library (qits-3): its jar reaches the store by its release replay.
@@ -728,7 +736,9 @@ public final class PlatformModel {
             // qits-maintenance-goservice, model MAINTENANCE by the plain derivation. The Java
             // qits-maintenance-service is retired and no part of the boot's model any more.
             Map.entry("mirror", "qits-mirror-service"),
-            Map.entry("orchestrator", "qits-orchestrator-service"),
+            // THE ORCHESTRATOR IS THE GO SERVICE (qits-4212): qits-orchestrator-goservice, model
+            // ORCHESTRATOR by the plain derivation. The Java qits-orchestrator-service is retired
+            // and no part of the boot's model any more.
             Map.entry("system", "qits-system-service"),
             Map.entry("deployments", "qits-deployments-service"),
             // THE EVENT BUS IS THE GO SERVICE (qits-3707): qits-events-goservice, model EVENTS by
@@ -1115,6 +1125,7 @@ public final class PlatformModel {
                     EGRESS, "egress",
                     PROJECTS, "projects",
                     MAINTENANCE, "maintenance",
+                    ORCHESTRATOR, "orchestrator",
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     "platform-access-monorepo", "mcp");
 
