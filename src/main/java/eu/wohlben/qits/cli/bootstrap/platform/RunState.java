@@ -118,7 +118,6 @@ public class RunState {
      */
     public String pgArtifactsPassword;
     public String pgArtifactsEventstreamPassword;
-    public String pgPlatformMirrorPassword;
     public String pgGithostPassword;
     public String pgGithostEventstreamPassword;
     /**

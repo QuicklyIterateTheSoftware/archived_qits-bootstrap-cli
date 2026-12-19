@@ -1971,7 +1971,7 @@ class SeedPhasesTest {
      */
     @Test
     void aBootstrapFromNothingPlacesPrivateApplicationsOnThePrivateServer() {
-        for (String app : List.of("deployments", "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS, "mirror",
+        for (String app : List.of("deployments", "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS,
                 PlatformModel.GITHOST, PlatformModel.PROJECTS, "containers", "system",
                 PlatformModel.WORKSPACES)) {
             assertThat(SeedPhases.pgPlacement(app, false, false)).as(app)

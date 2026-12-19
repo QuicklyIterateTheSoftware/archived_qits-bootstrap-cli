@@ -1507,7 +1507,6 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).summary().action().run(ctx);
 
         assertThat(ctx.lines).anyMatch(line -> line.startsWith("registry:  registry.qits.qits-dev.eu"));
-        assertThat(ctx.lines).anyMatch(line -> line.startsWith("mirror:    mirror.qits.qits-dev.eu"));
         assertThat(String.join("\n", ctx.lines))
                 .contains("its qits0 node tunnel — joined by the host-join phase as the "
                         + "localhost target's")
@@ -1658,7 +1657,7 @@ class PipelinePhasesTest {
         // newest release's replay (qits-3), only from the older pinned tags'.
         assertThat(replays).filteredOn(SeedPhases.SEED_LIBRARIES::contains)
                 .containsExactlyInAnyOrder("userflows", "coding-agents", "integrations-quarkus",
-                        "registries", "eventstream", "containers-driver");
+                        "eventstream", "containers-driver");
         // githost and containers publish a seed-library module each, and are deploys.
         assertThat(ESTATE.deploys()).contains(PlatformModel.GITHOST, "containers");
         assertThat(replays).filteredOn(name -> !SeedPhases.SEED_LIBRARIES.contains(name))
@@ -2071,7 +2070,6 @@ class PipelinePhasesTest {
                 "registry.qits.qits-dev.eu/qits/qits-workspaces-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-events-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-dns:" + RELEASE,
-                "registry.qits.qits-dev.eu/qits/qits-mirror:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-githost-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-containers:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-system:" + RELEASE,
@@ -2109,7 +2107,7 @@ class PipelinePhasesTest {
         assertThatThrownBy(() -> new PipelinePhases(rerun).seedImagesPublish().action()
                 .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
-                .hasMessageContaining("the registry holds all 15 seed-deployed images");
+                .hasMessageContaining("the registry holds all 14 seed-deployed images");
         assertThat(again.lines()).noneMatch(line -> line.startsWith("docker tag")
                 || line.contains(" push "));
     }

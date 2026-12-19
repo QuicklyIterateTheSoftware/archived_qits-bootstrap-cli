@@ -141,9 +141,6 @@ class BootstrapConfigTest {
         // 404 now.
         assertThat(config.gitHostApiUrl())
                 .isEqualTo("http://preprod-qits-githost-goservice:8080/githost");
-        // Scheme, host and port with NO path: this service answers under /mirror/q for health and
-        // under the registries' own literals for content, so each caller appends what it wants.
-        assertThat(config.mirrorUrl()).isEqualTo("http://preprod-qits-mirror:8080");
         // Seed services are reached at fixed aliases before deployment endpoints are projected.
         assertThat(config.releaseUrl()).isEqualTo("http://preprod-qits-release:8080");
         assertThat(config.maintenanceUrl())

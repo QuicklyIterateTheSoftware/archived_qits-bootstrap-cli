@@ -649,39 +649,6 @@ public final class ComposeTemplate {
               # that is not up yet is not a slow build but a failed one. It starts COLD and warms up: the
               # first of each fetch pays the upstream, and nothing has to be pre-loaded.
               #
-              # NO PUBLISHED PORT EITHER, and the third-party door is a NAME:
-              # mirror.qits.<domain>, through the edge over its real certificate. It used to be a
-              # second host port rather than a path for a reason that has not changed — this
-              # service and the store both answer the literal prefixes /artifacts/npm,
-              # /artifacts/maven and /v2, so the client's configuration is what picks between them.
-              # What picks now is the NAME: every committed Dockerfile spells
-              # mirror.qits.${QITS_DOMAIN} in its FROM lines, pulled with a credential. TLS, so no
-              # insecure-registries entry at all. dockerd's registry-mirrors does not name it: a
-              # mirror entry is sent no credential, and this door answers nothing without one.
-              ${ALIAS_MIRROR}:
-                image: qits/mirror:latest
-                environment:
-                  # SPELLED HERE, AND ONLY HERE, exactly as the idp's and the bus's are: the seed stack starts
-                  # this container before any deployer exists, so the bootstrap created the role and the
-                  # database over JDBC and hands the credential over itself. Every deployment after this
-                  # one is handed the same three by qits-platform-deployments, from `resources:
-                  # postgresql:db` in this repository's deployments.yml — which is why the deployer's
-                  # settings carry no datasource env either.
-                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_MIRROR}:5432/qits_platform_mirror
-                  QITS_RESOURCE_DB_USERNAME: qits_platform_mirror
-                  QITS_RESOURCE_DB_PASSWORD: "${PG_PLATFORM_MIRROR_PASSWORD}"
-                  # AND THE CACHED BYTES ARE IN THERE TOO. There is no blobs directory and no volume:
-                  # what this service pulled from upstream is rows in the same database, so the
-                  # container is stateless and a cold start is the ordinary one anyway.
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
-                # Private, so on qits-private as well — see qits-idp's block above.
-                ${SEED_NETWORKS_MIRROR}
-                deploy:
-                  replicas: 1
-                  restart_policy:
-                    condition: any
-                    delay: 5s
-
               # THE GIT HOST: qits-githost-goservice, the Go service, since qits-3155. It keeps every
               # repository as a plain bare repository on a volume and serves it with git http-backend;
               # its database holds only metadata (the name index, protection overrides, line counts).

@@ -279,7 +279,7 @@ public class SeedPhases {
      * it is provable without a daemon.
      */
     static Optional<String> registryMirrorNote(List<String> mirrors, String domain) {
-        String mirror = PipelinePhases.publicMirrorHost(domain);
+        String mirror = EdgeAddresses.host("mirror", domain);
         Optional<String> named = mirrors.stream().map(String::strip)
                 .filter(entry -> entry.replaceFirst("^[a-z]+://", "").replaceFirst("[:/].*$", "")
                         .equals(mirror))
@@ -3514,7 +3514,7 @@ public class SeedPhases {
             "qits_deployments", "qits_deployments_eventstream",
             "qits_platform_idp", "qits_idp_eventstream", EVENTS_DATABASE,
             // The Go registry's two (qits-3560), as its deployments.yml names them.
-            ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE, "qits_platform_mirror",
+            ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE,
             // The Go git host's two, as its deployments.yml names them today; the seed reads the
             // names from that file (githostDeclaration), so this line is the test's copy (qits-3155).
             "qits_githost_goservice", "qits_githost_goservice_eventstream",
@@ -3582,8 +3582,6 @@ public class SeedPhases {
             String artifactsEventstream = pgPassword(ctx, state,
                     "PG_ARTIFACTS_EVENTSTREAM_PASSWORD",
                     "qits.pg.artifacts-eventstream-password");
-            String platformMirror = pgPassword(ctx, state, "PG_PLATFORM_MIRROR_PASSWORD",
-                    "qits.pg.platform-mirror-password");
             String githost = pgPassword(ctx, state, "PG_GITHOST_PASSWORD",
                     "qits.pg.githost-password");
             String githostEventstream = pgPassword(ctx, state, "PG_GITHOST_EVENTSTREAM_PASSWORD",
@@ -3620,7 +3618,6 @@ public class SeedPhases {
             boot.state.pgEventsPassword = events;
             boot.state.pgArtifactsPassword = artifacts;
             boot.state.pgArtifactsEventstreamPassword = artifactsEventstream;
-            boot.state.pgPlatformMirrorPassword = platformMirror;
             boot.state.pgGithostPassword = githost;
             boot.state.pgGithostEventstreamPassword = githostEventstream;
             boot.state.pgProjectsPassword = projects;
@@ -3651,7 +3648,6 @@ public class SeedPhases {
             state.put("PG_EVENTS_PASSWORD", events);
             state.put("PG_ARTIFACTS_PASSWORD", artifacts);
             state.put("PG_ARTIFACTS_EVENTSTREAM_PASSWORD", artifactsEventstream);
-            state.put("PG_PLATFORM_MIRROR_PASSWORD", platformMirror);
             state.put("PG_GITHOST_PASSWORD", githost);
             state.put("PG_GITHOST_EVENTSTREAM_PASSWORD", githostEventstream);
             state.put("PG_PROJECTS_PASSWORD", projects);
@@ -3743,7 +3739,6 @@ public class SeedPhases {
             artifacts = registry.getOrDefault(ARTIFACTS_DATABASE, artifacts);
             artifactsEventstream = registry.getOrDefault(ARTIFACTS_EVENTSTREAM_DATABASE,
                     artifactsEventstream);
-            platformMirror = registry.getOrDefault("qits_platform_mirror", platformMirror);
             githost = registry.getOrDefault(githostStorage.database(), githost);
             githostEventstream = registry.getOrDefault(githostStorage.eventstreamDatabase(),
                     githostEventstream);
@@ -3767,7 +3762,6 @@ public class SeedPhases {
                 boot.state.pgEventsPassword = events;
                 boot.state.pgArtifactsPassword = artifacts;
                 boot.state.pgArtifactsEventstreamPassword = artifactsEventstream;
-                boot.state.pgPlatformMirrorPassword = platformMirror;
                 boot.state.pgGithostPassword = githost;
                 boot.state.pgGithostEventstreamPassword = githostEventstream;
                 boot.state.pgProjectsPassword = projects;
@@ -3785,7 +3779,6 @@ public class SeedPhases {
                 state.put("PG_EVENTS_PASSWORD", events);
                 state.put("PG_ARTIFACTS_PASSWORD", artifacts);
                 state.put("PG_ARTIFACTS_EVENTSTREAM_PASSWORD", artifactsEventstream);
-                state.put("PG_PLATFORM_MIRROR_PASSWORD", platformMirror);
                 state.put("PG_GITHOST_PASSWORD", githost);
                 state.put("PG_GITHOST_EVENTSTREAM_PASSWORD", githostEventstream);
                 state.put("PG_PROJECTS_PASSWORD", projects);
@@ -3877,7 +3870,6 @@ public class SeedPhases {
                         false);
                 provision(ctx, on.apply(PlatformModel.ARTIFACTS), ARTIFACTS_EVENTSTREAM_DATABASE,
                         artifactsEventstream, false);
-                provision(ctx, on.apply("mirror"), "qits_platform_mirror", platformMirror, false);
                 provision(ctx, on.apply(PlatformModel.GITHOST), githostStorage.database(),
                         githost, false);
                 provision(ctx, on.apply(PlatformModel.GITHOST), githostStorage.eventstreamDatabase(),
@@ -3994,7 +3986,6 @@ public class SeedPhases {
         byApp.put(PlatformModel.EVENTS, List.of(EVENTS_DATABASE));
         byApp.put(PlatformModel.ARTIFACTS,
                 List.of(ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE));
-        byApp.put("mirror", List.of("qits_platform_mirror"));
         byApp.put(PlatformModel.GITHOST,
                 List.of(githost.database(), githost.eventstreamDatabase()));
         byApp.put(PlatformModel.PROJECTS,
@@ -4728,7 +4719,6 @@ public class SeedPhases {
         values.put("PG_ARTIFACTS_PASSWORD", orEmpty(boot.state.pgArtifactsPassword));
         values.put("PG_ARTIFACTS_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgArtifactsEventstreamPassword));
-        values.put("PG_PLATFORM_MIRROR_PASSWORD", orEmpty(boot.state.pgPlatformMirrorPassword));
         // THE GO GIT HOST'S STORAGE, as its own deployments.yml names it (qits-3155): the seed
         // container has to use what the deployer hands its successor.
         GithostDeclaration githost = githostDeclaration().requireSeedApplication();
