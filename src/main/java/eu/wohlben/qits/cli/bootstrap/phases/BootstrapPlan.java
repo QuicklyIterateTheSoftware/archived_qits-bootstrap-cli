@@ -92,7 +92,6 @@ public final class BootstrapPlan {
             // git host are Go builds (qits-3560, qits-3155): their platform modules come from their
             // release trees, the rest from proxy.golang.org. The Java registry is no seed image any
             // more: the train deploys it.
-            phases.add(seed.seedImage("mirror"));
             phases.add(seed.seedImage(PlatformModel.ARTIFACTS));
             phases.add(seed.seedImage(PlatformModel.GITHOST));
             // Upstream postgres, built from one FROM line, so it costs seconds.

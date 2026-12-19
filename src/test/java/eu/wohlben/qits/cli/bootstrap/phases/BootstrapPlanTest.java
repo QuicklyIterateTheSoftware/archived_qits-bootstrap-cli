@@ -172,7 +172,7 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("sources", "seed-golden-masters", "seed-pacts",
-                "maven-seed", "seed-image-mirror");
+                "maven-seed", "seed-image-artifacts-goservice");
         assertThat(ids).doesNotContain("publish-golden-masters", "publish-pacts");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
                 .doesNotContain("seed-pacts", "seed-golden-masters");
@@ -189,7 +189,7 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("sources", "maven-seed", "seed-npm-packages",
-                "seed-image-mirror");
+                "seed-image-artifacts-goservice");
         for (String client : eu.wohlben.qits.cli.bootstrap.platform.PlatformModel.seedClients()) {
             assertThat(ids.indexOf("seed-npm-packages"))
                     .isLessThan(ids.indexOf("seed-image-" + client));
@@ -478,7 +478,7 @@ class BootstrapPlanTest {
                     .toList();
             assertThat(seedDeploys).containsExactly("seed-deploy-idp", "seed-deploy-certificates-goservice",
                     "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
-                    "seed-deploy-dns", "seed-deploy-mirror", "seed-deploy-githost-goservice",
+                    "seed-deploy-dns", "seed-deploy-githost-goservice",
                     "seed-deploy-containers", "seed-deploy-system",
                     "seed-deploy-network-access", "seed-deploy-gateway", "seed-deploy-artifacts-goservice",
                     "seed-deploy-maintenance-goservice", "seed-deploy-release");
@@ -500,8 +500,8 @@ class BootstrapPlanTest {
             assertThat(ids.get(first - 2)).isEqualTo("environment");
             assertThat(ids.stream().filter("deployment-settings"::equals)).hasSize(1);
             assertThat(ids).containsSubsequence("target-localhost", "seed-deploy-artifacts-goservice",
-                    "names-ready", "target-connected", "plan-train", "push-spa-ui-components",
-                    "release-spa-ui-components", "deploy-idp", "deploy-certificates-goservice",
+                    "names-ready", "target-connected", "plan-train", "push-integrations-angular",
+                    "release-integrations-angular", "deploy-idp", "deploy-certificates-goservice",
                     "deploy-deployments", "summary");
             assertThat(ids).doesNotContain("deploy-edge");
             assertThat(ids).doesNotContain("seed-deploy-deployments",
@@ -517,7 +517,7 @@ class BootstrapPlanTest {
 
         // maven-seed fills the file repository every seed image resolves from, so every image is
         // after it — in the order the libraries' consumers force, not one a store would.
-        assertThat(ids).containsSubsequence("maven-seed", "seed-image-mirror",
+        assertThat(ids).containsSubsequence("maven-seed",
                 "seed-image-artifacts-goservice", "seed-image-githost-goservice", "seed-image-oci-postgresql",
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
                 "seed-image-deployments", "seed-image-idp",
@@ -720,8 +720,8 @@ class BootstrapPlanTest {
         // Each pair is a manifest edge: ui-components' package.json pins @qits/angular, and
         // eventstream's pom pins qits-db-core from the Quarkus integration release. Every replay
         // follows every push and precedes every deploy.
-        assertThat(ids).containsSubsequence("push-spa-ui-components",
-                "release-integrations-angular", "release-spa-ui-components");
+        assertThat(ids).containsSubsequence("push-integrations-angular",
+                "release-integrations-angular", "deploy-idp");
         assertThat(ids).containsSubsequence("release-integrations-quarkus",
                 "release-eventstream", "deploy-idp");
     }

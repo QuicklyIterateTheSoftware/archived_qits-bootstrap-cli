@@ -145,14 +145,6 @@ public class PipelinePhases {
                 ctx.log("  replacing the bootstrap artifact registry with the authenticated seed service");
                 boot.docker.removeContainer(artifacts, ctx::log);
             }
-            // The same for a mirror an earlier bootstrap started by hand before any stack file
-            // existed: what the stack's service gains is the observability address and the
-            // deployer's adoption at the next cutover.
-            String mirror = PlatformModel.wireAlias("mirror", boot.config.envName());
-            if (boot.docker.allNames().contains(mirror)) {
-                ctx.log("  handing the seed mirror over to the stack, from the same volume");
-                boot.docker.removeContainer(mirror, ctx::log);
-            }
             // The same hand-off for postgres: seed-postgres started it by hand, and the stack has
             // to own the server it is about to declare or two of them write one cluster. The
             // recreate keeps the data — the volume is the cluster — and it is env-safe, because
@@ -304,9 +296,6 @@ public class PipelinePhases {
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.ARTIFACTS, env)
                             + " (the store, on qits-net)",
                     boot.artifacts::health);
-            boot.awaitHealth(ctx, "qits-platform-mirror (the caches, on qits-net)",
-                    () -> boot.http.get(boot.config.mirrorUrl() + "/mirror/q/health/ready",
-                            Map.of()));
             // BEFORE git-repos, which is two phases away and PUTs a repository per platform
             // repository against it. Its readiness includes the database it refuses to boot
             // without, which is exactly what those calls need.
@@ -3326,11 +3315,6 @@ public class PipelinePhases {
         return EdgeAddresses.host(Boot.REGISTRY_LABEL, domain);
     }
 
-    /** {@code mirror.qits.<domain>}: the pull-through caches, a private name. */
-    static String publicMirrorHost(String domain) {
-        return EdgeAddresses.host("mirror", domain);
-    }
-
     /**
      * <b>THE CONTAINER CONTRACT — the install line's, as qits-system renders it</b> (the
      * qits-runner-toolkit template {@code runner-install.sh.tmpl}, filled for
@@ -4131,7 +4115,6 @@ public class PipelinePhases {
             report.add("           from. Any service host sends an anonymous browser here and "
                     + "takes it back after.");
             String registry = publicRegistryHost(apex);
-            String mirror = publicMirrorHost(apex);
             if (boot.state.progressMovedTo != null) {
                 report.add("progress:  the bootstrap's progress page moved to "
                         + boot.state.progressMovedTo + " at edge-tls-handoff, when");
@@ -4141,8 +4124,6 @@ public class PipelinePhases {
             report.add("registry:  " + registry
                     + " — the platform's OWN images and packages ("
                     + PlatformModel.wireAlias(PlatformModel.ARTIFACTS, env) + ")");
-            report.add("mirror:    " + mirror
-                    + " — everything third-party, cached (qits-platform-mirror).");
             report.add("login:     a PULL needs a credential now as much as a PUSH, and a person's "
                     + "is COMMISSIONED —");
             report.add("           the idp issues one per context, so no static pair is handed "

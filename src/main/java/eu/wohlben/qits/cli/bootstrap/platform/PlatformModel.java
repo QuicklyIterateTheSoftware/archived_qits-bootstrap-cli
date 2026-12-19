@@ -238,7 +238,7 @@ public final class PlatformModel {
      * qits-maintenance knows what its producers released. Both have no block in the seed STACK.
      */
     public static final List<String> CORE = List.of(
-            "mirror", ARTIFACTS, GITHOST, PROJECTS,
+            ARTIFACTS, GITHOST, PROJECTS,
             "containers", "deployments", "idp", CERTIFICATES, EVENTS, "system",
             WORKSPACES, "network-access", "gateway", "dns", MAINTENANCE, RELEASE,
             "oci-postgresql");
@@ -359,7 +359,7 @@ public final class PlatformModel {
      * and records, but deployed apart: see {@link #SEED_DEPLOYED_FOR_THE_TRAIN}.
      */
     public static final List<String> SEED_DEPLOYED = List.of(
-            "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns", "mirror",
+            "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns",
             GITHOST, "containers", "system", "network-access", "gateway", MAINTENANCE, RELEASE,
             ARTIFACTS);
 
@@ -545,7 +545,7 @@ public final class PlatformModel {
             // Framework glue is shared code, so the integrations sit in libs/ like any other lib —
             // and so does the byte plane's own, a library by the same test: three services consume
             // it and it is not deployed.
-            case "eventstream", "containers-driver", "registries", "spa-ui-components", "userflows",
+            case "eventstream", "containers-driver", "registries", "userflows",
                  "runner", "bootstrap-javalib",
                  "integrations-angular", "integrations-quarkus", "coding-agents" ->
                     "libs/" + repo(name);
@@ -660,7 +660,7 @@ public final class PlatformModel {
      * <p>
      * <b>Keyed by the application name, because that is the one that never moves.</b> The published
      * coordinates the renamed repositories carry — {@code eu.wohlben.qits:qits-eventstream},
-     * {@code @qits/ui-components}, {@code qits/build-images/*}, {@code qits/workspace-base},
+     * {@code @qits/angular}, {@code qits/build-images/*}, {@code qits/workspace-base},
      * {@code qits/qits-oci-postgresql} — are independent of both names and stay where they are.
      * <p>
      * <b>qits-oci-postgresql is the entry that shows why the two names cannot be one.</b> Its
@@ -691,7 +691,6 @@ public final class PlatformModel {
             Map.entry("userflows", "qits-userflows-javalib"),
             Map.entry("integrations-angular", "qits-integrations-angular-jslib"),
             Map.entry("integrations-quarkus", "qits-integrations-quarkus-javalib"),
-            Map.entry("spa-ui-components", "qits-ui-components-jslib"),
 
             // The environment tier's services. The registry is the Go service (qits-3560), model
             // ARTIFACTS by the plain derivation.
@@ -732,10 +731,6 @@ public final class PlatformModel {
             // qits-platform- prefix, so there is nothing left here to distinguish them from the
             // nine above. They are kept as a block only because the history is worth reading.
             Map.entry("idp", "qits-idp-service"),
-            // THE DEPENDENCY-MAINTENANCE SERVICE IS THE GO SERVICE (qits-4039):
-            // qits-maintenance-goservice, model MAINTENANCE by the plain derivation. The Java
-            // qits-maintenance-service is retired and no part of the boot's model any more.
-            Map.entry("mirror", "qits-mirror-service"),
             // THE ORCHESTRATOR IS THE GO SERVICE (qits-4212): qits-orchestrator-goservice, model
             // ORCHESTRATOR by the plain derivation. The Java qits-orchestrator-service is retired
             // and no part of the boot's model any more.
@@ -915,7 +910,7 @@ public final class PlatformModel {
      * edge latch may move onto a public name ({@link #publicLabel}).
      */
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
-            "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "mirror", ARTIFACTS,
+            "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, ARTIFACTS,
             GITHOST, "containers", "system", "deployments", "network-access", "gateway",
             "dns", MAINTENANCE, RELEASE);
 
@@ -1161,7 +1156,7 @@ public final class PlatformModel {
      * not take a name the edge already answers at.
      */
     public static final List<String> EDGE_APPS =
-            List.of("registry", "mirror", "githost");
+            List.of("registry", "githost");
 
     /**
      * <b>The slugs no project may take</b> — {@code QITS_PROJECTS_RESERVED_SLUGS}, rendered into

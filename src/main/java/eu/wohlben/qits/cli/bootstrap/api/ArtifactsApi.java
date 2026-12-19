@@ -140,7 +140,7 @@ public class ArtifactsApi {
     /**
      * <b>Where one npm version's tarball lives</b> — which is the path {@code npm ci} fetches, and
      * the one the 404 in a failing install names. The file name drops the scope:
-     * {@code @qits/ui-components} at 1.2.3 is {@code @qits/ui-components/-/ui-components-1.2.3.tgz}.
+     * {@code @qits/angular} at 1.2.3 is {@code @qits/angular/-/angular-1.2.3.tgz}.
      */
     public static String npmTarballUrl(String base, String packageName, String version) {
         String unscoped = packageName.substring(packageName.indexOf('/') + 1);

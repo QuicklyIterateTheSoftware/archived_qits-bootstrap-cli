@@ -52,12 +52,6 @@
 	ignore = all
 	update = merge
 	branch = main
-[submodule "qits-ui-components-jslib"]
-	path = components/qits-ui-components/qits-ui-components-jslib
-	url = ../qits-ui-components-jslib.git
-	ignore = all
-	branch = main
-	update = merge
 [submodule "qits-events-goservice"]
 	path = components/qits-events/qits-events-goservice
 	url = ../qits-events-goservice.git
@@ -121,12 +115,6 @@
 [submodule "qits-registries-javalib"]
 	path = components/qits-registries/qits-registries-javalib
 	url = ../qits-registries-javalib.git
-	ignore = all
-	update = merge
-	branch = main
-[submodule "qits-mirror-service"]
-	path = components/qits-mirror/qits-mirror-service
-	url = ../qits-mirror-service.git
 	ignore = all
 	update = merge
 	branch = main

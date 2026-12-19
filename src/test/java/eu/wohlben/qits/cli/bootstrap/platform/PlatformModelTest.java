@@ -31,8 +31,6 @@ class PlatformModelTest {
         // services, whatever plane the services are on.
         assertThat(PlatformModel.repoPath("registries"))
                 .isEqualTo("libs/qits-registries-javalib");
-        assertThat(PlatformModel.repoPath("mirror"))
-                .isEqualTo("services/qits-mirror-service");
         assertThat(PlatformModel.repoPath(PlatformModel.GITHOST)).isEqualTo("services/qits-githost-goservice");
         assertThat(PlatformModel.repoPath("docs")).isEqualTo("services/qits-docs-service");
         // The container orchestrator: a service, so services/ and docker/Dockerfile, and its wire
@@ -97,7 +95,6 @@ class PlatformModelTest {
         assertThat(PlatformModel.repo("eventstream")).isEqualTo("qits-eventstream-javalib");
         assertThat(PlatformModel.repo("registries")).isEqualTo("qits-registries-javalib");
         assertThat(PlatformModel.repo("userflows")).isEqualTo("qits-userflows-javalib");
-        assertThat(PlatformModel.repo("spa-ui-components")).isEqualTo("qits-ui-components-jslib");
         assertThat(PlatformModel.repo("integrations-angular"))
                 .isEqualTo("qits-integrations-angular-jslib");
         assertThat(PlatformModel.repo("integrations-quarkus"))
@@ -287,7 +284,7 @@ class PlatformModelTest {
     @Test
     void onlyAPublicApplicationsLabelMayMoveOntoTheEdge() {
         for (String label : List.of("ci", "idp", "projects", "registry", "system", "deployments",
-                "mirror", "githost", "events", "workspaces", "containers", "certificates")) {
+                "githost", "events", "workspaces", "containers", "certificates")) {
             assertThat(PlatformModel.publicLabel(label)).as(label).isFalse();
         }
         // The registry is the Go service since qits-3560.
@@ -332,7 +329,6 @@ class PlatformModelTest {
         expected.put("idp", "qits-idp-service");
         // The Go service since qits-4039; the Java one is retired and no part of the model.
         expected.put("maintenance-goservice", "qits-maintenance-goservice");
-        expected.put("mirror", "qits-mirror-service");
         // The Go service since qits-4212; the Java one is retired and no part of the model.
         expected.put("orchestrator-goservice", "qits-orchestrator-goservice");
         expected.put("system", "qits-system-service");
@@ -345,7 +341,6 @@ class PlatformModelTest {
         expected.put("integrations-angular", "qits-integrations-angular-jslib");
         expected.put("integrations-quarkus", "qits-integrations-quarkus-javalib");
         expected.put("registries", "qits-registries-javalib");
-        expected.put("spa-ui-components", "qits-ui-components-jslib");
         expected.put("userflows", "qits-userflows-javalib");
         // The Go libraries the Go githost builds against (qits-3155).
         expected.put("integrations-golib", "qits-integrations-golib");
@@ -410,7 +405,7 @@ class PlatformModelTest {
         assertThat(ESTATE.repos().stream().map(PlatformModel::repo))
                 .doesNotContain("qits-oci", "qits-oci-postgresql", "qits-oci-workspace",
                         "qits-eventstream", "qits-blobstore", "qits-registries", "qits-userflows",
-                        "qits-spa-ui-components", "qits-integrations-angular",
+                        "qits-spa-ui-components", "qits-ui-components-jslib", "qits-integrations-angular",
                         "qits-integrations-quarkus", "qits-ci", "qits-artifacts", "qits-githost",
                         "qits-docs", "qits-projects", "qits-workspaces", "qits-configuration",
                         "qits-containers", "qits-observability", "qits-stt", "qits-events",
@@ -499,7 +494,7 @@ class PlatformModelTest {
     void everyDeployableIsAnOrdinaryServiceOfTheOneEnvironment() {
         assertThat(ESTATE.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice",
-                "workspaces-goservice", "events-goservice", "mirror", "artifacts-goservice",
+                "workspaces-goservice", "events-goservice", "artifacts-goservice",
                 "githost-goservice", "docs",
                 "containers", "orchestrator-goservice", "maintenance-goservice", "system",
                 "deployments", "certificates-goservice", "network-access",
@@ -574,7 +569,7 @@ class PlatformModelTest {
         // qits-maintenance and qits-release are in it since 2026-12-17 (qits-4061): the train
         // releases every repository through qits-release, and waits on qits-maintenance.
         assertThat(PlatformModel.CORE).containsExactlyInAnyOrder(
-                "mirror", "artifacts-goservice", "githost-goservice", "projects-goservice",
+                "artifacts-goservice", "githost-goservice", "projects-goservice",
                 "containers", "deployments", "idp", "certificates-goservice", "events-goservice", "system",
                 "workspaces-goservice", "network-access", "gateway", "dns", "maintenance-goservice",
                 "release", "oci-postgresql");
@@ -604,7 +599,7 @@ class PlatformModelTest {
     @Test
     void theSeedDeployedAreTheCoreLessTheDeployerInTrainOrder() {
         assertThat(PlatformModel.SEED_DEPLOYED).containsExactly(
-                "idp", "certificates-goservice", "projects-goservice", "workspaces-goservice", "events-goservice", "dns", "mirror",
+                "idp", "certificates-goservice", "projects-goservice", "workspaces-goservice", "events-goservice", "dns",
                 "githost-goservice", "containers", "system", "network-access",
                 "gateway", "maintenance-goservice", "release", "artifacts-goservice");
         // The registry's seed deploy waits for host-join (qits-3273), and it is the last of this
@@ -806,9 +801,9 @@ class PlatformModelTest {
         assertThat(ESTATE.order().replays())
                 .containsSubsequence("oci-workspace", "workspace-daemon")
                 .containsSubsequence("oci-workspace", "projects-daemon");
-        // The byte-plane lib joined once its consumers moved onto calvers — artifacts, githost and
-        // mirror pin its jars at 2026.1103.145246 — which is the condition it was waiting for.
-        assertThat(ESTATE.order().replays()).contains("registries");
+        // artifacts, githost and mirror were the last consumers of qits-registries-javalib; once
+        // artifacts and githost moved to Go and mirror was retired, nothing pins it anymore.
+        assertThat(ESTATE.order().replays()).doesNotContain("registries");
     }
 
     /**
@@ -900,10 +895,6 @@ class PlatformModelTest {
         // was a preference for quiet OTLP warnings, dropped with the list (qits-3).
         ESTATE.deploys().stream().filter(app -> !app.equals("idp") && !app.equals("observability"))
                 .forEach(app -> deploysBefore("idp", app, "idp:client"));
-        // The mirror before everything whose build resolves through it, and the git host after
-        // the store.
-        deploysBefore("mirror", PlatformModel.ARTIFACTS,
-                "every later build resolves through the mirror");
         deploysBefore(PlatformModel.ARTIFACTS, PlatformModel.GITHOST, "the byte plane's build path");
         // docs reads from qits-artifacts. (It also exports telemetry to qits-observability, as
         // every service does; that was observability first again, and is no rule.)
@@ -985,9 +976,9 @@ class PlatformModelTest {
      */
     @Test
     void theDependencyInventoryIsDeployedAfterEveryPeerItReads() {
-        deploysBefore(List.of(PlatformModel.PROJECTS, "mirror", PlatformModel.ARTIFACTS, PlatformModel.GITHOST),
+        deploysBefore(List.of(PlatformModel.PROJECTS, PlatformModel.ARTIFACTS, PlatformModel.GITHOST),
                 PlatformModel.MAINTENANCE,
-                "its scheduler reads those four");
+                "its scheduler reads those three");
         // A SEED SERVICE since qits-4061: the train waits on it. It is seed-deployed by the
         // deployer, after the registry, with no block in the seed stack.
         assertThat(PlatformModel.CORE).contains(PlatformModel.MAINTENANCE);
@@ -1250,7 +1241,7 @@ class PlatformModelTest {
     void theReservedSlugsAreTheEnvironmentAndEveryServiceLabel() {
         assertThat(PlatformModel.reservedSlugs("dev", ESTATE.deploys())).isEqualTo("dev,"
                 + "access-mcp-service,artifacts-goservice,certificates,certificates-goservice,containers,deployments,dns,docs,edge,egress,egress-goservice,"
-                + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,mirror,network-access,"
+                + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,network-access,"
                 + "observability,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
                 + "stt,system,toggles,workspaces,workspaces-goservice");
     }

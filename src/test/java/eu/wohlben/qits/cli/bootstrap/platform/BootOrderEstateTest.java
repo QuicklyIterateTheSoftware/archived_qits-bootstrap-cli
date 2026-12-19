@@ -56,21 +56,11 @@ class BootOrderEstateTest {
                 .allSatisfy(component -> assertThat(component).hasSize(1));
     }
 
-    @Test
-    void aPnpmLockedPinIsStillAnEdge() {
-        assertThat(graph.edges()).anySatisfy(edge -> {
-            assertThat(edge.kind()).isEqualTo(EdgeKind.ARTIFACT);
-            assertThat(edge.upstream()).isEqualTo("qits-integrations-angular-jslib");
-            assertThat(edge.downstream()).isEqualTo("qits-ui-components-jslib");
-            assertThat(edge.via().name()).isEqualTo("@qits/angular");
-        });
-    }
-
     /** A deploy is a repository with a deployments.yml, less the database the seed holds. */
     @Test
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
-                "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice", "mirror",
+                "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice",
                 "artifacts-goservice", "githost-goservice", "docs", "containers", "orchestrator-goservice", "maintenance-goservice",
                 "system", "deployments", "certificates-goservice", "network-access",
                 // The direct-access chain's three, under their model names (qits-3256,
@@ -104,10 +94,10 @@ class BootOrderEstateTest {
     @Test
     void theReplaysAreThePushesAnotherRepositoryPinsAtARelease() {
         assertThat(order.replays()).as(PINNED_AT_A_CALVER).containsExactlyInAnyOrder(
-                "spa-ui-components", "integrations-angular",
+                "integrations-angular",
                 "integrations-quarkus", "eventstream", "containers-driver", "oci-workspace",
                 "workspace-daemon", "system-runner-daemon", "projects-daemon",
-                "registries", "userflows", "coding-agents", "runner", "oci",
+                "userflows", "coding-agents", "runner", "oci",
                 // The Go githost's go.mod pins both at a release (qits-3155).
                 "integrations-golib", "eventstream-golib",
                 // The Go workspaces service's go.mod pins it at a release (qits-3354).
@@ -148,20 +138,18 @@ class BootOrderEstateTest {
             pair("maintenance-goservice", "deployments"), pair("system", "deployments"),
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
             pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
-            pair("idp", "events-goservice"), pair("idp", "mirror"), pair("idp", "artifacts-goservice"),
+            pair("idp", "events-goservice"), pair("idp", "artifacts-goservice"),
             pair("idp", "githost-goservice"), pair("idp", "docs"), pair("idp", "containers"),
             pair("idp", "orchestrator-goservice"), pair("idp", "maintenance-goservice"),
             pair("idp", "system"), pair("idp", "deployments"),
             pair("idp", "certificates-goservice"),
-            // mirror, artifacts, githost (qits-ci left the train with qits-4058)
-            pair("mirror", "artifacts-goservice"), pair("mirror", "githost-goservice"),
             pair("artifacts-goservice", "githost-goservice"),
             pair("artifacts-goservice", "docs"),
             // artifacts, containers, orchestrator
             pair("artifacts-goservice", "containers"), pair("artifacts-goservice", "orchestrator-goservice"),
             pair("containers", "orchestrator-goservice"),
-            // projects, mirror, artifacts, githost, maintenance — each before maintenance
-            pair("projects-goservice", "maintenance-goservice"), pair("mirror", "maintenance-goservice"),
+            // projects, artifacts, githost, maintenance — each before maintenance
+            pair("projects-goservice", "maintenance-goservice"),
             pair("artifacts-goservice", "maintenance-goservice"), pair("githost-goservice", "maintenance-goservice"),
             // containers, orchestrator, maintenance, system
             pair("containers", "maintenance-goservice"), pair("orchestrator-goservice", "maintenance-goservice"),
@@ -185,9 +173,6 @@ class BootOrderEstateTest {
 
     private static final List<String[]> REPLAY_PAIRS = List.of(
             pair("integrations-quarkus", "eventstream"),
-            // qits-ui-components-jslib's harness package.json pins @qits/angular (devDependencies),
-            // which its release build installs: a real ARTIFACT edge, read lockless.
-            pair("integrations-angular", "spa-ui-components"),
             pair("integrations-angular", "integrations-quarkus"),
             pair("integrations-angular", "eventstream"),
             pair("oci-workspace", "workspace-daemon"),

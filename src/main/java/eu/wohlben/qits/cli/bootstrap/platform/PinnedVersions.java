@@ -44,7 +44,7 @@ import java.util.regex.Pattern;
  * <p>
  * <b>An npm pin is the same defect in a lockfile.</b> A restore stands a deployable at its release
  * tag, and that tag's FRONTEND gitlink carries a {@code package-lock.json} pinning
- * {@code @qits/ui-components} exactly — {@code npm ci} obeys the lock, not the caret beside it — so
+ * {@code @qits/angular} exactly — {@code npm ci} obeys the lock, not the caret beside it — so
  * a release build installs whatever the frontend was pinned to when the release was cut. Nine
  * deployables wanted 2026.902.204627 on 2026-09-05 while the registry held only the publisher's
  * newest tag, and every one of their release builds died in {@code npm ci} with a 404. So the
@@ -449,7 +449,7 @@ public final class PinnedVersions {
      * frontend submodule's lock AT THE GITLINK the ref records.
      * <p>
      * The gitlink is the point. A restore stands a deployable at its release tag, and that tag's
-     * frontend commit carries a lock that pins {@code @qits/ui-components} EXACTLY — {@code npm ci}
+     * frontend commit carries a lock that pins {@code @qits/angular} EXACTLY — {@code npm ci}
      * reads the lock, not the caret in package.json — so the version its release build installs is
      * whatever the frontend was pinned to when the release was cut, which is weeks behind the
      * publisher's newest tag.

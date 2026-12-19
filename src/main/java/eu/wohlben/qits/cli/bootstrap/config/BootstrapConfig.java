@@ -486,23 +486,6 @@ public interface BootstrapConfig {
     }
 
     /**
-     * qits-platform-mirror on qits-net: everything THIRD-PARTY a build resolves, cached.
-     * <p>
-     * Scheme, host and port with NO path, which is the one address shape in this file that has to
-     * be that way: this service answers under two unrelated prefixes — {@code /mirror/q} for its
-     * health and the registries' own literals ({@code /artifacts/npm}, {@code /artifacts/maven},
-     * {@code /v2}) for content — so a base with a path would be right for one caller and wrong for
-     * the next. Each use appends what it wants.
-     * <p>
-     * A PLATFORM service, so the alias carries no tier: one cache of Maven Central serves every
-     * environment on the machine, which is the whole reason this half of the byte plane stayed up
-     * here when the rest went back to being per-tier.
-     */
-    default String mirrorUrl() {
-        return "http://" + PlatformModel.wireAlias("mirror", envName()) + ":8080";
-    }
-
-    /**
      * qits-githost on qits-net, at the segment its Vert.x routes hard-code: {@code /git}.
      * <p>
      * The git smart-HTTP host is a service of its own since the byte-plane split — it was never an

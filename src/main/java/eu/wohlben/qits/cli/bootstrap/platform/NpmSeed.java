@@ -25,8 +25,8 @@ import java.util.regex.Pattern;
  * and everything else through the npmjs cache on {@code mirror.qits.<domain>}. Phase 1 reaches
  * neither. So:
  * <ul>
- *   <li><b>Every {@code @qits} package is produced here.</b> A jslib ({@code @qits/ui-components},
- *       {@code @qits/angular}) is built at the release whose version the lockfile resolves —
+ *   <li><b>Every {@code @qits} package is produced here.</b> A jslib ({@code @qits/angular}) is
+ *       built at the release whose version the lockfile resolves —
  *       {@code pnpm install --frozen-lockfile && pnpm build}, then {@code npm pack} of the one
  *       {@code dist/*} that carries a manifest, as the platform's {@code npm-library} release does.
  *       A {@code @qits/<app>-golden-masters} package is the provider's {@code golden-masters/} at
