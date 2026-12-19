@@ -1025,8 +1025,7 @@ public class SeedPhases {
      * <p>
      * The pins are each seed client's committed {@code package-lock.json} at the webui gitlink its
      * service's checkout records — what {@code npm ci} installs — closed over each jslib's own
-     * {@code pnpm-lock.yaml} at its release: {@code @qits/ui-components} builds against
-     * {@code @qits/angular} and four providers' golden masters. Every package is built at the
+     * {@code pnpm-lock.yaml} at its release: {@code @qits/angular} and providers' golden masters. Every package is built at the
      * release its VERSION names, because that is how the platform publishes them: a jslib's release
      * step builds the tag and refuses a manifest whose version is not {@code $QITS_VERSION}
      * (qits-ci {@code release-archetypes/npm-library.yml}), and a golden-masters package is the

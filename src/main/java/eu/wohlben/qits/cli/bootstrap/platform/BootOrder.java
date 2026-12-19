@@ -112,10 +112,6 @@ import java.util.stream.Collectors;
  *       same chain: the editor's {@code Dockerfile} is {@code FROM ${WORKSPACE_IMAGE}} with a
  *       committed default of {@code …/qits/workspace:<pin>}. It holds among the pushes; the editor
  *       is no replay while nothing pins it.
- *   <li><b>qits-integrations-angular before qits-ui-components-jslib</b>: the ui-components
- *       harness's {@code package.json} pins {@code @qits/angular} (devDependencies, which its
- *       release build installs) — read by name, the two jslibs lock with pnpm
- *       ({@link CheckoutProjectSource#lockless}).
  *   <li><b>qits-bootstrap-javalib</b>, qits-containers-javalib, qits-system-runner-daemon and the
  *       other replays nothing among the replays depends on go where the name tie-break puts them;
  *       every replay precedes every deploy, which is the one order their consumers need —

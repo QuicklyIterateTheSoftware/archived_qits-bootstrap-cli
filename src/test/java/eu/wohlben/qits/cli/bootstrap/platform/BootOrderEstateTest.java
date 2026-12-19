@@ -56,16 +56,6 @@ class BootOrderEstateTest {
                 .allSatisfy(component -> assertThat(component).hasSize(1));
     }
 
-    @Test
-    void aPnpmLockedPinIsStillAnEdge() {
-        assertThat(graph.edges()).anySatisfy(edge -> {
-            assertThat(edge.kind()).isEqualTo(EdgeKind.ARTIFACT);
-            assertThat(edge.upstream()).isEqualTo("qits-integrations-angular-jslib");
-            assertThat(edge.downstream()).isEqualTo("qits-ui-components-jslib");
-            assertThat(edge.via().name()).isEqualTo("@qits/angular");
-        });
-    }
-
     /** A deploy is a repository with a deployments.yml, less the database the seed holds. */
     @Test
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
@@ -104,7 +94,7 @@ class BootOrderEstateTest {
     @Test
     void theReplaysAreThePushesAnotherRepositoryPinsAtARelease() {
         assertThat(order.replays()).as(PINNED_AT_A_CALVER).containsExactlyInAnyOrder(
-                "spa-ui-components", "integrations-angular",
+                "integrations-angular",
                 "integrations-quarkus", "eventstream", "containers-driver", "oci-workspace",
                 "workspace-daemon", "system-runner-daemon", "projects-daemon",
                 "registries", "userflows", "coding-agents", "runner", "oci",
@@ -187,9 +177,6 @@ class BootOrderEstateTest {
 
     private static final List<String[]> REPLAY_PAIRS = List.of(
             pair("integrations-quarkus", "eventstream"),
-            // qits-ui-components-jslib's harness package.json pins @qits/angular (devDependencies),
-            // which its release build installs: a real ARTIFACT edge, read lockless.
-            pair("integrations-angular", "spa-ui-components"),
             pair("integrations-angular", "integrations-quarkus"),
             pair("integrations-angular", "eventstream"),
             pair("oci-workspace", "workspace-daemon"),

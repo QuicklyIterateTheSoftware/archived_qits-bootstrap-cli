@@ -2,7 +2,7 @@
   "name": "qits-platform-spa-idp",
   "version": "2026.1103.172941",
   "private": true,
-  "description": "The identity provider's frontend: an Angular application that consumes @qits/ui-components from qits' own npm registry. It ships no image — qits-platform-idp serves it via Quinoa at /idp/.",
+  "description": "The identity provider's frontend: an Angular application served via Quinoa at /idp/.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -23,7 +23,6 @@
     "@angular/forms": "^21.2.0",
     "@angular/platform-browser": "^21.2.0",
     "@angular/router": "^21.2.0",
-    "@qits/ui-components": "^2026.1103.133955",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

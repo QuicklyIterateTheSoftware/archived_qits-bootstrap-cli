@@ -479,13 +479,13 @@ class PinnedVersionsTest {
         return """
                 {"lockfileVersion":3,"packages":{
                   "":{"name":"qits-idp-frontend"},
-                  "node_modules/@qits/ui-components":{"version":"%s",
-                    "resolved":"http://localhost:8081/artifacts/npm/npm/@qits/ui-components/-/x.tgz"}
+                  "node_modules/@qits/angular":{"version":"%s",
+                    "resolved":"http://localhost:8081/artifacts/npm/npm/@qits/angular/-/x.tgz"}
                 }}""".formatted(version);
     }
 
     private void frontendPinning(String version) {
-        releases.put("spa-ui-components", "2026.905.91746");
+        releases.put("integrations-angular", "2026.905.91746");
         files.put("idp@" + PinnedVersions.HEAD + ":.gitmodules", """
                 [submodule "qits-idp-frontend"]
                 	path = service/src/main/webui
@@ -493,13 +493,13 @@ class PinnedVersionsTest {
                 """);
         gitlinks.put("idp@" + PinnedVersions.HEAD + ":service/src/main/webui", "052f94e3");
         files.put("spa-idp@052f94e3:package-lock.json", lock(version));
-        files.put("spa-ui-components@" + version + ":package.json", "{}");
+        files.put("integrations-angular@" + version + ":package.json", "{}");
     }
 
     /**
      * <b>The pin is in the FRONTEND's lock at the GITLINK, not in the deployable.</b> A restore
      * stands a deployable at its release tag; that tag records a frontend commit; that commit's
-     * lock pins {@code @qits/ui-components} exactly, and {@code npm ci} obeys the lock rather than
+     * lock pins {@code @qits/angular} exactly, and {@code npm ci} obeys the lock rather than
      * the caret in package.json. So the version its release build installs is weeks behind the
      * publisher's newest tag — measured on 2026-09-05, where nine deployables wanted
      * 2026.902.204627 and the registry held only 2026.905.91746.
@@ -510,7 +510,7 @@ class PinnedVersionsTest {
 
         PinnedVersions pins = PinnedVersions.read(List.of("idp"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("spa-ui-components")).containsExactly("2026.902.204627");
+        assertThat(pins.extraVersions("integrations-angular")).containsExactly("2026.902.204627");
         assertThat(pins.warnings()).isEmpty();
     }
 
@@ -520,7 +520,7 @@ class PinnedVersionsTest {
         frontendPinning("2026.905.91746");
 
         assertThat(PinnedVersions.read(List.of("idp"), source, ESTATE_PRODUCERS)
-                .extraVersions("spa-ui-components")).isEmpty();
+                .extraVersions("integrations-angular")).isEmpty();
     }
 
     /**
@@ -534,9 +534,9 @@ class PinnedVersionsTest {
 
         PinnedVersions pins = PinnedVersions.read(List.of("idp"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("spa-ui-components")).isEmpty();
+        assertThat(pins.extraVersions("integrations-angular")).isEmpty();
         assertThat(pins.warnings()).singleElement().asString()
-                .contains("@qits/ui-components").contains("2026.902.204627-main.geec9f2c");
+                .contains("@qits/angular").contains("2026.902.204627-main.geec9f2c");
     }
 
     /**
@@ -550,7 +550,7 @@ class PinnedVersionsTest {
 
         PinnedVersions pins = PinnedVersions.read(List.of("idp"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("spa-ui-components")).isEmpty();
+        assertThat(pins.extraVersions("integrations-angular")).isEmpty();
         assertThat(pins.warnings()).singleElement().asString()
                 .contains("qits-idp-frontend").contains("052f94e3");
     }
@@ -562,11 +562,11 @@ class PinnedVersionsTest {
 
         assertThat(PinnedVersions.npmPinsIn("""
                 {"lockfileVersion":3,"packages":{
-                  "node_modules/@qits/ui-components":{"version":"2026.902.204627"},
+                  "node_modules/@qits/angular":{"version":"2026.902.204627"},
                   "node_modules/@angular/core":{"version":"21.0.1"},
                   "node_modules/rxjs":{"version":"7.8.1"}}}""", warnings,
                 ESTATE_PRODUCERS.npm().keySet()))
-                .containsExactly(entry("@qits/ui-components", "2026.902.204627"));
+                .containsExactly(entry("@qits/angular", "2026.902.204627"));
         assertThat(warnings).isEmpty();
         // The v1 shape, in case a frontend still carries one.
         assertThat(PinnedVersions.npmPinsIn(
@@ -579,7 +579,7 @@ class PinnedVersionsTest {
     @Test
     void everyQitsPackageNamesItsPublisher() {
         assertThat(ESTATE_PRODUCERS.npm())
-                .containsEntry("@qits/ui-components", "spa-ui-components")
+                .doesNotContainKey("@qits/ui-components")
                 .containsEntry("@qits/angular", "integrations-angular");
         assertThat(ESTATE_PRODUCERS.npm().values())
                 .allSatisfy(producer -> assertThat(EstateFixture.estate().order().replays())

@@ -1662,7 +1662,7 @@ class PipelinePhasesTest {
         // githost and containers publish a seed-library module each, and are deploys.
         assertThat(ESTATE.deploys()).contains(PlatformModel.GITHOST, "containers");
         assertThat(replays).filteredOn(name -> !SeedPhases.SEED_LIBRARIES.contains(name))
-                .containsExactlyInAnyOrder("spa-ui-components",
+                .containsExactlyInAnyOrder(
                         "integrations-angular", "oci-workspace", "workspace-daemon",
                         "system-runner-daemon", "projects-daemon", "runner", "oci",
                         "integrations-golib", "eventstream-golib",
@@ -1701,8 +1701,6 @@ class PipelinePhasesTest {
         assertThat(ESTATE.publishes("integrations-quarkus")).contains(
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-auth-core"),
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-db-core"));
-        assertThat(ESTATE.publishes("spa-ui-components")).containsExactly(
-                new Coordinate(Ecosystem.NPM, "@qits/ui-components"));
         assertThat(ESTATE.publishes("integrations-angular")).containsExactly(
                 new Coordinate(Ecosystem.NPM, "@qits/angular"));
         // A daemon binary and a docs site are released and pinned by no manifest: not asked.

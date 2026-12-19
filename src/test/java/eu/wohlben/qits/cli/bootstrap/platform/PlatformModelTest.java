@@ -97,7 +97,6 @@ class PlatformModelTest {
         assertThat(PlatformModel.repo("eventstream")).isEqualTo("qits-eventstream-javalib");
         assertThat(PlatformModel.repo("registries")).isEqualTo("qits-registries-javalib");
         assertThat(PlatformModel.repo("userflows")).isEqualTo("qits-userflows-javalib");
-        assertThat(PlatformModel.repo("spa-ui-components")).isEqualTo("qits-ui-components-jslib");
         assertThat(PlatformModel.repo("integrations-angular"))
                 .isEqualTo("qits-integrations-angular-jslib");
         assertThat(PlatformModel.repo("integrations-quarkus"))
@@ -345,7 +344,6 @@ class PlatformModelTest {
         expected.put("integrations-angular", "qits-integrations-angular-jslib");
         expected.put("integrations-quarkus", "qits-integrations-quarkus-javalib");
         expected.put("registries", "qits-registries-javalib");
-        expected.put("spa-ui-components", "qits-ui-components-jslib");
         expected.put("userflows", "qits-userflows-javalib");
         // The Go libraries the Go githost builds against (qits-3155).
         expected.put("integrations-golib", "qits-integrations-golib");
@@ -412,7 +410,7 @@ class PlatformModelTest {
         assertThat(ESTATE.repos().stream().map(PlatformModel::repo))
                 .doesNotContain("qits-oci", "qits-oci-postgresql", "qits-oci-workspace",
                         "qits-eventstream", "qits-blobstore", "qits-registries", "qits-userflows",
-                        "qits-spa-ui-components", "qits-integrations-angular",
+                        "qits-spa-ui-components", "qits-ui-components-jslib", "qits-integrations-angular",
                         "qits-integrations-quarkus", "qits-ci", "qits-artifacts", "qits-githost",
                         "qits-docs", "qits-projects", "qits-workspaces", "qits-configuration",
                         "qits-containers", "qits-observability", "qits-stt", "qits-events",

@@ -370,8 +370,8 @@ public final class CheckoutProjectSource implements ProjectSource {
 
     /**
      * <b>The npm pins of a root {@code package.json} with no {@code package-lock.json} beside it</b>
-     * — the two jslibs, which lock with pnpm. {@code ManifestReader} takes an npm VERSION from the
-     * lock alone, so it pins nothing for them, and qits-ui-components-jslib's devDependency on
+     * — jslibs which lock with pnpm. {@code ManifestReader} takes an npm VERSION from the
+     * lock alone, so it pins nothing for them, and a pnpm harness's devDependency on
      * {@code @qits/angular} was no edge at all.
      * <p>
      * Ordering needs the edge, not the version. From the qits-bootstrap-graph release carrying

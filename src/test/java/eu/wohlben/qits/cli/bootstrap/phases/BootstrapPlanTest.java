@@ -500,8 +500,8 @@ class BootstrapPlanTest {
             assertThat(ids.get(first - 2)).isEqualTo("environment");
             assertThat(ids.stream().filter("deployment-settings"::equals)).hasSize(1);
             assertThat(ids).containsSubsequence("target-localhost", "seed-deploy-artifacts-goservice",
-                    "names-ready", "target-connected", "plan-train", "push-spa-ui-components",
-                    "release-spa-ui-components", "deploy-idp", "deploy-certificates-goservice",
+                    "names-ready", "target-connected", "plan-train", "push-integrations-angular",
+                    "release-integrations-angular", "deploy-idp", "deploy-certificates-goservice",
                     "deploy-deployments", "summary");
             assertThat(ids).doesNotContain("deploy-edge");
             assertThat(ids).doesNotContain("seed-deploy-deployments",
@@ -720,8 +720,8 @@ class BootstrapPlanTest {
         // Each pair is a manifest edge: ui-components' package.json pins @qits/angular, and
         // eventstream's pom pins qits-db-core from the Quarkus integration release. Every replay
         // follows every push and precedes every deploy.
-        assertThat(ids).containsSubsequence("push-spa-ui-components",
-                "release-integrations-angular", "release-spa-ui-components");
+        assertThat(ids).containsSubsequence("push-integrations-angular",
+                "release-integrations-angular", "deploy-idp");
         assertThat(ids).containsSubsequence("release-integrations-quarkus",
                 "release-eventstream", "deploy-idp");
     }
