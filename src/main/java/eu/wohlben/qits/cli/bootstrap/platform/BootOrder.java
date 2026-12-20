@@ -38,19 +38,14 @@ import java.util.stream.Collectors;
  *   <li><b>qits-ci-daemon</b> shipped no image and no health endpoint, so it was no deployable —
  *       but its binary was an ordinary release-train artifact. It left the wrapper with qits-ci
  *       (qits-3382).
- *   <li><b>The image publishers</b> (2026-08-10): qits-workspace-oci, qits-workspace-daemon and
- *       qits-projects-daemon publish versioned docker images the platform pins —
- *       qits/workspace-base, qits/workspace, qits/projects-daemon, qits/project-agent — and none
+ *   <li><b>The image publishers</b> (2026-08-10, qits-4214): qits-workspace-oci and
+ *       qits-workspace-godaemon publish versioned docker images the platform pins —
+ *       qits/workspace-base and qits/workspace — and neither
  *       is an application of the deployer: an image nothing runs as a container has no
  *       deployments.yml and no health endpoint. <b>qits-workspace-editor-oci</b> (2026-09-06)
  *       publishes qits/workspace-editor, kept built while its integration is rethought (qits-1150);
  *       it runs as nobody's container either, and nothing pins it, so it is pushed and not
  *       replayed.
- *   <li><b>qits-registries-javalib</b> (2026-08-10) is the byte plane's own library: one Maven
- *       module per registry format, and since 2026-08-30 the content-addressed blob store as one
- *       more module (qits-blobstore's own repository is retired; the reactor publishes its jar under
- *       the unchanged coordinate). qits-artifacts, qits-mirror and qits-githost build against it, and
- *       none of those builds can run on the platform until the jars are in its Maven registry.
  *   <li><b>The frontends</b> (qits-githost's and qits-mirror's 2026-08-11, the orchestrator's
  *       2026-08-21, maintenance's 2026-08-22, system's 2026-08-23, and every other): a checkout,
  *       a git-host repository and a main history, so qits-projects inventories them and
@@ -61,11 +56,6 @@ import java.util.stream.Collectors;
  *       train never deploys — {@link #SEED_HELD_RESOURCES} — so it is pushed for its checkout, its
  *       git-host repository and its seed-image build, and it carries deployments.yml for the seed
  *       stack alone.
- *   <li><b>qits-coding-agents</b> (2026-09-10) is the shared coding-agent harness (the
- *       {@code qits-agents} reactor: {@code qits-commands} and {@code qits-coding-agents}), which
- *       both agent daemons carried as in-repo modules until 2026-09-09 and now resolve as released
- *       jars. A boot that did not know it cloned nothing, published nothing, and the two daemon
- *       release replays died resolving a coordinate the fresh store had never seen.
  *   <li><b>qits-containers-javalib</b> (2026-10-04, qits-796) publishes
  *       {@code qits-containers-driver}, the docker driver qits-runner-javalib,
  *       qits-system-runner-daemon, qits-deployments-service and this CLI embed; it has no
@@ -99,15 +89,11 @@ import java.util.stream.Collectors;
  *   <li><b>qits-integrations-quarkus before qits-eventstream</b>: eventstream's pom pins
  *       {@code qits-db-core} to the Quarkus integration release, so replaying eventstream first
  *       asks the empty registry for an artifact the next phase would publish.
- *   <li><b>qits-workspace-oci before qits-workspace-daemon</b>: the daemon's
+ *   <li><b>qits-workspace-oci before qits-workspace-godaemon</b>: the daemon's
  *       {@code docker/Dockerfile} carries {@code ARG WORKSPACE_BASE=…/qits/workspace-base:<pin>}
  *       and its build PULLS that image through the registry, which the base's own replay fills.
  *       The other order builds against a tag the registry has never seen.
- *   <li><b>qits-workspace-oci before qits-projects-daemon</b>, for the same reason: its layered
- *       {@code qits/project-agent} build is {@code ARG BASE=qits/workspace-base:<pin>} in
- *       {@code docker/Dockerfile.projects}. It is independent of qits-workspace-daemon; only the
- *       base has to precede it.
- *   <li><b>qits-workspace-daemon before qits-workspace-editor-oci</b>, one link further down the
+ *   <li><b>qits-workspace-godaemon before qits-workspace-editor-oci</b>, one link further down the
  *       same chain: the editor's {@code Dockerfile} is {@code FROM ${WORKSPACE_IMAGE}} with a
  *       committed default of {@code …/qits/workspace:<pin>}. It holds among the pushes; the editor
  *       is no replay while nothing pins it.
@@ -121,8 +107,7 @@ import java.util.stream.Collectors;
  * <b>Phase 1 builds the workspace-side images too since qits-889</b>, at the versions the
  * platform PINS, and images-publish pushes them — so a replay of a pinned version finds its images
  * held. The replays stay: the newest release is not always a pinned one, and its jars and binaries
- * are the replay's to publish. qits-registries joined once its consumers moved onto calvers
- * (2026.1103.145246), which is the condition the list waited for.
+ * are the replay's to publish.
  * <p>
  * <b>The deploys</b> are the repositories with a deployments.yml, less the provider of a resource
  * the seed holds, in the order {@link CutoverRules} explains.

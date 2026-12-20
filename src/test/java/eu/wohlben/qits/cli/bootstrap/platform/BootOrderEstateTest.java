@@ -100,8 +100,8 @@ class BootOrderEstateTest {
         assertThat(order.replays()).as(PINNED_AT_A_CALVER).containsExactlyInAnyOrder(
                 "integrations-angular",
                 "integrations-quarkus", "eventstream", "containers-driver", "oci-workspace",
-                "workspace-daemon", "system-runner-daemon", "projects-daemon",
-                "userflows", "coding-agents", "runner", "oci",
+                "workspace-godaemon", "system-runner-daemon",
+                "userflows", "runner", "oci",
                 // The Go githost's go.mod pins both at a release (qits-3155).
                 "integrations-golib", "eventstream-golib",
                 // The Go workspaces service's go.mod pins it at a release (qits-3354).
@@ -177,8 +177,7 @@ class BootOrderEstateTest {
             pair("integrations-quarkus", "eventstream"),
             pair("integrations-angular", "integrations-quarkus"),
             pair("integrations-angular", "eventstream"),
-            pair("oci-workspace", "workspace-daemon"),
-            pair("oci-workspace", "projects-daemon"));
+            pair("oci-workspace", "workspace-godaemon"));
 
     private static final Map<String, String> DROPPED_REPLAY_PAIRS = named(
             "spa-ui-components before integrations-angular, integrations-quarkus, eventstream",
@@ -186,7 +185,7 @@ class BootOrderEstateTest {
                     + " @qits/angular 2026.1103.125108 (devDependencies of the harness its release"
                     + " build installs), so angular is replayed FIRST; the other two pairs were"
                     + " incidental to the subsequence",
-            "workspace-daemon before oci-workspace-editor",
+            "workspace-godaemon before oci-workspace-editor",
             "dropped with the editor's replay (nothing pins qits/workspace-editor); in the pushes"
                     + " the ARTIFACT edge on qits/workspace keeps it");
 
@@ -232,7 +231,7 @@ class BootOrderEstateTest {
         }
         assertThat(broken).as("replays %s; dropped on purpose: %s", order.replays(),
                 DROPPED_REPLAY_PAIRS).isEmpty();
-        assertThat(order.pushes()).containsSubsequence("workspace-daemon", "oci-workspace-editor");
+        assertThat(order.pushes()).containsSubsequence("workspace-godaemon", "oci-workspace-editor");
     }
 
     /**

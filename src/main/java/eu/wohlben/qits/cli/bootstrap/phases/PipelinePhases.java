@@ -791,11 +791,10 @@ public class PipelinePhases {
      * but a runner told to upgrade pulls {@code <registry>/qits/qits-system-runner:<version>}, and
      * the version this boot built is the one a store of a fresh platform would otherwise not hold.
      * <p>
-     * <b>So do the workspace-side images phase 1 built (qits-889)</b>, and they are addressed the
-     * runner's way — {@code qits/<image>:<release version>}: {@code qits/workspace} and
-     * {@code qits/project-agent} at the versions qits-workspaces, qits-projects and qits-system pin,
-     * which a target on another host pulls; {@code qits/projects-daemon}, beside its agent as its
-     * release publishes it; and the two bases, {@code qits/workspace-base} and
+     * <b>So do the workspace-side images phase 1 built (qits-889, qits-4214)</b>, and they are
+     * addressed the runner's way — {@code qits/<image>:<release version>}: {@code qits/workspace}
+     * at the versions qits-workspaces, qits-projects and qits-system pin, which a target on another
+     * host pulls; and the two bases, {@code qits/workspace-base} and
      * {@code qits/build-images/node-browser-base}, which phase 4's release builds of those images
      * start {@code FROM} through the registry.
      * <p>
@@ -4285,10 +4284,8 @@ public class PipelinePhases {
                     // courtesy every optional read in this program keeps.
                     projectSlugs(),
                     ExtraSans.of(boot.config, apex), dnsReport(apex)));
-            report.add("images:    phase 1 built qits/workspace-base, qits/workspace, "
-                    + "qits/projects-daemon and");
-            report.add("           qits/project-agent at the versions qits-workspaces, qits-projects "
-                    + "and qits-system pin,");
+            report.add("images:    phase 1 built qits/workspace-base and qits/workspace");
+            report.add("           at the versions qits-workspaces, qits-projects and qits-system pin,");
             report.add("           and images-publish pushed them; the train's release requests rebuild "
                     + "them. Nothing is supplied by hand.");
             report.addAll(deferredLines());

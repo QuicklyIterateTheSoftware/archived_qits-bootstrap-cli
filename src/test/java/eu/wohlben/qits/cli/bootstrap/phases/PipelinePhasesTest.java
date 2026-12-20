@@ -1655,14 +1655,14 @@ class PipelinePhasesTest {
         // The seed libraries that are replays too: being seed-built is no exemption from the
         // newest release's replay (qits-3), only from the older pinned tags'.
         assertThat(replays).filteredOn(SeedPhases.SEED_LIBRARIES::contains)
-                .containsExactlyInAnyOrder("userflows", "coding-agents", "integrations-quarkus",
+                .containsExactlyInAnyOrder("userflows", "integrations-quarkus",
                         "eventstream", "containers-driver");
         // githost is a deploy; the retired container orchestrator is none (qits-4264).
         assertThat(ESTATE.deploys()).contains(PlatformModel.GITHOST).doesNotContain("containers");
         assertThat(replays).filteredOn(name -> !SeedPhases.SEED_LIBRARIES.contains(name))
                 .containsExactlyInAnyOrder(
-                        "integrations-angular", "oci-workspace", "workspace-daemon",
-                        "system-runner-daemon", "projects-daemon", "runner", "oci",
+                        "integrations-angular", "oci-workspace", "workspace-godaemon",
+                        "system-runner-daemon", "runner", "oci",
                         "integrations-golib", "eventstream-golib",
                         // The Go workspaces service pins it (qits-3354).
                         "system-golib");
@@ -1681,13 +1681,8 @@ class PipelinePhasesTest {
     void everyReplaySaysWhatItsRunPublishes() {
         assertThat(ESTATE.publishes("oci-workspace")).containsExactly(
                 new Coordinate(Ecosystem.DOCKER, "qits/workspace-base"));
-        assertThat(ESTATE.publishes("workspace-daemon")).containsExactlyInAnyOrder(
-                new Coordinate(Ecosystem.DOCKER, "qits/workspace"),
-                new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-workspace-daemon-protocol"));
-        // Two images from one run, so either one missing is a run to ask for again.
-        assertThat(ESTATE.publishes("projects-daemon")).contains(
-                new Coordinate(Ecosystem.DOCKER, "qits/projects-daemon"),
-                new Coordinate(Ecosystem.DOCKER, "qits/project-agent"));
+        assertThat(ESTATE.publishes("workspace-godaemon")).containsExactly(
+                new Coordinate(Ecosystem.DOCKER, "qits/workspace"));
         assertThat(ESTATE.publishes("eventstream")).contains(
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-eventstream"));
         assertThat(ESTATE.publishes("containers-driver")).containsExactly(

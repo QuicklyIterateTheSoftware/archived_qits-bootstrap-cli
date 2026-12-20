@@ -33,7 +33,7 @@
 # a tag with no `/` before it are each enough to make maintenance stop seeing this as a pin, and the
 # base would then silently stop following the toolchain.
 #
-# PINNED BY VERSION, NEVER FOLLOWED BY A FLOATING TAG. qits-workspace-daemon publishes `:<version>`
+# PINNED BY VERSION, NEVER FOLLOWED BY A FLOATING TAG. qits-workspace-godaemon publishes `:<version>`
 # and `:<sha>` and no floating tag at all (its own ONE TAG PER PIPELINE rule), so there is nothing to
 # follow even if we wanted to — and following one would make this image unreproducible: rebuilding a
 # released tag would silently pick up a different workspace underneath the same editor.

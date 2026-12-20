@@ -209,11 +209,11 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).doesNotContain("seed-qits-platform-access-cli-binary",
-                "seed-qits-ci-daemon-protocol", "seed-image-ci");
+                "seed-qits-ci-daemon-protocol", "seed-image-ci",
+                "seed-qits-workspace-daemon-protocol", "seed-qits-projects-daemon-protocol",
+                "seed-image-projects");
         assertThat(ids).containsSubsequence("seed-image-projects-goservice",
-                "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol",
-                "seed-image-system");
-        assertThat(ids).doesNotContain("seed-qits-projects-daemon-protocol", "seed-image-projects");
+                "seed-qits-system-runner-protocol", "seed-image-system");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1")))).doesNotContain(
                 "seed-qits-workspace-daemon-protocol", "seed-qits-platform-access-cli-binary",
                 "seed-image-projects-goservice");
@@ -522,7 +522,7 @@ class BootstrapPlanTest {
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
                 "seed-image-deployments", "seed-image-idp",
                 "seed-image-projects-goservice",
-                "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
+                "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
                 "step-image-ci-slot", "seed-toolchain", "musl-builder", "system-runner-image");
         // The system image consumes the jars maven-seed builds, and the store holds them by then,
         // from store-seed. No qits-ci image (qits-4058).
@@ -739,14 +739,13 @@ class BootstrapPlanTest {
     void theWorkspaceBaseIsReplayedBeforeEverythingThatLayersOnIt() {
         List<String> ids = ids(plan(Map.of()));
 
-        assertThat(ids).containsSubsequence("release-oci-workspace", "release-workspace-daemon");
-        assertThat(ids).containsSubsequence("release-oci-workspace", "release-projects-daemon");
+        assertThat(ids).containsSubsequence("release-oci-workspace", "release-workspace-godaemon");
         assertThat(ids).doesNotContain("release-oci-workspace-editor");
         assertThat(ids).contains("push-oci-workspace-editor");
-        // Still before the deployables: the workspaces service and qits-projects pin these images,
+        // Still before the deployables: the workspaces service and qits-projects pin this image,
         // and a pin with nothing behind it fails at the first workspace launch rather than at
         // deploy.
-        assertThat(ids).containsSubsequence("release-projects-daemon",
+        assertThat(ids).containsSubsequence("release-workspace-godaemon",
                 "deploy-workspaces-goservice");
     }
 
@@ -881,7 +880,7 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("seed-npm-packages",
-                "seed-image-projects-goservice", "seed-qits-workspace-daemon-protocol", "seed-image-system",
+                "seed-image-projects-goservice", "seed-image-system",
                 "seed-image-workspaces-goservice", "idp-bootstrap-client");
         assertThat(ids).doesNotContain("seed-image-configuration", "seed-image-workspaces",
                 "seed-image-workspaces-service");
@@ -902,11 +901,11 @@ class BootstrapPlanTest {
 
         assertThat(ids).containsSubsequence("seed-toolchain", "musl-builder", "system-runner-image",
                 "seed-qits-cli", "seed-node-browser-base", "seed-workspace-base", "seed-workspace",
-                "seed-project-agent", "idp-bootstrap-client", "seed-idp", "store-seed",
+                "idp-bootstrap-client", "seed-idp", "store-seed",
                 "images-publish", "daemon-publish", "publish-credential-release");
+        assertThat(ids).doesNotContain("seed-project-agent");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1")))).doesNotContain("seed-qits-cli",
-                "seed-node-browser-base", "seed-workspace-base", "seed-workspace",
-                "seed-project-agent");
+                "seed-node-browser-base", "seed-workspace-base", "seed-workspace");
     }
 
     /**
@@ -959,7 +958,7 @@ class BootstrapPlanTest {
         assertThat(built).doesNotContainKeys("configuration", "spa-configuration", "workspaces",
                 "workspaces-service");
         assertThat(built).containsKeys("workspaces-goservice", "system-golib",
-                "oci-workspace", "workspace-daemon", "projects-daemon", "platform-access-monorepo");
+                "oci-workspace", "workspace-godaemon", "platform-access-monorepo");
     }
 
     /**
