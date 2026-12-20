@@ -246,7 +246,7 @@ class ComposeTemplateTest {
         Map<String, String> byService = new LinkedHashMap<>();
         // The Go qits-projects since qits-3398, under its own application.
         byService.put(ENV + "-qits-projects-goservice", ENV + "-qits-projects-goservice");
-        byService.put(ENV + "-qits-deployments", ENV + "-qits-deployments");
+        byService.put(ENV + "-qits-deployments-goservice", ENV + "-qits-deployments-goservice");
         // qits-certificates-goservice joined the seed stack with qits-3708 (replacing Java qits-certificates).
         byService.put(ENV + "-qits-certificates-goservice", ENV + "-qits-certificates-goservice");
         // qits-system joined on 2026-10-23 (qits-1547): its targets module commissions every
@@ -403,7 +403,7 @@ class ComposeTemplateTest {
         }
         assertThat(serviceBlock(compose, ENV + "-qits-oci-postgresql"))
                 .contains("networks: [qits-net]").doesNotContain("qits-private]");
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .contains("networks: [qits-net, qits-private]");
         // The private postgres (qits-3210) is on qits-private ALONE: no private server sits on
         // qits-net (owner ruling 2026-11-13).
@@ -616,21 +616,22 @@ class ComposeTemplateTest {
         String compose = ComposeTemplate.compose(tokens());
 
         // The seed service key IS the qualified address, and it is also the client id.
-        assertThat(compose).contains("\n  " + ENV + "-qits-deployments:\n")
+        assertThat(compose).contains("\n  " + ENV + "-qits-deployments-goservice:\n")
                 .contains("\n  " + ENV + "-qits-events-goservice:\n");
         assertThat(compose).doesNotContain("\n  qits-deployments:\n")
+                .doesNotContain("\n  " + ENV + "-qits-deployments:\n")
                 .doesNotContain("\n  qits-events:\n")
                 .doesNotContain("\n  " + ENV + "-qits-events:\n");
         // So neither declares an alias beside it. The long networks: form existed to make the
         // qualified name resolve during the seed window, before any deployer could grant it.
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .contains("networks: [qits-net, qits-private]");
         assertThat(serviceBlock(compose, ENV + "-qits-events-goservice"))
                 .contains("networks: [qits-net, qits-private]");
         // And its idp client id is the same alias, on the seed stack where the credential is
         // spelled at all. The deployer's settings spell no identity for anybody.
-        assertThat(ComposeTemplateTest.serviceBlock(compose, ENV + "-qits-deployments"))
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-deployments");
+        assertThat(ComposeTemplateTest.serviceBlock(compose, ENV + "-qits-deployments-goservice"))
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-deployments-goservice");
     }
 
     /**
@@ -654,12 +655,12 @@ class ComposeTemplateTest {
     @Test
     void theDeployerIsToldWhichTierItBelongsTo() {
         String compose = ComposeTemplate.compose(tokens());
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .contains("QITS_ENVIRONMENT: " + ENV);
         // THE FRAGMENT IS NEVER EMPTY NOW, and the deployer is the proof: it was the one
         // application whose TIER_ENV rendered "" — the guard against a null-keyed resource row —
         // and there is no plane left for such a row to hang off.
-        assertThat(PlatformModel.modelTokens(ENV, EstateFixture.estate()).get("TIER_ENV_DEPLOYMENTS"))
+        assertThat(PlatformModel.modelTokens(ENV, EstateFixture.estate()).get("TIER_ENV_DEPLOYMENTS_GOSERVICE"))
                 .endsWith("      QITS_ENVIRONMENT: prod");
         assertThat(PlatformModel.modelTokens(ENV, EstateFixture.estate()).get("TIER_ENV_SYSTEM"))
                 .endsWith("      QITS_ENVIRONMENT: prod");
@@ -670,20 +671,20 @@ class ComposeTemplateTest {
     @Test
     void theDeployerCarriesItsDatabaseItsConfigVolumeAndTheSocket() {
         String compose = ComposeTemplate.compose(tokens());
-        String block = serviceBlock(compose, ENV + "-qits-deployments");
+        String block = serviceBlock(compose, ENV + "-qits-deployments-goservice");
 
-        assertThat(compose).contains("image: qits/deployments:latest");
+        assertThat(compose).contains("image: qits/deployments-goservice:latest")
+                .doesNotContain("image: qits/deployments:latest");
         // Adopter #1 of the generic resource contract: its own store arrives as the same triple it
         // hands every application that declares one.
         assertThat(block).contains("QITS_RESOURCE_DB_URL: "
                 + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_deployments");
         assertThat(block).contains("QITS_RESOURCE_DB_USERNAME: qits_deployments");
         assertThat(block).contains("QITS_RESOURCE_DB_PASSWORD: \"fedcba9876543210\"");
-        // Two stores, two Flyway lineages: its own, and the outbox of the eventstream library it
-        // joined on 2026-08-10. Compose starts it before any deployer exists to inject either.
+        // Two stores: its own, and the outbox of the Go eventstream library.
         assertThat(block).contains("QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://"
-                        + "prod-qits-oci-postgresql-private:5432/qits_deployments_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_deployments_eventstream")
+                        + "prod-qits-oci-postgresql-private:5432/qits_deployments_go_eventstream")
+                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_deployments_go_eventstream")
                 .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"1111222233334444\"");
         // The bus, at its wire alias — bare since the bus moved plane, and stated anyway because
         // this service SUBSCRIBES: a BuildSuccessful never received deploys nothing.
@@ -705,10 +706,9 @@ class ComposeTemplateTest {
                 .doesNotContain("/work/config")
                 .doesNotContain("DOCKER_CONFIG");
         assertThat(block).contains("- /var/run/docker.sock:/var/run/docker.sock");
-        // Machine auth inbound only: it validates a bearer and mints none, so no oidc-client.
-        assertThat(block).contains("QITS_AUTH_MACHINE_REQUIRED: \"true\"")
-                .contains("QUARKUS_OIDC_AUTH_SERVER_URL: http://prod-qits-idp:8080/idp")
-                .doesNotContain("QUARKUS_OIDC_CLIENT_CLIENT_ENABLED");
+        // Go service: no Quarkus OIDC variables; uses the IDP resource triple instead.
+        assertThat(block).doesNotContain("QITS_AUTH_MACHINE_")
+                .doesNotContain("QUARKUS_OIDC_");
     }
 
     /**
@@ -744,7 +744,7 @@ class ComposeTemplateTest {
     void theSeedDeployerIsPointedAtNoConfigurationService() {
         String compose = ComposeTemplate.compose(tokens());
 
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .doesNotContain("QITS_PLATFORM_DEPLOYMENTS_EXTRAS_URL")
                 .doesNotContain("QUARKUS_OIDC_CLIENT_CONFIGURATION_");
     }
@@ -823,9 +823,9 @@ class ComposeTemplateTest {
     void thePullersAreHandedTheirOwnCredentialOnTheSeed() {
         String compose = ComposeTemplate.compose(tokens());
 
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-deployments")
-                .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-" + ENV + "-qits-deployments\"");
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-deployments-goservice")
+                .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-" + ENV + "-qits-deployments-goservice\"");
         assertThat(serviceBlock(compose, ENV + "-qits-system"))
                 .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-system")
                 .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-prod-qits-system\"");
@@ -915,7 +915,7 @@ class ComposeTemplateTest {
     @Test
     void noPullerIsGivenADockerConfigVolume() {
         String compose = ComposeTemplate.compose(tokens());
-        String deployer = serviceBlock(compose, ENV + "-qits-deployments");
+        String deployer = serviceBlock(compose, ENV + "-qits-deployments-goservice");
         String system = serviceBlock(compose, ENV + "-qits-system");
 
         assertThat(deployer).doesNotContain("DOCKER_CONFIG")
@@ -971,7 +971,7 @@ class ComposeTemplateTest {
 
         // The deployer authenticates its own pull AND serialises the credential into every service
         // spec it creates. Spelled in the seed too: that deployer pulls before any setting exists.
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .contains("QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH: \"true\"");
 
         assertThat(compose).doesNotContain("QITS_CI_DOCKER_AUTH_HOSTS");
@@ -1003,7 +1003,7 @@ class ComposeTemplateTest {
      */
     @Test
     void theDeployersOwnSettingsAreEnvOnTheSeedService() {
-        String deployer = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-deployments");
+        String deployer = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-deployments-goservice");
 
         for (String pair : List.of(
                 "QITS_PLATFORM_DEPLOYMENTS_GIT_HOST_URL: http://prod-qits-githost-goservice:8080",
@@ -1132,7 +1132,7 @@ class ComposeTemplateTest {
     void noServiceIsToldARegistryHost() {
         String compose = ComposeTemplate.compose(tokens());
 
-        assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
         assertThat(compose).doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
     }

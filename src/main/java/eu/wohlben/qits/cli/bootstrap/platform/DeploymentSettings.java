@@ -73,7 +73,7 @@ public final class DeploymentSettings {
      */
     public static List<Setting> of(Inputs in) {
         List<Setting> settings = new ArrayList<>();
-        String deployments = PlatformModel.application("deployments");
+        String deployments = PlatformModel.application(PlatformModel.DEPLOYMENTS);
         // NOTHING PROPAGATES TO THE PROPAGATOR. The deployer writes QITS_DOMAIN into every container
         // it deploys, so this is the one application whose own rows must carry it: its successor
         // is started from them.

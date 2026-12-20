@@ -105,7 +105,8 @@ public final class BootstrapPlan {
             phases.add(seed.runnerSeed());
             // No qits-ci image and none of its contracts (qits-4058): qits-ci is retired
             // (qits-3382), and release work runs in qits-release on qits-system leases.
-            phases.add(seed.seedImage("deployments"));
+            // The Go deployer (qits-4273, qits-4281): its platform modules come from the seed volume.
+            phases.add(seed.seedImage(PlatformModel.DEPLOYMENTS));
             phases.add(seed.seedImage("idp"));
             // THE PLATFORM'S OWN CERTIFICATE AUTHORITY (qits-2524, qits-2645), right after the idp
             // whose client it holds. No database and no client bundle: its reactor resolves

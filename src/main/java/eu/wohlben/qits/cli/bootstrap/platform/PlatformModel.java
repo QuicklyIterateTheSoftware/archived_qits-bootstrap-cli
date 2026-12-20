@@ -135,6 +135,15 @@ public final class PlatformModel {
     public static final String NETWORK_ACCESS = "network-access-goservice";
 
     /**
+     * <b>The deployments service's model name: {@code deployments-goservice}</b> (qits-4273,
+     * qits-4281). It is qits-deployments-goservice, the Go service that replaced the retired Java
+     * qits-deployments-service; it deploys as the application its repository derives
+     * ({@code qits-deployments-goservice}, wire alias {@code <env>-qits-deployments-goservice})
+     * and serves the host {@code deployments}.
+     */
+    public static final String DEPLOYMENTS = "deployments-goservice";
+
+    /**
      * The seed: hand-built for the FIRST boot only. On later runs any of these already replaced by
      * a qits-deployments deployment is skipped at compose-up, and the deploy loop hands the rest
      * over.
@@ -250,7 +259,7 @@ public final class PlatformModel {
      */
     public static final List<String> CORE = List.of(
             ARTIFACTS, GITHOST, PROJECTS,
-            "deployments", "idp", CERTIFICATES, EVENTS, "system",
+            DEPLOYMENTS, "idp", CERTIFICATES, EVENTS, "system",
             WORKSPACES, NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE,
             "oci-postgresql");
 
@@ -623,7 +632,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> GO_SEED_IMAGES =
             java.util.Set.of(GITHOST, WORKSPACES, ARTIFACTS, EVENTS, CERTIFICATES, PROJECTS,
-                    NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE);
+                    DEPLOYMENTS, NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE);
 
     /** Whether this seed image is built with Go — see {@link #GO_SEED_IMAGES}. */
     public static boolean goSeedImage(String name) {
@@ -746,7 +755,9 @@ public final class PlatformModel {
             // ORCHESTRATOR by the plain derivation. The Java qits-orchestrator-service is retired
             // and no part of the boot's model any more.
             Map.entry("system", "qits-system-service"),
-            Map.entry("deployments", "qits-deployments-service"),
+            // THE DEPLOYER IS THE GO SERVICE (qits-4273, qits-4281): qits-deployments-goservice,
+            // model DEPLOYMENTS by the plain derivation. The Java qits-deployments-service is
+            // retired and archived, and no part of the boot's model any more.
             // THE EVENT BUS IS THE GO SERVICE (qits-3707): qits-events-goservice, model EVENTS by
             // the plain derivation. The Java qits-events-service is retired and no part of the
             // boot's model any more.
@@ -922,7 +933,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, ARTIFACTS,
-            GITHOST, "system", "deployments", NETWORK_ACCESS, "gateway",
+            GITHOST, "system", DEPLOYMENTS, NETWORK_ACCESS, "gateway",
             "dns", MAINTENANCE, RELEASE);
 
     /** Whether the application named is {@code exposure: private} — see {@link #PRIVATE_EXPOSURE}. */
@@ -1136,6 +1147,7 @@ public final class PlatformModel {
                     Map.entry(MAINTENANCE, "maintenance"),
                     Map.entry(ORCHESTRATOR, "orchestrator"),
                     Map.entry(NETWORK_ACCESS, "network-access"),
+                    Map.entry(DEPLOYMENTS, "deployments"),
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     Map.entry("platform-access-monorepo", "mcp"));
 
@@ -1331,7 +1343,7 @@ public final class PlatformModel {
      * fetches its certificate with it. The Java registry it replaced held no client in the seed.
      */
     public static final List<String> SEED_IDP_CLIENT_APPS =
-            List.of(PROJECTS, "deployments", CERTIFICATES, "system",
+            List.of(PROJECTS, DEPLOYMENTS, CERTIFICATES, "system",
                     WORKSPACES, GITHOST, ARTIFACTS, EVENTS);
 
     /**

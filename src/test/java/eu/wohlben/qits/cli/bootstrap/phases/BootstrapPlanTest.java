@@ -118,7 +118,7 @@ class BootstrapPlanTest {
         assertThat(ids(phases)).noneMatch(id -> id.equals("seed-image-edge")
                 || id.equals("seed-deploy-edge") || id.equals("deploy-edge")
                 || id.equals("edge-cert") || id.equals("certificates-writer"));
-        assertThat(ids(phases)).endsWith("deploy-deployments", "summary",
+        assertThat(ids(phases)).endsWith("deploy-deployments-goservice", "summary",
                 "teardown-bootstrap-builder");
         assertThat(phases).allSatisfy(phase -> assertThat(phase.title()).isNotBlank());
     }
@@ -502,9 +502,9 @@ class BootstrapPlanTest {
             assertThat(ids).containsSubsequence("target-localhost", "seed-deploy-artifacts-goservice",
                     "names-ready", "target-connected", "plan-train", "push-integrations-angular",
                     "release-integrations-angular", "deploy-idp", "deploy-certificates-goservice",
-                    "deploy-deployments", "summary");
+                    "deploy-deployments-goservice", "summary");
             assertThat(ids).doesNotContain("deploy-edge");
-            assertThat(ids).doesNotContain("seed-deploy-deployments",
+            assertThat(ids).doesNotContain("seed-deploy-deployments-goservice",
                     "seed-deploy-oci-postgresql");
             // The environment is reconciled once, before the first deployment of either kind.
             assertThat(ids.stream().filter("environment"::equals)).hasSize(1);
@@ -520,7 +520,7 @@ class BootstrapPlanTest {
         assertThat(ids).containsSubsequence("maven-seed",
                 "seed-image-artifacts-goservice", "seed-image-githost-goservice", "seed-image-oci-postgresql",
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
-                "seed-image-deployments", "seed-image-idp",
+                "seed-image-deployments-goservice", "seed-image-idp",
                 "seed-image-projects-goservice",
                 "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
                 "step-image-ci-slot", "seed-toolchain", "musl-builder", "system-runner-image");
@@ -829,7 +829,7 @@ class BootstrapPlanTest {
                         "maven-seed");
         assertThat(warm.size()).isLessThan(cold.size());
         // The pipeline half is untouched: a warm rerun still pushes and still waits.
-        assertThat(warm).contains("deploy-deployments", "plan-train", "push-oci", "summary");
+        assertThat(warm).contains("deploy-deployments-goservice", "plan-train", "push-oci", "summary");
         // postgres is NOT a build, so a warm rerun still runs it: it resolves the passwords both
         // generated files carry, and the server has to answer before the deployer starts.
         assertThat(warm).contains("seed-postgres");

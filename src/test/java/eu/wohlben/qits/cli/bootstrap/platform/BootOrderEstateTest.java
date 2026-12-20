@@ -62,7 +62,7 @@ class BootOrderEstateTest {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice",
                 "artifacts-goservice", "githost-goservice", "docs", "orchestrator-goservice", "maintenance-goservice",
-                "system", "deployments", "certificates-goservice", "network-access-goservice",
+                "system", "deployments-goservice", "certificates-goservice", "network-access-goservice",
                 // The direct-access chain's three, under their model names (qits-3256,
                 // qits-3259, qits-3262).
                 "dns", "gateway", "public",
@@ -137,15 +137,15 @@ class BootOrderEstateTest {
      * {@link #DROPPED_DEPLOY_PAIRS} with the reason they are dropped.
      */
     private static final List<String[]> DEPLOY_PAIRS = List.of(
-            // theDeployerIsLast / every subsequence ending in "deployments"
-            pair("orchestrator-goservice", "deployments"),
-            pair("maintenance-goservice", "deployments"), pair("system", "deployments"),
+            // theDeployerIsLast / every subsequence ending in "deployments-goservice"
+            pair("orchestrator-goservice", "deployments-goservice"),
+            pair("maintenance-goservice", "deployments-goservice"), pair("system", "deployments-goservice"),
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
             pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "artifacts-goservice"),
             pair("idp", "githost-goservice"), pair("idp", "docs"),
             pair("idp", "orchestrator-goservice"), pair("idp", "maintenance-goservice"),
-            pair("idp", "system"), pair("idp", "deployments"),
+            pair("idp", "system"), pair("idp", "deployments-goservice"),
             pair("idp", "certificates-goservice"),
             pair("artifacts-goservice", "githost-goservice"),
             pair("artifacts-goservice", "docs"),
@@ -204,7 +204,7 @@ class BootOrderEstateTest {
         }
         assertThat(broken).as("deploys %s; dropped on purpose: %s", order.deploys(),
                 DROPPED_DEPLOY_PAIRS).isEmpty();
-        assertThat(order.deploys().getLast()).isEqualTo("deployments");
+        assertThat(order.deploys().getLast()).isEqualTo("deployments-goservice");
     }
 
     @Test

@@ -91,7 +91,7 @@ public final class CutoverRules {
 
     /** The rules, wildcards first in the order their targets go LAST to first. */
     public static final List<Rule> RULES = List.of(
-            new Rule(EVERY_OTHER, "deployments",
+            new Rule(EVERY_OTHER, PlatformModel.DEPLOYMENTS,
                     "qits-deployments at the very end — its deployment is the self-update handoff."),
             new Rule(PlatformModel.ARTIFACTS, PlatformModel.GITHOST,
                     "The byte plane's three sit together, and their order inside it is forced."

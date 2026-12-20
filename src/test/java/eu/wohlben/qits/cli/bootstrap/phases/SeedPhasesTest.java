@@ -945,7 +945,7 @@ class SeedPhasesTest {
               <properties>
                 <qits.idp-golden-masters.version>2026.1027.165632</qits.idp-golden-masters.version>
                 <qits.idp-frontend-pacts-qits-edge-service.version>2026.1021.191659</qits.idp-frontend-pacts-qits-edge-service.version>
-                <qits.deployments-service-pacts-qits-edge-service.version>2026.1028.12758</qits.deployments-service-pacts-qits-edge-service.version>
+                <qits.deployments-goservice-pacts-qits-edge-service.version>2026.1028.12758</qits.deployments-goservice-pacts-qits-edge-service.version>
                 <qits.nowhere-app-pacts-qits-edge-service.version>2026.1001.1</qits.nowhere-app-pacts-qits-edge-service.version>
                 <qits.eventstream.version>2026.1018.151251</qits.eventstream.version>
               </properties>
@@ -982,7 +982,7 @@ class SeedPhasesTest {
                         "qits-idp-frontend_qits-ui-components-jslib_qits-edge-service.json");
             }
             if (line.contains("ls-tree --name-only 6dbeb40a:pacts")) {
-                return ScriptedRunner.ok("qits-deployments-service_qits-edge-service.json");
+                return ScriptedRunner.ok("qits-deployments-goservice_qits-edge-service.json");
             }
             if (line.contains("show 2026.1021.191659:.config/qits/release.yml")) {
                 return ScriptedRunner.ok("contracts:", "  application: qits-idp");
@@ -1043,10 +1043,10 @@ class SeedPhasesTest {
                         + " -Dversion=2026.1021.191659")
                 .contains("'-DgeneratePom.description=qits-idp pacts with qits-edge-service"
                         + " (contracts)'")
-                .contains("-DartifactId=qits-deployments-service-pacts-qits-edge-service"
+                .contains("-DartifactId=qits-deployments-goservice-pacts-qits-edge-service"
                         + " -Dversion=2026.1028.12758")
                 // No release.yml read for that one: the description falls back to the repository.
-                .contains("'-DgeneratePom.description=qits-deployments-service pacts with"
+                .contains("'-DgeneratePom.description=qits-deployments-goservice pacts with"
                         + " qits-edge-service (contracts)'")
                 .doesNotContain("golden-masters").doesNotContain("nowhere");
         // The bytes are archives of the consumers' checkouts at the release — the commit, where
@@ -1057,7 +1057,7 @@ class SeedPhasesTest {
                         .resolve("qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar")
                 + " 2026.1021.191659 -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("git -C "
-                + boot.state.repoDir("deployments") + " archive") && line.contains(" 6dbeb40a -- pacts"));
+                + boot.state.repoDir(PlatformModel.DEPLOYMENTS) + " archive") && line.contains(" 6dbeb40a -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker cp ") && line.endsWith(
                 "cid-7:/tmp/qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar"));
         assertThat(runner.lines()).contains("docker start -a cid-7");
@@ -1269,6 +1269,7 @@ class SeedPhasesTest {
                         .filter(name -> !name.equals(PlatformModel.EVENTS))
                         .filter(name -> !name.equals(PlatformModel.CERTIFICATES))
                         .filter(name -> !name.equals(PlatformModel.PROJECTS))
+                        .filter(name -> !name.equals(PlatformModel.DEPLOYMENTS))
                         .filter(name -> !name.equals(PlatformModel.NETWORK_ACCESS))
                         .filter(name -> !name.equals("gateway"))
                         .filter(name -> !name.equals("dns"))
@@ -1959,7 +1960,7 @@ class SeedPhasesTest {
      */
     @Test
     void aBootstrapFromNothingPlacesPrivateApplicationsOnThePrivateServer() {
-        for (String app : List.of("deployments", "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS,
+        for (String app : List.of(PlatformModel.DEPLOYMENTS, "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS,
                 PlatformModel.GITHOST, PlatformModel.PROJECTS, "system",
                 PlatformModel.WORKSPACES)) {
             assertThat(SeedPhases.pgPlacement(app, false, false)).as(app)

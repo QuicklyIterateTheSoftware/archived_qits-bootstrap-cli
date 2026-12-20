@@ -3393,6 +3393,14 @@ public class SeedPhases {
     static final String PROJECTS_EVENTSTREAM_DATABASE = "qits_projects_goservice_eventstream";
 
     /**
+     * <b>The Go deployments service's two databases</b> (qits-4273, qits-4281): it kept the
+     * deployer's {@code qits_deployments} database and added its own eventstream outbox
+     * ({@code qits_deployments_go_eventstream}), as its deployments.yml declares.
+     */
+    static final String DEPLOYMENTS_DATABASE = "qits_deployments";
+    static final String DEPLOYMENTS_EVENTSTREAM_DATABASE = "qits_deployments_go_eventstream";
+
+    /**
      * Every database {@link #seedPostgres} creates, in the order it creates them.
      * <p>
      * <b>It is here so a test can hold it against the generated seed stack.</b> A seed container is
@@ -3402,7 +3410,7 @@ public class SeedPhases {
      * {@code QITS_RESOURCE_*_URL} the seed spells.
      */
     public static final List<String> SEED_DATABASES = List.of(
-            "qits_deployments", "qits_deployments_eventstream",
+            DEPLOYMENTS_DATABASE, DEPLOYMENTS_EVENTSTREAM_DATABASE,
             "qits_platform_idp", "qits_idp_eventstream", EVENTS_DATABASE,
             // The Go registry's two (qits-3560), as its deployments.yml names them.
             ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE,
@@ -3598,7 +3606,8 @@ public class SeedPhases {
                     }
                 }
             }
-            String registryHost = PlatformModel.wireAlias(boot.state.pgServer("deployments"),
+            String registryHost = PlatformModel.wireAlias(
+                    boot.state.pgServer(PlatformModel.DEPLOYMENTS),
                     boot.config.envName());
 
             // A SURVIVING cluster's application roles are not on the recorded passwords any more:
@@ -3684,15 +3693,17 @@ public class SeedPhases {
                 // rerun: the deployer records the credential this CLI hands it, so a cluster that
                 // survived while this file did not is repaired rather than left refusing
                 // connections.
-                provision(ctx, on.apply("deployments"), "qits_deployments", deployments, true);
-                // The deployer's OUTBOX, a second database with its own Flyway lineage. The
-                // deployer joined the event bus on 2026-08-10 and its deployments.yml declares
-                // `postgresql:eventstream:qits_deployments_eventstream`, so a RUNNING deployer
+                provision(ctx, on.apply(PlatformModel.DEPLOYMENTS), DEPLOYMENTS_DATABASE,
+                        deployments, true);
+                // The deployer's OUTBOX, a second database with its own Flyway lineage. The Go
+                // deployer (qits-4273, qits-4281) declares
+                // `postgresql:eventstream:qits_deployments_go_eventstream`, so a RUNNING deployer
                 // provisions this for its own successor — but the FIRST one comes up from the seed
                 // compose file, before any deployer exists, and refuses to boot without it. Not
                 // converged, like every other role below: the deployer's registry owns the
                 // password from that first pipeline deployment on.
-                provision(ctx, on.apply("deployments"), "qits_deployments_eventstream",
+                provision(ctx, on.apply(PlatformModel.DEPLOYMENTS),
+                        DEPLOYMENTS_EVENTSTREAM_DATABASE,
                         deploymentsEventstream, false);
                 // The core seed services. Created once and never altered again — from their
                 // first pipeline deployment the deployer's resource registry owns these passwords,
@@ -3848,7 +3859,8 @@ public class SeedPhases {
      */
     static Map<String, List<String>> seedDatabases(GithostDeclaration githost) {
         Map<String, List<String>> byApp = new LinkedHashMap<>();
-        byApp.put("deployments", List.of("qits_deployments", "qits_deployments_eventstream"));
+        byApp.put(PlatformModel.DEPLOYMENTS,
+                List.of(DEPLOYMENTS_DATABASE, DEPLOYMENTS_EVENTSTREAM_DATABASE));
         byApp.put("idp", List.of("qits_platform_idp", "qits_idp_eventstream"));
         byApp.put(PlatformModel.EVENTS, List.of(EVENTS_DATABASE));
         byApp.put(PlatformModel.ARTIFACTS,
@@ -4116,7 +4128,7 @@ public class SeedPhases {
         // On the server seed-postgres placed the deployer's databases on — the private one on a
         // bootstrap from nothing (qits-3210), since the deployer is `exposure: private`.
         return "jdbc:postgresql://"
-                + PlatformModel.wireAlias(boot.state.pgServer("deployments"),
+                + PlatformModel.wireAlias(boot.state.pgServer(PlatformModel.DEPLOYMENTS),
                         boot.config.envName())
                 + ":5432/qits_deployments";
     }

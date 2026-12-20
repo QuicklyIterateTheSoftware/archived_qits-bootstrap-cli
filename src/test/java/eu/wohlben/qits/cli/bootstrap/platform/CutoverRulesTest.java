@@ -87,8 +87,8 @@ class CutoverRulesTest {
     @Test
     void theWildcardsExpandSoTheDeployerIsLastAndNoEdgeRuleIsLeft() {
         var pairs = CutoverRules.expand(CutoverRules.RULES, deploys);
-        assertThat(pairs).noneMatch(r -> r.before().equals("deployments"));
-        assertThat(pairs).anyMatch(r -> r.after().equals("deployments"));
+        assertThat(pairs).noneMatch(r -> r.before().equals(PlatformModel.DEPLOYMENTS));
+        assertThat(pairs).anyMatch(r -> r.after().equals(PlatformModel.DEPLOYMENTS));
         // The edge is retired (qits-3273): no rule names it.
         assertThat(CutoverRules.RULES).noneMatch(r -> r.after().equals("edge")
                 || r.before().equals("edge"));

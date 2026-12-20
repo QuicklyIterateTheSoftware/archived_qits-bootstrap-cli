@@ -456,8 +456,8 @@ public final class ComposeTemplate {
               # service reroutes the old spelling internally with a WARN per hit, which is an inventory of
               # stale callers rather than a second address; for a bootstrap that reroute would be
               # the only thing between a wrong segment here and a health wait that never clears.
-              ${ALIAS_DEPLOYMENTS}:
-                image: qits/deployments:latest
+              ${ALIAS_DEPLOYMENTS_GOSERVICE}:
+                image: qits/deployments-goservice:latest
                 # THE DOCKER SOCKET'S GROUP, AS THE PRIMARY ONE — and that spelling is forced.
                 # `group_add` is not a stack-file key at all: the loader REFUSES the whole file
                 # ("Additional property group_add is not allowed"), so it cannot even be left in to be
@@ -491,14 +491,14 @@ public final class ComposeTemplate {
                   # SPELLED HERE, AND ONLY HERE. Compose starts this container before any deployer
                   # exists, so the bootstrap created both roles and databases over JDBC. Every
                   # deployment after this one is handed the same six variables by a RUNNING deployer,
-                  # from `resources: postgresql:db, postgresql:eventstream:qits_deployments_eventstream`
-                  # in this repository's deployments.yml — which is why the deployer's settings carry
-                  # neither triple.
-                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_DEPLOYMENTS}:5432/qits_deployments
+                  # from `resources: postgresql:db:qits_deployments,
+                  # postgresql:eventstream:qits_deployments_go_eventstream` in this repository's
+                  # deployments.yml — which is why the deployer's settings carry neither triple.
+                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_DEPLOYMENTS_GOSERVICE}:5432/qits_deployments
                   QITS_RESOURCE_DB_USERNAME: qits_deployments
                   QITS_RESOURCE_DB_PASSWORD: "${PG_DEPLOYMENTS_PASSWORD}"
-                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_DEPLOYMENTS}:5432/qits_deployments_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_deployments_eventstream
+                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_DEPLOYMENTS_GOSERVICE}:5432/qits_deployments_go_eventstream
+                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_deployments_go_eventstream
                   QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_DEPLOYMENTS_EVENTSTREAM_PASSWORD}"
                   # The event bus, the same address every seed block below carries. Spelled
                   # although the bus is a platform service now and the eventstream jar's shipped
@@ -507,7 +507,7 @@ public final class ComposeTemplate {
                   # moves both sides at once. The deployer SUBSCRIBES durably here — a BuildSuccessful it
                   # never receives is a deployment that never happens — so a wrong value costs more than
                   # a lost publish.
-                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080${TIER_ENV_DEPLOYMENTS}
+                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080${TIER_ENV_DEPLOYMENTS_GOSERVICE}
                   # WHERE IT READS A DEPLOYMENT SPEC. It was a plain property in the extras file this
                   # service read at boot from its config volume; what the deployer configures ITSELF
                   # with is env. The spec read is how a green build becomes a deployment, so a
@@ -515,6 +515,12 @@ public final class ComposeTemplate {
                   # git host's own alias, never the edge: this is a trusted service-to-service read and
                   # the edge strips forwarded identity headers by design.
                   QITS_PLATFORM_DEPLOYMENTS_GIT_HOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
+                  # ITS SEED PEERS, AT THEIR ALIASES. Unset, the Go deployer derives
+                  # https://<app>.qits.<domain> for each, which does not resolve during cold seed
+                  # deploys before the gateway and DNS are live.
+                  QITS_DEPLOYMENTS_CERTIFICATES_URL: http://${DIAL_CERTIFICATES_GOSERVICE}:8080/certificates/api/public-certificate
+                  QITS_DEPLOYMENTS_PROJECTS_URL: http://${DIAL_PROJECTS_GOSERVICE}:8080/projects/api
+                  QITS_DEPLOYMENTS_ARTIFACTS_URL: http://${DIAL_ARTIFACTS_GOSERVICE}:8080
                   # THE ADMIN CREDENTIAL, and what makes this component a provisioner rather than only a
                   # consumer: it is what lets it create the role and the database of every application
                   # that declares one. It lives in the same trust domain as the docker socket beside it.
@@ -537,31 +543,20 @@ public final class ComposeTemplate {
                   # deployment's environment from its settings store, which the deployment-settings
                   # phase fills once this service answers; what IS env here is what this deployer
                   # configures itself with until its own self-update reads its own rows.
-                  # Machine auth, INBOUND ONLY. The build-succeeded intake and the topology writes demand a
-                  # bearer addressed to this service; every read stays open.
-                  #
-                  # NO AUDIENCE LINE, and the absence is the platform's rule rather than this
-                  # service's exception: every image ships
-                  # quarkus.oidc.token.audience=qits-platform, one literal name for the whole
-                  # platform, and the idp puts that name on every token it mints whatever the
-                  # caller asked for. So a bearer is accepted without anybody stating an audience,
-                  # and there is no per-service name for a line here to say.
-                  QITS_AUTH_MACHINE_REQUIRED: "${MACHINE_REQUIRED}"
                   # ITS OWN IDP CLIENT, as the resource triple — see the edge's block for why a
                   # credential this program creates is spelled the way the deployer will inject it.
                   # This one is the seam's own: the deployer both HOLDS this row and is the service
                   # that hands every other application its own.
                   QITS_RESOURCE_IDP_URL: ${IDP_DIAL}
-                  QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_DEPLOYMENTS}
-                  QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_DEPLOYMENTS}"
-                  QUARKUS_OIDC_AUTH_SERVER_URL: ${IDP_DIAL}
+                  QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_DEPLOYMENTS_GOSERVICE}
+                  QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_DEPLOYMENTS_GOSERVICE}"
                   QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
                 volumes:
                   # No data volume any more: the store is the postgres above, and /data held the H2 files
                   # and nothing else. The docker socket is what is left to mount.
                   - /var/run/docker.sock:/var/run/docker.sock
                 # Private, so on qits-private as well — see qits-idp's block above.
-                ${SEED_NETWORKS_DEPLOYMENTS}
+                ${SEED_NETWORKS_DEPLOYMENTS_GOSERVICE}
                 deploy:
                   replicas: 1
                   restart_policy:

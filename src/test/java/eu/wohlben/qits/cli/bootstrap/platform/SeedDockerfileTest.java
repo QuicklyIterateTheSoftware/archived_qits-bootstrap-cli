@@ -347,6 +347,35 @@ class SeedDockerfileTest {
     }
 
     /**
+     * <b>The Go deployments service's real Dockerfile and go.mod</b> (qits-4281): every platform
+     * module it pins points at the volume, in the download and in the build, and nothing a build
+     * runs names a platform host.
+     */
+    @Test
+    void theGoDeploymentsServiceResolvesThePlatformsModulesFromTheVolume() throws IOException {
+        List<GoSeed.Module> modules = GoSeed.modules(java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/test/resources/estate/qits-deployments-goservice/files/"
+                        + "go.mod.fixture")));
+        String seed = SeedDockerfile.localGo(SeedDockerfile.rewrite(
+                        fixture("qits-deployments-goservice.Dockerfile")),
+                "qits-deployments-goservice/docker/Dockerfile", modules);
+
+        assertThat(modules).extracting(GoSeed.Module::repository).containsExactlyInAnyOrder(
+                "qits-certificates-golden-masters", "qits-events-golden-masters",
+                "qits-eventstream-golib", "qits-idp-golden-masters",
+                "qits-integrations-golib");
+        assertThat(buildLines(seed)).noneMatch(line -> line.contains("registry.qits.")
+                || line.contains("mirror.qits."));
+        assertThat(count(seed, "--mount=type=bind,from=qits-m2,target=/qits-m2")).isEqualTo(2);
+        for (GoSeed.Module module : modules) {
+            assertThat(count(seed, "-replace=" + module.path() + "=" + module.seen("/qits-m2")))
+                    .as(module.path()).isEqualTo(2);
+        }
+        assertThat(seed).contains("GOPROXY=https://proxy.golang.org,off go mod download")
+                .contains("GOPROXY=off go build").doesNotContain("qits-netrc");
+    }
+
+    /**
      * <b>The Go projects service's real Dockerfile and go.mod</b> (qits-3398): every platform
      * module it pins points at the volume, in the download and in the build, and nothing a build
      * runs names a platform host. Its one registry reference is the agent image pin, a global

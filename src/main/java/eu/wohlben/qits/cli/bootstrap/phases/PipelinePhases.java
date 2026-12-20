@@ -309,7 +309,7 @@ public class PipelinePhases {
                             + " (the projects, on qits-net)",
                     boot.projects::health);
             // No qits-ci: it is retired (qits-3382) and no part of the seed (qits-4058).
-            boot.awaitHealth(ctx, PlatformModel.wireAlias("deployments", env) + " (on qits-net)",
+            boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, env) + " (on qits-net)",
                     boot.pd::health);
             // THE BUS, and it is waited for here rather than trusted to arrive: every green build
             // of this run travels outbox -> this service -> the deployer's subscriber, and
@@ -353,7 +353,7 @@ public class PipelinePhases {
             // THE DOOR THIS RUN ACTUALLY USES, and that is why it is the probe: /events/
             // build-succeeded is gone from the deployer and answers 404, which reads as "not warm"
             // and would spin here for the phase's whole timeout.
-            boot.awaitHealth(ctx, PlatformModel.wireAlias("deployments", env)
+            boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, env)
                             + " auth plane (junk bearer -> 401)",
                     () -> warmWhenGuardRefused(boot.http.postJson(
                             boot.config.platformDeploymentsUrl() + "/api/events/software-released",
@@ -1365,8 +1365,8 @@ public class PipelinePhases {
             ctx.log("  " + Json.text(request, "qualifiedId") + " carries " + branch);
             DeployLogStream pdLog = deploys
                     ? new DeployLogStream(boot.docker, ctx, application,
-                            PlatformModel.wireAlias("deployments", boot.config.envName()),
-                            PlatformModel.pdNamePrefix("deployments", boot.config.envName()))
+                            PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, boot.config.envName()),
+                            PlatformModel.pdNamePrefix(PlatformModel.DEPLOYMENTS, boot.config.envName()))
                     : null;
             String version;
             try {
@@ -2325,8 +2325,8 @@ public class PipelinePhases {
     boolean awaitDeployment(PhaseContext ctx, String application, String version,
                             String baselineRowId) {
         DeployLogStream pdLog = new DeployLogStream(boot.docker, ctx, application,
-                PlatformModel.wireAlias("deployments", boot.config.envName()),
-                PlatformModel.pdNamePrefix("deployments", boot.config.envName()));
+                PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, boot.config.envName()),
+                PlatformModel.pdNamePrefix(PlatformModel.DEPLOYMENTS, boot.config.envName()));
         String target = "a deployment row for " + application + " at " + version + " in "
                 + boot.config.platformDeploymentsUrl() + "/api/deployments";
         try {

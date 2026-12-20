@@ -565,7 +565,7 @@ public interface BootstrapConfig {
      * — would have gone to a name nothing answers to.
      */
     default String platformDeploymentsUrl() {
-        return "http://" + PlatformModel.wireAlias("deployments", envName())
+        return "http://" + PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, envName())
                 + ":8080/deployments";
     }
 

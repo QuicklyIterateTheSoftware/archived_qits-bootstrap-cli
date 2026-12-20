@@ -156,7 +156,7 @@ class BootstrapConfigTest {
         // concatenation here could not follow the plane list when an application moved plane,
         // and it cannot follow this either. dialAlias is the one place the qualifier is decided.
         assertThat(config.platformDeploymentsUrl())
-                .isEqualTo("http://preprod-qits-deployments:8080/deployments");
+                .isEqualTo("http://preprod-qits-deployments-goservice:8080/deployments");
         assertThat(config.eventsUrl()).isEqualTo("http://preprod-qits-events-goservice:8080/events");
         // THE IDP'S ADDRESS IS QUALIFIED LIKE EVERY OTHER. Its issuer is no longer this program's
         // concern at all (qits-730): the idp derives its own `iss` from QITS_DOMAIN in code and

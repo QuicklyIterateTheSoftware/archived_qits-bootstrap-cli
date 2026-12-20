@@ -343,7 +343,7 @@ class PipelinePhasesTest {
         assertThat(ids.indexOf("release-integrations-quarkus"))
                 .isLessThan(ids.indexOf("release-eventstream"));
         assertThat(ids.indexOf("release-eventstream")).isLessThan(ids.indexOf("deploy-idp"));
-        assertThat(ids.getLast()).isEqualTo("deploy-deployments");
+        assertThat(ids.getLast()).isEqualTo("deploy-deployments-goservice");
     }
 
     // --- what a rerun deploys ----------------------------------------------------------------------
@@ -433,12 +433,12 @@ class PipelinePhasesTest {
     @Test
     void theDeployerIsRecognisedUnderItsDeployedName() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("qits-pd-" + ENV + "-qits-deployments-a1b2c3d4"),
-                List.of("qits_" + ENV + "-qits-deployments"), ENV);
+                List.of("qits-pd-" + ENV + "-qits-deployments-goservice-a1b2c3d4"),
+                List.of("qits_" + ENV + "-qits-deployments-goservice"), ENV);
 
-        assertThat(plan.managed()).contains(ENV + "-qits-deployments");
-        assertThat(plan.deploy()).doesNotContain(ENV + "-qits-deployments");
-        assertThat(plan.stale()).containsExactly("qits_" + ENV + "-qits-deployments");
+        assertThat(plan.managed()).contains(ENV + "-qits-deployments-goservice");
+        assertThat(plan.deploy()).doesNotContain(ENV + "-qits-deployments-goservice");
+        assertThat(plan.stale()).containsExactly("qits_" + ENV + "-qits-deployments-goservice");
     }
 
     /**
@@ -902,9 +902,9 @@ class PipelinePhasesTest {
         // No QITS_ACME_MODE is set, so this run keeps the config's own default, staging: that is
         // the mode qits-certificates is told. It is the writer from the start, and no edge is
         // deployed, so no edge row is written (qits-3273).
-        for (String row : List.of("qits-deployments/prod/QITS_DOMAIN",
-                "qits-deployments/prod/QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
-                "qits-deployments/prod/QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH",
+        for (String row : List.of("qits-deployments-goservice/prod/QITS_DOMAIN",
+                "qits-deployments-goservice/prod/QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
+                "qits-deployments-goservice/prod/QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH",
                 "qits-certificates/prod/QITS_CERTIFICATES_ACME_WRITER",
                 "qits-certificates/prod/QITS_CERTIFICATES_ACME_MODE",
                 "qits-certificates/prod/QITS_CERTIFICATES_ACME_EMAIL",
@@ -956,9 +956,9 @@ class PipelinePhasesTest {
         assertThat(http.bodies.get("PUT " + base
                 + "qits-oci-postgresql/prod/POSTGRES_PASSWORD"))
                 .isEqualTo("{\"value\":\"pg-superuser-secret\",\"secret\":true}");
-        assertThat(http.bodies.get("PUT " + base + "qits-deployments/prod/QITS_DOMAIN"))
+        assertThat(http.bodies.get("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN"))
                 .isEqualTo("{\"value\":\"qits-dev.eu\",\"secret\":false}");
-        assertThat(http.headers.get("PUT " + base + "qits-deployments/prod/QITS_DOMAIN"))
+        assertThat(http.headers.get("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN"))
                 .containsEntry("Authorization", "Bearer publish-token");
         assertThat(String.join("\n", ctx.lines)).doesNotContain("pg-superuser-secret")
                 .doesNotContain(boot.config.pushToken())
@@ -1034,12 +1034,12 @@ class PipelinePhasesTest {
                 "QITS_PUBLIC_IP", "203.0.113.7"));
         boot.state.pgSuperuserPassword = "pg-superuser-secret";
         String base = boot.config.platformDeploymentsUrl() + "/api/settings/";
-        http.answer("PUT " + base + "qits-deployments/prod/QITS_DOMAIN", 403,
+        http.answer("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN", 403,
                 "{\"value\":\"qits-dev.eu\"}");
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                         new PipelinePhases(boot).deploymentSettings().action().run(new Ctx()))
-                .hasMessageContaining("qits-deployments QITS_DOMAIN")
+                .hasMessageContaining("qits-deployments-goservice QITS_DOMAIN")
                 .hasMessageContaining("HTTP 403")
                 .hasMessageNotContaining("qits-dev.eu\"");
     }
@@ -2143,10 +2143,10 @@ class PipelinePhasesTest {
     // change the moment the door is posted — which is what the deployer does.
 
     private static final String DEPLOYMENTS =
-            "GET http://prod-qits-deployments:8080/deployments/api/deployments?environmentId=env-1";
+            "GET http://prod-qits-deployments-goservice:8080/deployments/api/deployments?environmentId=env-1";
 
     private static final String DOOR =
-            "POST http://prod-qits-deployments:8080/deployments/api/events/software-released";
+            "POST http://prod-qits-deployments-goservice:8080/deployments/api/events/software-released";
 
     private static final String MAIN_SHA = "5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5ee5";
 

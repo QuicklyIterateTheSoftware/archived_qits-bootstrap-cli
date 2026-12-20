@@ -44,9 +44,9 @@ class DeploymentSettingsGuardTest {
         // qits-certificates orders, as the writer from the start, and no edge is deployed at all
         // (qits-3273), so no edge row is written.
         assertThat(keys(settings)).containsExactly(
-                "qits-deployments QITS_DOMAIN",
-                "qits-deployments QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
-                "qits-deployments QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH",
+                "qits-deployments-goservice QITS_DOMAIN",
+                "qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
+                "qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH",
                 "qits-certificates QITS_CERTIFICATES_ACME_WRITER",
                 "qits-certificates QITS_CERTIFICATES_ACME_MODE",
                 "qits-certificates QITS_CERTIFICATES_ACME_EMAIL",
@@ -78,13 +78,13 @@ class DeploymentSettingsGuardTest {
         List<DeploymentSettings.Setting> settings =
                 DeploymentSettings.of(inputs(8080, List.of(), "hetzner-secret"));
 
-        assertThat(value(settings, "qits-deployments", "QITS_DOMAIN")).isEqualTo("qits-dev.eu");
-        assertThat(value(settings, "qits-deployments", "QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH"))
+        assertThat(value(settings, "qits-deployments-goservice", "QITS_DOMAIN")).isEqualTo("qits-dev.eu");
+        assertThat(value(settings, "qits-deployments-goservice", "QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH"))
                 .isEqualTo("true");
         assertThat(value(settings, "qits-certificates", "QITS_CERTIFICATES_ACME_EMAIL"))
                 .isEqualTo("hostmaster@qits-dev.eu");
         // The admin password the deployer provisions with IS the superuser's postgres password.
-        assertThat(value(settings, "qits-deployments",
+        assertThat(value(settings, "qits-deployments-goservice",
                 "QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD"))
                 .isEqualTo(value(settings, "qits-oci-postgresql", "POSTGRES_PASSWORD"))
                 .isEqualTo("pg-superuser-secret");
@@ -115,7 +115,7 @@ class DeploymentSettingsGuardTest {
         assertThat(settings).filteredOn(DeploymentSettings.Setting::secret)
                 .extracting(s -> s.application() + " " + s.key())
                 .containsExactlyInAnyOrder(
-                        "qits-deployments QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
+                        "qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                         "qits-egress-goservice QITS_EGRESS_SECRET_HETZNER_DNS",
                         "qits-githost-goservice QITS_REPOSITORIES_GIT_PUSH_TOKEN",
                         "qits-release QITS_RELEASE_SEALING_KEY",
@@ -137,14 +137,14 @@ class DeploymentSettingsGuardTest {
     @Test
     void aSettingARunHasNothingToSayAboutIsLeftUnwritten() {
         List<String> plain = keys(DeploymentSettings.of(inputs(8080, List.of(), "")));
-        assertThat(plain).doesNotContain("qits-deployments QITS_PORT",
-                "qits-deployments QITS_ARTIFACTS_REGISTRY_HOST", "qits-ci QITS_ARTIFACTS_REGISTRY_HOST",
+        assertThat(plain).doesNotContain("qits-deployments-goservice QITS_PORT",
+                "qits-deployments-goservice QITS_ARTIFACTS_REGISTRY_HOST", "qits-ci QITS_ARTIFACTS_REGISTRY_HOST",
                 "qits-egress-goservice QITS_EGRESS_SECRET_HETZNER_DNS", "qits-dns QITS_EDGE_DNS_NODE_ADDRESS");
 
         List<DeploymentSettings.Setting> moved = DeploymentSettings.of(
                 inputs(9090, List.of("status.support.qits-dev.eu"), "hetzner-secret"));
-        assertThat(value(moved, "qits-deployments", "QITS_PORT")).isEqualTo("9090");
-        assertThat(keys(moved)).doesNotContain("qits-deployments QITS_ARTIFACTS_REGISTRY_HOST",
+        assertThat(value(moved, "qits-deployments-goservice", "QITS_PORT")).isEqualTo("9090");
+        assertThat(keys(moved)).doesNotContain("qits-deployments-goservice QITS_ARTIFACTS_REGISTRY_HOST",
                 "qits-ci QITS_ARTIFACTS_REGISTRY_HOST");
         // qits-certificates gets the extra names (qits-3273), and none when there are none;
         // qits-dns gets the node address only with the token.

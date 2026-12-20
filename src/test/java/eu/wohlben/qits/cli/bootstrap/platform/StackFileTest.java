@@ -89,7 +89,7 @@ class StackFileTest {
     void theSocketHoldersGetTheirGroupThroughUser() {
         String stack = stack();
 
-        assertThat(block(stack, alias("deployments"))).contains("user: \"1001:988\"");
+        assertThat(block(stack, alias(PlatformModel.DEPLOYMENTS))).contains("user: \"1001:988\"");
         assertThat(block(stack, alias("system"))).contains("user: \"1001:988\"");
         // And nobody else: a group this platform grants is a deliberate act, one service at a time.
         assertThat(stack.lines().filter(line -> line.contains("user: \"1001:")).count())
