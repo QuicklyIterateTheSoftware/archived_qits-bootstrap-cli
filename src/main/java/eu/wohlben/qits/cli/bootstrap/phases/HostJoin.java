@@ -108,7 +108,7 @@ final class HostJoin {
      * only. Created and then started, so its id is known before anything can fail.
      */
     static List<String> forwardCreate(String envName) {
-        String alias = PlatformModel.wireAlias("network-access", envName);
+        String alias = PlatformModel.wireAlias(PlatformModel.NETWORK_ACCESS, envName);
         return Docker.argv(SeedPhases.temporary(FORWARD_IMAGE)
                 .name(FORWARD_CONTAINER)
                 .network(PlatformModel.PRIVATE_NETWORK)

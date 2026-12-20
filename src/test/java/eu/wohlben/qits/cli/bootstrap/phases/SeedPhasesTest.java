@@ -1280,6 +1280,7 @@ class SeedPhasesTest {
                         .filter(name -> !name.equals(PlatformModel.EVENTS))
                         .filter(name -> !name.equals(PlatformModel.CERTIFICATES))
                         .filter(name -> !name.equals(PlatformModel.PROJECTS))
+                        .filter(name -> !name.equals(PlatformModel.NETWORK_ACCESS))
                         .filter(name -> !name.equals("gateway"))
                         .filter(name -> !name.equals("dns"))
                         .filter(name -> !name.equals(PlatformModel.MAINTENANCE))

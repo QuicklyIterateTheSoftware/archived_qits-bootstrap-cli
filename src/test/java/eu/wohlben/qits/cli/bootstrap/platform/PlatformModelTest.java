@@ -307,8 +307,8 @@ class PlatformModelTest {
         expected.put("certificates-goservice", "qits-certificates-goservice");
         expected.put("containers", "qits-containers-service");
         expected.put("docs", "qits-docs-service");
-        // Seed-deployed since qits-2830: the node tunnel's door.
-        expected.put("network-access", "qits-network-access-service");
+        // Seed-deployed since qits-2830; the Go service since qits-4248.
+        expected.put("network-access-goservice", "qits-network-access-goservice");
         // The direct-access chain's three (qits-3256, qits-3259, qits-3262): their application
         // drops the role, qits-dns, qits-gateway and qits-public.
         expected.put("dns", "qits-dns-service");
@@ -497,7 +497,7 @@ class PlatformModelTest {
                 "workspaces-goservice", "events-goservice", "artifacts-goservice",
                 "githost-goservice", "docs",
                 "containers", "orchestrator-goservice", "maintenance-goservice", "system",
-                "deployments", "certificates-goservice", "network-access",
+                "deployments", "certificates-goservice", "network-access-goservice",
                 "dns", "gateway", "public", "egress-goservice", "toggles",
                 "platform-access-monorepo", "release");
         // The chain's three deploy as the application their deployments.yml names, never as the
@@ -571,9 +571,9 @@ class PlatformModelTest {
         assertThat(PlatformModel.CORE).containsExactlyInAnyOrder(
                 "artifacts-goservice", "githost-goservice", "projects-goservice",
                 "containers", "deployments", "idp", "certificates-goservice", "events-goservice", "system",
-                "workspaces-goservice", "network-access", "gateway", "dns", "maintenance-goservice",
+                "workspaces-goservice", "network-access-goservice", "gateway", "dns", "maintenance-goservice",
                 "release", "oci-postgresql");
-        assertThat(PlatformModel.SEED_DEPLOY_ONLY).containsExactlyInAnyOrder("network-access",
+        assertThat(PlatformModel.SEED_DEPLOY_ONLY).containsExactlyInAnyOrder("network-access-goservice",
                 "gateway", "dns", "maintenance-goservice", "release");
         // qits-public is a train deploy, never seeded: no service the boot brings up claims a
         // path on it.
@@ -600,7 +600,7 @@ class PlatformModelTest {
     void theSeedDeployedAreTheCoreLessTheDeployerInTrainOrder() {
         assertThat(PlatformModel.SEED_DEPLOYED).containsExactly(
                 "idp", "certificates-goservice", "projects-goservice", "workspaces-goservice", "events-goservice", "dns",
-                "githost-goservice", "containers", "system", "network-access",
+                "githost-goservice", "containers", "system", "network-access-goservice",
                 "gateway", "maintenance-goservice", "release", "artifacts-goservice");
         // The registry's seed deploy waits for host-join (qits-3273), and it is the last of this
         // list. qits-maintenance's and qits-release's wait for the target (qits-4061).
@@ -1241,7 +1241,7 @@ class PlatformModelTest {
     void theReservedSlugsAreTheEnvironmentAndEveryServiceLabel() {
         assertThat(PlatformModel.reservedSlugs("dev", ESTATE.deploys())).isEqualTo("dev,"
                 + "access-mcp-service,artifacts-goservice,certificates,certificates-goservice,containers,deployments,dns,docs,edge,egress,egress-goservice,"
-                + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,network-access,"
+                + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,network-access,network-access-goservice,"
                 + "observability,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
                 + "stt,system,toggles,workspaces,workspaces-goservice");
     }

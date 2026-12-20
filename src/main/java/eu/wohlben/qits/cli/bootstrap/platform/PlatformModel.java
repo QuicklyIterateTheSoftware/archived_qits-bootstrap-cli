@@ -119,6 +119,15 @@ public final class PlatformModel {
     public static final String PROJECTS = "projects-goservice";
 
     /**
+     * <b>The network-access service's model name: {@code network-access-goservice}</b> (qits-4248).
+     * It is qits-network-access-goservice, the Go service that replaced the retired Java
+     * qits-network-access-service; it deploys as the application its repository derives
+     * ({@code qits-network-access-goservice}, wire alias {@code <env>-qits-network-access-goservice})
+     * and serves the host {@code network-access}.
+     */
+    public static final String NETWORK_ACCESS = "network-access-goservice";
+
+    /**
      * The seed: hand-built for the FIRST boot only. On later runs any of these already replaced by
      * a qits-deployments deployment is skipped at compose-up, and the deploy loop hands the rest
      * over.
@@ -240,7 +249,7 @@ public final class PlatformModel {
     public static final List<String> CORE = List.of(
             ARTIFACTS, GITHOST, PROJECTS,
             "containers", "deployments", "idp", CERTIFICATES, EVENTS, "system",
-            WORKSPACES, "network-access", "gateway", "dns", MAINTENANCE, RELEASE,
+            WORKSPACES, NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE,
             "oci-postgresql");
 
     /**
@@ -256,7 +265,7 @@ public final class PlatformModel {
      * reads its image, and a repository that has never released may hold no Dockerfile at all.
      */
     public static final java.util.Set<String> SEED_DEPLOY_ONLY =
-            java.util.Set.of("network-access", "gateway", "dns", MAINTENANCE, RELEASE);
+            java.util.Set.of(NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE);
 
     /**
      * <b>THE REPOSITORIES PHASE 1 DOES NOT BUILD BECAUSE NOTHING THE BOOT BRINGS UP CALLS THEM
@@ -360,7 +369,7 @@ public final class PlatformModel {
      */
     public static final List<String> SEED_DEPLOYED = List.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns",
-            GITHOST, "containers", "system", "network-access", "gateway", MAINTENANCE, RELEASE,
+            GITHOST, "containers", "system", NETWORK_ACCESS, "gateway", MAINTENANCE, RELEASE,
             ARTIFACTS);
 
     /**
@@ -577,7 +586,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> GO_SEED_IMAGES =
             java.util.Set.of(GITHOST, WORKSPACES, ARTIFACTS, EVENTS, CERTIFICATES, PROJECTS,
-                    "gateway", "dns", MAINTENANCE, RELEASE);
+                    NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE);
 
     /** Whether this seed image is built with Go — see {@link #GO_SEED_IMAGES}. */
     public static boolean goSeedImage(String name) {
@@ -699,7 +708,9 @@ public final class PlatformModel {
             // retired and no part of the boot's model any more.
             Map.entry("containers", "qits-containers-service"),
             Map.entry("docs", "qits-docs-service"),
-            Map.entry("network-access", "qits-network-access-service"),
+            // THE NETWORK-ACCESS SERVICE IS THE GO SERVICE (qits-4248):
+            // qits-network-access-goservice, model NETWORK_ACCESS by the plain derivation. The Java
+            // qits-network-access-service is retired and no part of the boot's model any more.
             // THE GIT HOST IS THE GO SERVICE (qits-3155): qits-githost-goservice, model GITHOST by
             // the plain derivation.
             Map.entry("observability", "qits-observability-service"),
@@ -911,7 +922,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, ARTIFACTS,
-            GITHOST, "containers", "system", "deployments", "network-access", "gateway",
+            GITHOST, "containers", "system", "deployments", NETWORK_ACCESS, "gateway",
             "dns", MAINTENANCE, RELEASE);
 
     /** Whether the application named is {@code exposure: private} — see {@link #PRIVATE_EXPOSURE}. */
@@ -1114,15 +1125,19 @@ public final class PlatformModel {
      * {@link #reservedSlugs} reserves it beside the derived label.
      */
     static final Map<String, String> DECLARED_HOSTS =
-            Map.of(GITHOST, "githost", WORKSPACES, "workspaces", ARTIFACTS, "registry",
-                    EVENTS, "events",
-                    CERTIFICATES, "certificates",
-                    EGRESS, "egress",
-                    PROJECTS, "projects",
-                    MAINTENANCE, "maintenance",
-                    ORCHESTRATOR, "orchestrator",
+            Map.ofEntries(
+                    Map.entry(GITHOST, "githost"),
+                    Map.entry(WORKSPACES, "workspaces"),
+                    Map.entry(ARTIFACTS, "registry"),
+                    Map.entry(EVENTS, "events"),
+                    Map.entry(CERTIFICATES, "certificates"),
+                    Map.entry(EGRESS, "egress"),
+                    Map.entry(PROJECTS, "projects"),
+                    Map.entry(MAINTENANCE, "maintenance"),
+                    Map.entry(ORCHESTRATOR, "orchestrator"),
+                    Map.entry(NETWORK_ACCESS, "network-access"),
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
-                    "platform-access-monorepo", "mcp");
+                    Map.entry("platform-access-monorepo", "mcp"));
 
     /**
      * <b>The model name that publishes a contract application's golden masters</b> (qits-3560).

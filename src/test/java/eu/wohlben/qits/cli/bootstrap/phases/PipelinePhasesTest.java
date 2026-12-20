@@ -2071,7 +2071,7 @@ class PipelinePhasesTest {
                 "registry.qits.qits-dev.eu/qits/qits-githost-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-containers:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-system:" + RELEASE,
-                "registry.qits.qits-dev.eu/qits/qits-network-access:" + RELEASE,
+                "registry.qits.qits-dev.eu/qits/qits-network-access-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-gateway:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-maintenance-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-release:" + RELEASE,
@@ -3511,7 +3511,7 @@ class PipelinePhasesTest {
         List<String> lines = runner.lines();
         String create = "docker create --name qits-bootstrap-host-join "
                 + "--label qits.bootstrap.temporary=true --network qits-private -p 127.0.0.1:18090:8080 "
-                + "alpine/socat TCP-LISTEN:8080,fork,reuseaddr TCP:prod-qits-network-access:8080";
+                + "alpine/socat TCP-LISTEN:8080,fork,reuseaddr TCP:prod-qits-network-access-goservice:8080";
         assertThat(lines).contains(create);
         String fetch = lines.stream().filter(line -> line.contains("wget ")).findFirst()
                 .orElseThrow();

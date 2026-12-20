@@ -70,7 +70,7 @@ class HostJoinTest {
         assertThat(String.join(" ", HostJoin.forwardCreate("dev"))).isEqualTo("docker create "
                 + "--name qits-bootstrap-host-join --label qits.bootstrap.temporary=true "
                 + "--network qits-private -p 127.0.0.1:18090:8080 alpine/socat "
-                + "TCP-LISTEN:8080,fork,reuseaddr TCP:dev-qits-network-access:8080");
+                + "TCP-LISTEN:8080,fork,reuseaddr TCP:dev-qits-network-access-goservice:8080");
     }
 
     /**

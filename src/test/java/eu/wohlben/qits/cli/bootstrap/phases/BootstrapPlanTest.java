@@ -105,14 +105,14 @@ class BootstrapPlanTest {
         // qits-network-access is built and seed-deployed, and the host joins its private network
         // once, between the target's declaration and its runner (qits-2830). The registry's seed
         // deploy and the two proofs follow the join (qits-3273).
-        assertThat(ids(phases)).containsSubsequence("seed-image-network-access",
-                "seed-deploy-network-access", "target-localhost", "host-join",
+        assertThat(ids(phases)).containsSubsequence("seed-image-network-access-goservice",
+                "seed-deploy-network-access-goservice", "target-localhost", "host-join",
                 "seed-deploy-artifacts-goservice", "registry-tunnel", "names-ready", "target-runner",
                 "target-connected");
         // qits-gateway is built after qits-network-access and seed-deployed right after it, so
         // host-join finds the tunnel's holder up whichever of the two holds it (qits-3284).
-        assertThat(ids(phases)).containsSubsequence("seed-image-network-access",
-                "seed-image-gateway", "seed-deploy-network-access", "seed-deploy-gateway",
+        assertThat(ids(phases)).containsSubsequence("seed-image-network-access-goservice",
+                "seed-image-gateway", "seed-deploy-network-access-goservice", "seed-deploy-gateway",
                 "host-join");
         // No edge is built or deployed (qits-3273).
         assertThat(ids(phases)).noneMatch(id -> id.equals("seed-image-edge")
@@ -431,7 +431,7 @@ class BootstrapPlanTest {
                 Map.of("QITS_SKIP_BUILD", "1"))) {
             List<String> ids = ids(plan(env));
 
-            int networkAccess = ids.indexOf("seed-deploy-network-access");
+            int networkAccess = ids.indexOf("seed-deploy-network-access-goservice");
             assertThat(networkAccess).isNotNegative();
             // The gateway straight after the peers' source (qits-3284).
             assertThat(ids.get(networkAccess + 1)).isEqualTo("seed-deploy-gateway");
@@ -480,7 +480,7 @@ class BootstrapPlanTest {
                     "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
                     "seed-deploy-dns", "seed-deploy-githost-goservice",
                     "seed-deploy-containers", "seed-deploy-system",
-                    "seed-deploy-network-access", "seed-deploy-gateway", "seed-deploy-artifacts-goservice",
+                    "seed-deploy-network-access-goservice", "seed-deploy-gateway", "seed-deploy-artifacts-goservice",
                     "seed-deploy-maintenance-goservice", "seed-deploy-release");
             // Contiguous but the last three: nothing builds, publishes or pushes in the middle of
             // step two. The registry's waits for the host's join (qits-3273); qits-maintenance's
@@ -599,8 +599,8 @@ class BootstrapPlanTest {
         assertThat(ids).doesNotContain("deploy-cd", "deploy-serviceregistry");
         // qits-network-access is seed-deployed (qits-2830) and, like every seed service, deployed
         // again in the train from its release run's image — after the idp, whose client it holds.
-        assertThat(ids).containsSubsequence("seed-deploy-network-access", "host-join", "deploy-idp",
-                "deploy-network-access");
+        assertThat(ids).containsSubsequence("seed-deploy-network-access-goservice", "host-join", "deploy-idp",
+                "deploy-network-access-goservice");
         // The same for qits-gateway (qits-3284) and qits-dns (qits-3256, D6). qits-public is a
         // train deploy only: no service the boot brings up claims a path on it.
         assertThat(ids).containsSubsequence("seed-deploy-gateway", "host-join", "deploy-idp",

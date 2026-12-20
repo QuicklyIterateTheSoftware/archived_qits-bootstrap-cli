@@ -147,12 +147,11 @@ public final class BootstrapPlan {
             // qits-configuration was built beside it until its retirement (qits-1396): nothing on
             // the platform reads it any more, so nothing here builds or deploys it.
             phases.add(seed.seedImage(PlatformModel.WORKSPACES));
-            // THE NODE TUNNEL'S DOOR (qits-2830), seed-deployed directly before the edge so the
-            // host can join its own private network before anything pulls from a private name.
-            // Its reactor resolves the integration jars, qits-eventstream and qits-idp's golden
-            // masters out of the file repository; its Go stage, which builds qits-node-tunnel,
-            // fetches its modules from proxy.golang.org.
-            phases.add(seed.seedImage("network-access"));
+            // THE NODE TUNNEL'S DOOR (qits-2830, qits-4248), seed-deployed directly before the edge
+            // so the host can join its own private network before anything pulls from a private name.
+            // A pure Go build (qits-network-access-goservice): its platform libraries come from their
+            // seeded Go module sources and the rest from proxy.golang.org.
+            phases.add(seed.seedImage(PlatformModel.NETWORK_ACCESS));
             // THE TUNNEL'S NEXT HOLDER (qits-3284), seed-deployed between qits-network-access and
             // the edge. A Go build with no platform module: its production code imports none, so
             // every module comes from proxy.golang.org. Passed by while it has no release.
