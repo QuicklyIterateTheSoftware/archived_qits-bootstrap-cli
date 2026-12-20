@@ -64,7 +64,7 @@
              per repository and waits for maintenance to take in what it released. -->
         <qits.release-golden-masters.version>2026.1220.170733</qits.release-golden-masters.version>
         <qits.maintenance-golden-masters.version>2026.1220.164214</qits.maintenance-golden-masters.version>
-        <qits.deployments-golden-masters.version>2026.1220.153522</qits.deployments-golden-masters.version>
+        <qits.deployments-goservice-golden-masters.version>2026.1220.183424</qits.deployments-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1219.203635</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1219.154657</qits.artifacts-goservice-golden-masters.version>
@@ -263,8 +263,8 @@
         </dependency>
         <dependency>
             <groupId>eu.wohlben.qits</groupId>
-            <artifactId>qits-deployments-golden-masters</artifactId>
-            <version>${qits.deployments-golden-masters.version}</version>
+            <artifactId>qits-deployments-goservice-golden-masters</artifactId>
+            <version>${qits.deployments-goservice-golden-masters.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

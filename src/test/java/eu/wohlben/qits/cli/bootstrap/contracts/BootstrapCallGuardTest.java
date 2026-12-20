@@ -74,7 +74,7 @@ class BootstrapCallGuardTest {
     static final Map<String, String> DIRECT_SITES = Map.ofEntries(
             Map.entry("/q/health/ready", "excluded: a readiness probe"),
             Map.entry("/api/events/software-released",
-                    "row: qits-deployments-service softwareReleased 401"),
+                    "row: qits-deployments-goservice softwareReleased 401"),
             Map.entry("http.get(probe.what()",
                     "excluded: names-ready asks whether a public name answers over TLS at all —"
                             + " any status is an answer, so no service's API is read. Its private"

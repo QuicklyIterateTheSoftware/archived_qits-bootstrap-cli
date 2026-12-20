@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "listDeployments"
           },
           "qits-trigger": {
@@ -144,7 +144,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "putSetting"
           },
           "qits-trigger": {
@@ -200,7 +200,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "createEnvironment"
           },
           "qits-trigger": {
@@ -321,7 +321,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "listEnvironments"
           },
           "qits-trigger": {
@@ -423,7 +423,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "updateEnvironment"
           },
           "qits-trigger": {
@@ -477,7 +477,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "softwareReleased"
           },
           "qits-trigger": {
@@ -604,7 +604,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-deployments-service",
+            "app": "qits-deployments-goservice",
             "operationId": "softwareReleased"
           },
           "qits-trigger": {
@@ -652,6 +652,6 @@
     "plugins": []
   },
   "provider": {
-    "name": "qits-deployments-service"
+    "name": "qits-deployments-goservice"
   }
 }
