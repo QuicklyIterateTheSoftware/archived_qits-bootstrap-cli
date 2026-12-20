@@ -51,12 +51,12 @@ public class Docker {
     public static final String BIN = "docker";
 
     /**
-     * <b>The platform's BuildKit daemon, created here and then owned by qits-containers.</b> The
-     * bootstrap is only the first thing that needs it: it has to build the seed images before any
-     * platform exists, so it makes the container itself, at the same name, image and state volume
-     * qits-containers ensures from its first deployment on. That is why the run's last phase leaves
-     * it standing — the warm cache in {@link #BUILDKIT_STATE_VOLUME} is the platform's from then on,
-     * and a teardown here would throw away a cache the next CI build wants.
+     * <b>The platform host's BuildKit daemon, created here.</b> The bootstrap has to build the seed
+     * images before any platform exists, so it makes the container itself. The container
+     * orchestrator used to re-ensure the same name, image and state volume for the CI builds; it is
+     * retired (epic qits-3745), and every release build now runs on a target's own buildkitd. The
+     * run's last phase still leaves it standing, so a rerun's seed builds find the warm cache in
+     * {@link #BUILDKIT_STATE_VOLUME}.
      */
     public static final String BUILDKITD = "qits-buildkitd";
 
@@ -79,8 +79,9 @@ public class Docker {
 
     /**
      * What buildkitd binds. Bind-all rather than loopback: the client reaches it on 127.0.0.1
-     * either way, and 0.0.0.0 keeps the SAME container usable once qits-containers re-ensures it
-     * onto qits-net, where every consumer dials the {@code qits-buildkitd} alias instead.
+     * either way, and 0.0.0.0 kept the SAME container usable once the retired container
+     * orchestrator re-ensured it onto qits-net, where its consumers dialled the
+     * {@code qits-buildkitd} alias instead.
      */
     public static final String BUILDKIT_LISTEN = "tcp://0.0.0.0:1234";
 
@@ -253,8 +254,8 @@ public class Docker {
     }
 
     /**
-     * The docker socket's group. The deployer and the orchestrator join it rather than running as
-     * root, and they are the only two services that hold the socket at all.
+     * The docker socket's group. The seed services that hold the socket — the deployer and
+     * qits-system — join it rather than running as root.
      */
     public String socketGroupId() {
         Path socket = Path.of("/var/run/docker.sock");
@@ -963,8 +964,9 @@ public class Docker {
      * carried, spelled as docker run flags now that there is no driver to hold them.
      * <p>
      * <b>Rerun-safe like every other phase.</b> A container of this name that is already running is
-     * adopted — it may be qits-containers' own, re-ensured onto qits-net after a first bootstrap,
-     * and it answers the same address — and a stopped one is started rather than replaced, because
+     * adopted — on an older host it may be the retired container orchestrator's own, re-ensured
+     * onto qits-net, and it answers the same address — and a stopped one is started rather than
+     * replaced, because
      * its state volume is the cache.
      */
     private synchronized ProcessResult ensureBuildkitd(Consumer<String> out) {
@@ -1008,9 +1010,9 @@ public class Docker {
                     // first request. Measured on the platform's first converted release run
                     // (there against the qits-net namespace; the failure mode is the worker's, not
                     // the network's).
-                    // The default unix socket rides beside the tcp listen: qits-containers' gc
-                    // sweep prunes this cache with `docker exec buildctl`, which knows no tcp
-                    // address — measured missing on the platform builder's first live dry-run.
+                    // The default unix socket rides beside the tcp listen: a gc sweep prunes
+                    // this cache with `docker exec buildctl`, which knows no tcp address —
+                    // measured missing on the platform builder's first live dry-run.
                     .args("--addr", "unix:///run/buildkit/buildkitd.sock",
                             "--addr", BUILDKIT_LISTEN, "--oci-worker-net=host")
                     .build())), out);

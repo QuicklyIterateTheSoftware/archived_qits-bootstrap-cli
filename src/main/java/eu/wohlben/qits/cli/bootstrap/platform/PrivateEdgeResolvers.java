@@ -25,10 +25,10 @@ import java.util.regex.Pattern;
 /**
  * <b>The resolvers a container needs to reach a PRIVATE application by its public name</b>
  * (qits-2811): qits-dns's VIP on {@code qits-private} first, then the upstreams that answer
- * every other name. It is the fourth copy of one lookup, and it is a copy on purpose: there is no
+ * every other name. It is a copy of one lookup, and it is a copy on purpose: there is no
  * shared code to call. qits-system-runner-daemon's {@code PrivateEdge.lookup()} (which qits-2775
- * starts the platform host's runner successor with), qits-containers' {@code PrivateEdgeResolver}
- * and qits-deployments' {@code SwarmDeploymentDriver.resolverVip()} each restate it, and none of
+ * starts the platform host's runner successor with) and qits-deployments'
+ * {@code SwarmDeploymentDriver.resolverVip()} each restate it, and none of
  * their jars is on this classpath. Walk the same order as they do, or a container started here
  * resolves through a different resolver than its successor will.
  * <p>

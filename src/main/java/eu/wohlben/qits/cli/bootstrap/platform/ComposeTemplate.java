@@ -252,8 +252,8 @@ public final class ComposeTemplate {
                   QITS_RESOURCE_DB_PASSWORD: "${PG_PLATFORM_IDP_PASSWORD}"
                   # THE OUTBOX, beside the store above — the idp joined the event bus for qits-1977:
                   # it is a consumer of qits-eventstream now, which keeps its own Flyway lineage in a
-                  # second database, exactly the pair the deployer, the git host, the
-                  # orchestrator and qits-system already carry.
+                  # second database, exactly the pair the deployer, the git host and qits-system
+                  # already carry.
                   QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_IDP}:5432/qits_idp_eventstream
                   QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_idp_eventstream
                   QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_PLATFORM_IDP_EVENTSTREAM_PASSWORD}"
@@ -797,97 +797,18 @@ public final class ComposeTemplate {
                     condition: any
                     delay: 5s
 
-              # THE CONTAINER ORCHESTRATOR. One service holds the docker socket and every module that
-              # needs a workload asks it, instead of each one shelling `docker run` with a vocabulary
-              # of its own. A row is what says a container may exist, which is what makes a restart
-              # adopt what is already running rather than start a second copy of it.
-              #
-              # It joined the seed for qits-ci's step containers. qits-ci is retired (qits-3382) and
-              # gone from the seed (qits-4058); this service stays in it.
-              #
-              # An ENVIRONMENT service: one orchestrator per tier, holding the socket of the host that
-              # tier runs on. The container name is this tier's alias, which is what its callers dial
-              # and what the deployer searches for when it adopts this container's successor.
-              ${ENV_NAME}-qits-containers:
-                image: qits/containers:latest
-                # Unprivileged uid stays; the socket group is all it needs — the same terms the
-                # deployer holds it on, and the same spelling for the same reason: `group_add` is
-                # not a stack-file key, so the group is the container's primary one and 1001 is the
-                # image's own user. The deployed successor gets the group from the deployer, for its socket bind.
-                user: "1001:${DOCKER_GID}"
-                environment:
-                  # TWO STORES, TWO TRIPLES, the same shape the git host's block carries: the
-                  # registry of rows that says which containers may exist, and the outbox of the
-                  # eventstream library, which is a second Flyway lineage and cannot share a database.
-                  #
-                  # SPELLED HERE, AND ONLY HERE: the seed stack starts this container before any deployer
-                  # exists. Later deployments are handed the same six by qits-platform-deployments,
-                  # from `resources: postgresql:db, postgresql:eventstream:qits_containers_eventstream`
-                  # in this repository's deployments.yml — which is why the deployer's settings
-                  # carry no datasource env either.
-                  #
-                  # It REFUSES TO BOOT without them, and for this service that is the failure worth
-                  # having: the rows ARE the record of which containers may exist, so an orchestrator
-                  # that came up on a store it invented would see every running container as claimed
-                  # by no row.
-                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_CONTAINERS}:5432/qits_containers
-                  QITS_RESOURCE_DB_USERNAME: qits_containers
-                  QITS_RESOURCE_DB_PASSWORD: "${PG_CONTAINERS_PASSWORD}"
-                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_CONTAINERS}:5432/qits_containers_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_containers_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_CONTAINERS_EVENTSTREAM_PASSWORD}"
-                  # The bus the outbox drains to, at its wire alias — bare since the bus moved to the
-                  # platform plane, and stated rather than inherited from the jar's own default.
-                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
-                  # Machine auth, INBOUND ONLY, and EVERY route of this service is behind it —
-                  # reads included, which is what makes it stricter than the rest of the platform: a
-                  # row says which containers another module has running, and the owner in the path is
-                  # the caller's own identity.
-                  #
-                  # NO AUDIENCE LINE: the image validates qits-platform out of its shipped
-                  # quarkus.oidc.token.audience, the one name every minted token carries. See the
-                  # deployer's block.
-                  QITS_AUTH_MACHINE_REQUIRED: "${MACHINE_REQUIRED}"
-                  QUARKUS_OIDC_AUTH_SERVER_URL: ${IDP_DIAL}
-                  # ITS OWN IDP CLIENT, as the resource triple — see the edge's block. This service
-                  # mints no token of its own, and the pair is still its own rather than borrowed:
-                  # what it authenticates with it is the `docker pull` of every workload image, and
-                  # a refused pull has to name the service that was refused.
-                  QITS_RESOURCE_IDP_URL: ${IDP_DIAL}
-                  QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_CONTAINERS}
-                  QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_CONTAINERS}"
-                  # This service writes its own docker config.json under /tmp/qits-docker from its
-                  # QITS_RESOURCE_IDP_CLIENT_ID/_SECRET pair above at boot (qits-2266), and points
-                  # the docker CLI at it itself — a refusal still names the service that was refused.
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
-                volumes:
-                  # THE SOCKET. Starting containers is what this service is, so the mount is not a
-                  # deployment's convenience but the whole component — and it is the one this
-                  # platform means to concentrate: every module that holds it today asks this
-                  # service instead, one at a time. The store is the postgres above, so nothing it
-                  # writes outlives the container.
-                  - /var/run/docker.sock:/var/run/docker.sock
-                # Private, so on qits-private as well — see qits-idp's block above.
-                ${SEED_NETWORKS_CONTAINERS}
-                deploy:
-                  replicas: 1
-                  restart_policy:
-                    condition: any
-                    delay: 5s
-
               # THE TARGETS' OWNER, in the seed since 2026-10-23 (qits-1547) BECAUSE EVERY RUN IS A LEASE.
               # A CI run is one lease on a qits-system target since the CI step of epic qits-1481, so
               # the first release replay of a bootstrap runs on this host's target or nowhere — and
               # the target registers with this service. It is deployed again at its own place in the
               # train, from its release run's image, like every seed service.
               #
-              # The THIRD holder of the host's docker socket in this file, after the deployer and the
-              # orchestrator, on the same terms: the base system panels read the daemon (`docker
-              # info`, the swarm lists, this node's containers) and the admin console's terminals
-              # exec into it. The power stays here rather than behind an endpoint on qits-containers.
+              # The SECOND holder of the host's docker socket in this file, after the deployer, on
+              # the same terms: the base system panels read the daemon (`docker info`, the swarm
+              # lists, this node's containers) and the admin console's terminals exec into it.
               ${ENV_NAME}-qits-system:
                 image: qits/system:latest
-                # The socket group as the PRIMARY group, the orchestrator's spelling for the same
+                # The socket group as the PRIMARY group, the deployer's spelling for the same
                 # reason: `group_add` is not a stack-file key. The successor gets --group-add.
                 user: "1001:${DOCKER_GID}"
                 environment:
@@ -912,8 +833,8 @@ public final class ComposeTemplate {
                   QITS_RESOURCE_IDP_CLIENT_ID: ${ALIAS_SYSTEM}
                   QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_SYSTEM}"
                   # This service writes its own docker config.json under /tmp/qits-docker from its
-                  # QITS_RESOURCE_IDP_CLIENT_ID/_SECRET pair above at boot (qits-2266), the
-                  # orchestrator's reason.
+                  # QITS_RESOURCE_IDP_CLIENT_ID/_SECRET pair above at boot (qits-2266), so a
+                  # refused pull names the service that was refused.
                   QITS_SYSTEM_GLANCES_IMAGE_VERSION: 4.5.6-full
                   # QITS_DOMAIN (the SEED_DOMAIN fragment) is what the targets module composes every
                   # public address a target is told from — system.qits.<domain>, registry.qits.<domain>
@@ -933,8 +854,8 @@ public final class ComposeTemplate {
               # qits-workspaces-goservice since qits-3354. It starts every workspace under a
               # WORKSPACE lease on a qits-system target, from qits/workspace at the version it pins in
               # Go — which phase 1 built too, and tagged under the public registry name, so the
-              # localhost target finds it without a pull. It holds no docker socket and calls no
-              # qits-containers: every placement is a qits-system lease.
+              # localhost target finds it without a pull. It holds no docker socket: every placement
+              # is a qits-system lease.
               ${ALIAS_WORKSPACES_GOSERVICE}:
                 image: qits/workspaces-goservice:latest
                 environment:

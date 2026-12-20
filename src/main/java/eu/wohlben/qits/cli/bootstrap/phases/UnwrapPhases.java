@@ -58,8 +58,8 @@ import java.util.function.Supplier;
  * <b>{@code --with-data-volumes} is the middle answer, and it exists for the re-bootstrap.</b>
  * Moving a service onto another database starts that service's data, and only that, from nothing,
  * so the data volumes go. There is no config volume to keep any more: {@code qits-deployments-config},
- * {@code qits-containers-config} and {@code qits-system-config} held only the seed pullers' docker
- * {@code config.json}, and each of those three services now writes its own under
+ * {@code qits-system-config} and the retired container orchestrator's held only the seed pullers'
+ * docker {@code config.json}, and each of those services wrote its own under
  * {@code /tmp/qits-docker} from its {@code QITS_RESOURCE_IDP_CLIENT_ID}/{@code _SECRET} pair at boot
  * (qits-2266) — so a leftover one on an old host holds nothing and is ordinary removable platform
  * state, taken by {@code --with-data-volumes} like any other data volume and by {@code --with-volumes}

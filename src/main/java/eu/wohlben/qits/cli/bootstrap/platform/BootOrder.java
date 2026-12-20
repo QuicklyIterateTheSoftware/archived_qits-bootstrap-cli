@@ -67,10 +67,9 @@ import java.util.stream.Collectors;
  *       jars. A boot that did not know it cloned nothing, published nothing, and the two daemon
  *       release replays died resolving a coordinate the fresh store had never seen.
  *   <li><b>qits-containers-javalib</b> (2026-10-04, qits-796) publishes
- *       {@code qits-containers-driver}, which qits-containers-service depends on; it has no
- *       dependency of its own on this platform. {@code qits-containers-core} stays an internal
- *       module of the service's reactor with no consumer, and therefore no seed publish of its own —
- *       see {@link PlatformModel#mavenModule}.
+ *       {@code qits-containers-driver}, the docker driver qits-runner-javalib,
+ *       qits-system-runner-daemon, qits-deployments-service and this CLI embed; it has no
+ *       dependency of its own on this platform.
  *   <li><b>qits-runner-javalib</b> (2026-10-23, qits-1547): qits-system and its runner compile
  *       against qits-runner-protocol and qits-runner-toolkit, and nothing on a cold platform
  *       publishes them — so the boot clones it, and {@code SeedPhases.runnerSeed} builds the
@@ -116,7 +115,7 @@ import java.util.stream.Collectors;
  *       other replays nothing among the replays depends on go where the name tie-break puts them;
  *       every replay precedes every deploy, which is the one order their consumers need —
  *       qits-maintenance-service's build in the train resolves qits-bootstrap-graph,
- *       qits-containers-service resolves qits-containers-driver, qits-system's resolves
+ *       qits-deployments-service resolves qits-containers-driver, qits-system's resolves
  *       qits-system-runner-protocol, all from the registry the replays fill.
  * </ul>
  * <b>Phase 1 builds the workspace-side images too since qits-889</b>, at the versions the

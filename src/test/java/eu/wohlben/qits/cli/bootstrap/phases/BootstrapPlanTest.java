@@ -479,7 +479,7 @@ class BootstrapPlanTest {
             assertThat(seedDeploys).containsExactly("seed-deploy-idp", "seed-deploy-certificates-goservice",
                     "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
                     "seed-deploy-dns", "seed-deploy-githost-goservice",
-                    "seed-deploy-containers", "seed-deploy-system",
+                    "seed-deploy-system",
                     "seed-deploy-network-access-goservice", "seed-deploy-gateway", "seed-deploy-artifacts-goservice",
                     "seed-deploy-maintenance-goservice", "seed-deploy-release");
             // Contiguous but the last three: nothing builds, publishes or pushes in the middle of
@@ -521,7 +521,7 @@ class BootstrapPlanTest {
                 "seed-image-artifacts-goservice", "seed-image-githost-goservice", "seed-image-oci-postgresql",
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
                 "seed-image-deployments", "seed-image-idp",
-                "seed-image-containers", "seed-image-projects-goservice",
+                "seed-image-projects-goservice",
                 "seed-qits-workspace-daemon-protocol", "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
                 "step-image-ci-slot", "seed-toolchain", "musl-builder", "system-runner-image");
         // The system image consumes the jars maven-seed builds, and the store holds them by then,
@@ -846,8 +846,8 @@ class BootstrapPlanTest {
 
     /**
      * <b>The reclaim is the run's last act, and it is in every plan.</b> The builder is
-     * bootstrap-time only — after this run every build goes through qits-containers to the host's
-     * default builder — so what it leaves is a container and a multi-gigabyte state volume that
+     * bootstrap-time only — after this run every build runs on a target's own builder — so what it
+     * leaves is a container and a multi-gigabyte state volume that
      * nothing will ask for again.
      * <p>
      * It is last for two reasons: nothing above it may build after it, and the summary phase only

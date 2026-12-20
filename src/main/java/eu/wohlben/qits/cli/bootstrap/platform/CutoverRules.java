@@ -11,7 +11,7 @@ import java.util.Set;
  * the deploys over these plus the RUNTIME edges the declarations derive, and nothing else.
  * <p>
  * <b>A rule says only "before", never "immediately before".</b> Every adjacency the javadoc claims
- * — the edge second to last, the containers-ci pair, the byte plane's three side by side — is
+ * — the edge second to last, the byte plane's three side by side — is
  * dropped on purpose: a topological sort guarantees order, and an adjacency that matters would be
  * a constraint on what may sit between, which nothing here says. <b>"Observability first" is
  * dropped too</b>: quieting OTLP warnings early is a preference, not a cutover hazard.
@@ -52,13 +52,12 @@ import java.util.Set;
  *       qits-configuration rendered its {@code QITS_DOCS_ARTIFACTS_URL} from the target's recorded
  *       plane and refused the deployment before qits-artifacts had one (the wohlben.eu bootstrap of
  *       2026-09-10). That store is retired, so the order is now the general rule — an application
- *       that addresses another deploys after it. After qits-githost, and before qits-containers.
- *   <li><b>qits-containers before qits-ci</b> was forced while qits-ci ran its steps through it.
- *       qits-ci is retired, and the rule went with it (qits-4058).
+ *       that addresses another deploys after it. After qits-githost.
  *   <li><b>qits-orchestrator after every service it calls.</b> It runs technical processes —
  *       multi-step jobs that only send requests to peers — so it is a caller and nothing calls it.
- *       Its first process is the unified deletion run, which drives qits-artifacts,
- *       qits-containers and the deployer (and drove qits-ci until it retired). Not a startup dependency: it holds a scheduler,
+ *       Its first process is the unified deletion run, which drives qits-artifacts and the
+ *       deployer (and drove qits-ci until it retired); its host-cleanup steps ask every target
+ *       through qits-system (qits-4263). Not a startup dependency: it holds a scheduler,
  *       so a cutover that lands while a peer is mid-cutover is a run whose steps fail against a
  *       service that is being replaced.
  *   <li><b>qits-maintenance after the five it reads</b> — the catalog from qits-projects, the
@@ -67,7 +66,7 @@ import java.util.Set;
  *       not in the seed: nothing calls it, so nothing waits on it.
  *   <li><b>qits-system last of the platform's applications.</b> It calls no peer at all — its
  *       panels read the host's docker daemon — so nothing constrains it from above; it goes after
- *       containers, orchestrator and maintenance because its own cutover DROPS every open
+ *       orchestrator and maintenance because its own cutover DROPS every open
  *       terminal, and put earlier the successor would take the sessions of an operator watching
  *       the rest of the train go by.
  *   <li><b>qits-configuration was fourth, and is gone</b> (qits-765, qits-1396): the deployer
@@ -101,14 +100,10 @@ public final class CutoverRules {
                     "It goes after qits-githost rather than between the byte plane's three"),
             new Rule(PlatformModel.ARTIFACTS, "docs",
                     "qits-docs comes AFTER qits-artifacts, because it reads from it."),
-            new Rule("docs", "containers",
-                    "After qits-githost, and before qits-containers."),
             orchestrator(PlatformModel.ARTIFACTS),
-            orchestrator("containers"),
             maintenance(PlatformModel.PROJECTS),
             maintenance(PlatformModel.ARTIFACTS),
             maintenance(PlatformModel.GITHOST),
-            system("containers"),
             system(PlatformModel.ORCHESTRATOR),
             system(PlatformModel.MAINTENANCE));
 
@@ -118,8 +113,8 @@ public final class CutoverRules {
     private static Rule orchestrator(String before) {
         return new Rule(before, PlatformModel.ORCHESTRATOR,
                 "Its first process is the platform's unified deletion run, which drives"
-                        + " qits-artifacts, qits-containers and the deployer, and each of"
-                        + " those three is above it here. [...] it holds a scheduler, so a cutover"
+                        + " qits-artifacts and the deployer, and each of"
+                        + " those is above it here. [...] it holds a scheduler, so a cutover"
                         + " that lands while a peer is mid-cutover is a run whose steps fail against"
                         + " a service that is being replaced.");
     }

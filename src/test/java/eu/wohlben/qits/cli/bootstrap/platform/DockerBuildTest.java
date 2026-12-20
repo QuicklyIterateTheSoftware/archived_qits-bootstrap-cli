@@ -99,8 +99,9 @@ class DockerBuildTest {
 
     /**
      * <b>Rerun-safe, and the second run is the interesting one.</b> After a first bootstrap the
-     * container is qits-containers', re-ensured onto qits-net under the same name — it answers the
-     * same address, and replacing it would throw the platform's warm cache away.
+     * container is still standing (on an older host, re-ensured onto qits-net by the retired
+     * container orchestrator under the same name) — it answers the same address, and replacing it
+     * would throw the warm cache away.
      */
     @Test
     void aRunningBuildkitdIsAdoptedAndNothingIsCreated() {

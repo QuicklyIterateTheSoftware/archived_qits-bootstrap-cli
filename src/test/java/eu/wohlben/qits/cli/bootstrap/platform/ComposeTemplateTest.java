@@ -50,8 +50,6 @@ class ComposeTemplateTest {
         values.put("PG_PROJECTS_PASSWORD", "7777888899990000");
         values.put("PG_EPICS_PASSWORD", "3333444455556666");
         values.put("PG_PROJECTS_EVENTSTREAM_PASSWORD", "abcdabcdabcdabcd");
-        values.put("PG_CONTAINERS_PASSWORD", "def0def0def0def0");
-        values.put("PG_CONTAINERS_EVENTSTREAM_PASSWORD", "0f0f0f0f0f0f0f0f");
         values.put("PG_CERTIFICATES_PASSWORD", "c4c4c4c4c4c4c4c4");
         values.put("PG_CERTIFICATES_EVENTSTREAM_PASSWORD", "4c4c4c4c4c4c4c4c");
         values.put("PG_SYSTEM_PASSWORD", "5a5a5a5a5a5a5a5a");
@@ -200,9 +198,7 @@ class ComposeTemplateTest {
                 .doesNotContain("${PG_GITHOST_EVENTSTREAM_PASSWORD}")
                 .doesNotContain("${PG_PROJECTS_PASSWORD}")
                 .doesNotContain("${PG_EPICS_PASSWORD}")
-                .doesNotContain("${PG_PROJECTS_EVENTSTREAM_PASSWORD}")
-                .doesNotContain("${PG_CONTAINERS_PASSWORD}")
-                .doesNotContain("${PG_CONTAINERS_EVENTSTREAM_PASSWORD}");
+                .doesNotContain("${PG_PROJECTS_EVENTSTREAM_PASSWORD}");
         assertThat(compose).doesNotContain("${REGISTRY_PORT}").doesNotContain("${MIRROR_PORT}")
                 .doesNotContain("${GIT_HOST_PORT}");
         // The domain fragments are filled: a leftover placeholder would reach the file as literal
@@ -250,7 +246,6 @@ class ComposeTemplateTest {
         Map<String, String> byService = new LinkedHashMap<>();
         // The Go qits-projects since qits-3398, under its own application.
         byService.put(ENV + "-qits-projects-goservice", ENV + "-qits-projects-goservice");
-        byService.put(ENV + "-qits-containers", ENV + "-qits-containers");
         byService.put(ENV + "-qits-deployments", ENV + "-qits-deployments");
         // qits-certificates-goservice joined the seed stack with qits-3708 (replacing Java qits-certificates).
         byService.put(ENV + "-qits-certificates-goservice", ENV + "-qits-certificates-goservice");
@@ -817,8 +812,8 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>THE TWO PULLERS HOLD A CREDENTIAL, and each holds its OWN.</b> The deployer and the
-     * container orchestrator both shell {@code docker pull}, and since the flip a pull is
+     * <b>THE PULLERS HOLD A CREDENTIAL, and each holds its OWN.</b> The deployer and qits-system
+     * both shell {@code docker pull}, and since the flip a pull is
      * authenticated with a client id and a secret out of a config.json. A borrowed identity would
      * make a refused pull unattributable, so each is handed its own — as the resource triple, on
      * its own seed block, and nowhere in the deployer's settings: the deployer injects the same
@@ -831,9 +826,9 @@ class ComposeTemplateTest {
         assertThat(serviceBlock(compose, ENV + "-qits-deployments"))
                 .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-deployments")
                 .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-" + ENV + "-qits-deployments\"");
-        assertThat(serviceBlock(compose, ENV + "-qits-containers"))
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-containers")
-                .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-prod-qits-containers\"");
+        assertThat(serviceBlock(compose, ENV + "-qits-system"))
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-system")
+                .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-prod-qits-system\"");
     }
 
     /**
@@ -910,8 +905,8 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>NEITHER PULLER IS GIVEN A DOCKER CONFIG VOLUME ANY MORE</b> (qits-2266). Each of the
-     * three pullers — the deployer, the orchestrator, qits-system — writes its own
+     * <b>NO PULLER IS GIVEN A DOCKER CONFIG VOLUME ANY MORE</b> (qits-2266). Each of the
+     * pullers — the deployer and qits-system — writes its own
      * {@code config.json} under {@code /tmp/qits-docker} at boot, from the
      * {@code QITS_RESOURCE_IDP_CLIENT_ID}/{@code _SECRET} pair the seed stack already hands it, so
      * there is no {@code DOCKER_CONFIG} line, no {@code qits-*-config} mount and no such volume
@@ -921,18 +916,15 @@ class ComposeTemplateTest {
     void noPullerIsGivenADockerConfigVolume() {
         String compose = ComposeTemplate.compose(tokens());
         String deployer = serviceBlock(compose, ENV + "-qits-deployments");
-        String containers = serviceBlock(compose, ENV + "-qits-containers");
         String system = serviceBlock(compose, ENV + "-qits-system");
 
         assertThat(deployer).doesNotContain("DOCKER_CONFIG")
                 .doesNotContain("qits-deployments-config");
-        // The socket stays: it is the whole component.
-        assertThat(containers).doesNotContain("DOCKER_CONFIG")
-                .doesNotContain("qits-containers-config")
-                .contains("- /var/run/docker.sock:/var/run/docker.sock");
+        // The socket stays.
         assertThat(system).doesNotContain("DOCKER_CONFIG")
-                .doesNotContain("qits-system-config");
-        // No volume declaration for any of the three, anywhere in the file.
+                .doesNotContain("qits-system-config")
+                .contains("- /var/run/docker.sock:/var/run/docker.sock");
+        // No volume declaration for any of them, anywhere in the file.
         assertThat(compose).doesNotContain("qits-deployments-config:")
                 .doesNotContain("qits-containers-config:")
                 .doesNotContain("qits-system-config:")
@@ -1057,46 +1049,19 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>The container orchestrator is a seed service, and the SOCKET is what it is.</b> It joined
-     * the seed for qits-ci's step containers, and stays in it after qits-ci left (qits-4058).
-     * <p>
-     * The seed holds the socket here; the deployed successor holds it through the socket bind its
-     * own deployments.yml declares, the deployer adding the socket's group itself.
+     * <b>The container orchestrator is no seed service any more</b> (qits-4264): nothing calls it,
+     * so the stack neither starts it nor provisions its stores or its client.
      */
     @Test
-    void theOrchestratorIsInTheSeedWithItsTwoStoresAndKeepsTheSocketAcrossACutover() {
+    void theRetiredContainerOrchestratorHasNoBlockInTheSeed() {
         String compose = ComposeTemplate.compose(tokens());
-        String block = serviceBlock(compose, ENV + "-qits-containers");
 
-        assertThat(compose).contains("image: qits/containers:latest");
-        // Two stores, two Flyway lineages: the registry of rows, and the eventstream outbox. Both
-        // names are the deployer's own derivation, so the rows it registers later are these.
-        assertThat(block).contains("QITS_RESOURCE_DB_URL: "
-                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_containers")
-                .contains("QITS_RESOURCE_DB_USERNAME: qits_containers")
-                .contains("QITS_RESOURCE_DB_PASSWORD: \"def0def0def0def0\"")
-                .contains("QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://"
-                        + "prod-qits-oci-postgresql-private:5432/qits_containers_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_containers_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"0f0f0f0f0f0f0f0f\"");
-        assertThat(block).contains("QITS_EVENTS_URL: http://prod-qits-events-goservice:8080");
-        // Every route of this service is guarded, and the gate is what the seed states: the
-        // audience is qits-platform, the one name every minted token carries, which no file has
-        // to say. No oidc-client either — it validates and mints nothing — but it HOLDS a
-        // credential, because its `docker pull` of every workload image presents one.
-        assertThat(block).contains("QITS_AUTH_MACHINE_REQUIRED: \"true\"")
-                .contains("QUARKUS_OIDC_AUTH_SERVER_URL: http://prod-qits-idp:8080/idp")
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-containers")
-                .doesNotContain("QUARKUS_OIDC_CLIENT_");
-        // The socket and the group, in the seed — the group as the PRIMARY one, because
-        // group_add is a key a stack file refuses. No data volume: the store is the postgres
-        // beside it and nothing it writes outlives the container.
-        assertThat(block).contains("user: \"1001:988\"")
-                .contains("- /var/run/docker.sock:/var/run/docker.sock");
-        assertThat(compose).doesNotContain("qits-containers-data:");
-        // No gateway route, and there must not be one: every caller is a machine on qits-net, and a
-        // route would put a socket-holding orchestrator behind the platform's public door.
-        assertThat(compose).doesNotContain("QITS_GATEWAY_PROXY_HOSTS_CONTAINERS");
+        assertThat(compose).doesNotContain("-qits-containers:")
+                .doesNotContain("qits/containers:latest")
+                .doesNotContain("qits_containers")
+                .doesNotContain("CONTAINERS_PASSWORD")
+                .doesNotContain("ALIAS_CONTAINERS")
+                .doesNotContain("IDP_CLIENT_SECRET_CONTAINERS");
     }
 
     /**
@@ -1479,7 +1444,7 @@ class ComposeTemplateTest {
     /**
      * <b>The workspaces seed service is the Go one</b> (qits-3354): its image, its own two
      * databases on the private server, its volume, and every peer at its wire alias, because the
-     * names it derives from the domain are the private edge's. No socket, no qits-containers: every
+     * names it derives from the domain are the private edge's. No socket: every
      * workspace is a qits-system lease. The Java service has no block.
      */
     @Test

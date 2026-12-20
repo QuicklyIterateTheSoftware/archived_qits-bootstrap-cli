@@ -72,9 +72,9 @@ public final class PinnedVersions {
      * <p>
      * Several properties share a producer, and that is the reactor's doing rather than an
      * accident: {@code qits-integrations-quarkus} publishes six jars a consumer pins one at a time,
-     * and {@code qits-registries} carries the blob store as a module since 2026-08-30. Two
-     * properties name a repository that is a SERVICE and publishes library modules — the
-     * orchestrator's client pair. {@link PlatformModel#mavenModule}
+     * and {@code qits-registries} carries the blob store as a module since 2026-08-30. A property
+     * may name a repository that is a SERVICE or a daemon and publishes library modules — the
+     * daemon's protocol jar. {@link PlatformModel#mavenModule}
      * says which modules, and this reader uses that answer to decide which of a tag's own pins are
      * really needed.
      * <p>
@@ -103,8 +103,6 @@ public final class PinnedVersions {
             // four jars (qits-1547). Its own pins — qits-containers-driver above all — are what
             // this entry brings into the closure; SeedPhases.runnerSeed builds the versions.
             Map.entry("runner", "runner"),
-            Map.entry("containers-client", "containers"),
-            Map.entry("containers-core", "containers"),
             // qits-system pins the target's runner the same way (qits-1535).
             Map.entry("system-runner-protocol", "system-runner-daemon"),
             Map.entry("userflows", "userflows"),

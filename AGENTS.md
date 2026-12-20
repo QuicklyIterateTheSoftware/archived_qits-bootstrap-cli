@@ -127,12 +127,10 @@ forced. Add to that list rather than deviating quietly.
   idp per workstation, and the closing report prints the one-liner that asks for one. Neither the
   seed nor a deployed service of the byte plane publishes a port, so there is no registry or mirror
   port knob: a seed build reaches nothing of the platform over the network at all.
-  **One service is dialled at its own alias rather than through the edge**, and it is not an
-  inconsistency to tidy away — it is deliberately off the gateway's route table.
-  `<env>-qits-containers:8080/containers` is the container orchestrator's, and it must stay unrouted:
-  every caller is a machine on qits-net, every route of the service is behind the machine gate, and a
-  gateway entry would put a socket-holding service behind the platform's public door. This CLI only
-  polls its health — it starts no workload through it.
+  The container orchestrator (qits-containers-service) was the one service dialled at its own
+  alias, off the gateway's route table; it is retired (epic qits-3745) and this CLI neither seeds,
+  probes nor deploys it (qits-4264). `PlatformModel.RETIRED_REPOS` skips its submodule like an
+  archived one until the wrapper drops it (qits-4265).
 - **Every network this program creates is an ATTACHABLE OVERLAY, and preflight makes the daemon a
   swarm manager.** A swarm service cannot attach a local bridge — measured — and an attachable
   overlay carries plain `docker run` containers just as well: the ci steps, the workspace and agent
@@ -165,8 +163,8 @@ forced. Add to that list rather than deviating quietly.
   halt before an allocation fails. **containerd's omit is the load-bearing one**: every container's
   shim lives in its cgroup, so oomd killing it stops every container at once. oomd ignores
   `oom_score_adj` and `ManagedOOMPreference` cannot be set durably on a docker scope, so the later
-  refinement is qits-containers putting every spawned workload under one `--cgroup-parent` slice and
-  that slice carrying the pressure rule. It applies through the SAME privileged `nsenter` helper the
+  refinement is putting every spawned workload under one `--cgroup-parent` slice and that slice
+  carrying the pressure rule. It applies through the SAME privileged `nsenter` helper the
   ipv6 rule uses, and unlike that rule it **warns rather than stops**: the platform comes up without
   an early killer, so a host with no systemd is skipped and a gap is named with the commands in the
   closing report. Everything it writes is written only where it differs, any existing swap is left
@@ -182,15 +180,16 @@ forced. Add to that list rather than deviating quietly.
   different value is named and never edited. `net.core.default_qdisc` is left alone — BBR paces in TCP since 4.13.
   Same helper as `host-oom`, same rule: it **warns rather than stops**, and the closing report
   prints the commands. `QITS_HOST_BBR=0` turns it off.
-- **Every image this run builds goes through `qits-buildkitd`, and the run does not own it.** The
+- **Every image this run builds goes through `qits-buildkitd`.** The
   first build ensures the container — `moby/buildkit:v0.33.0`, `--privileged`, host network,
   `--restart unless-stopped`, `--oom-score-adj 500`, the 9 GB / 4 cpu bounds the old buildx
   driver-opts carried, and the named volume `qits-buildkitd-state` — and the teardown phase leaves
-  it standing, because from its first deployment on it is **qits-containers'** container at the
-  same name, image and cache volume. The bootstrap only makes it first: it has to build the seed
-  images before there is a platform to make it. Host network is how the client dials the daemon on
+  it standing, so a rerun's seed builds find the warm cache. The container orchestrator used to
+  re-ensure the same name, image and cache volume for the CI builds; it is retired (epic
+  qits-3745), every release build now runs on a target's own buildkitd, and nothing re-ensures
+  this one any more. Host network is how the client dials the daemon on
   the loopback and how a build's `RUN` reaches the internet (upstream bases, Maven Central) — and it
-  binds `0.0.0.0:1234` so the same container keeps working once qits-containers moves it onto
+  binds `0.0.0.0:1234`, which kept the same container usable when the orchestrator moved it onto
   `qits-net`. Three things follow and none of them may be quietly undone: the host has no
   `buildctl`, so the client is `docker run --rm --entrypoint buildctl` of the SAME image (a
   `HostRunSpec` like every other run; only buildctl's own arguments after the image are this
@@ -394,8 +393,8 @@ forced. Add to that list rather than deviating quietly.
   given. The seed deployer itself reads none: it is started from the stack
   file, which therefore spells its own `QITS_PLATFORM_DEPLOYMENTS_*` env, and its successor reads
   its own rows at the self-update last of the train. A PUT is an upsert, so a rerun writes the same
-  rows again. The seed pullers no longer get a config volume at all: the deployer, the
-  orchestrator and qits-system each write their own `config.json` under `/tmp/qits-docker` from
+  rows again. The seed pullers no longer get a config volume at all: the deployer and
+  qits-system each write their own `config.json` under `/tmp/qits-docker` from
   their `QITS_RESOURCE_IDP_CLIENT_ID`/`_SECRET` pair at boot (qits-2266).
 - **A DEPLOYMENT IS A RELEASE, and there is no ref that deploys.** qits-release builds a release
   request, tags it, publishes `qits/<app>:<version>` and announces `SoftwareRelease`;
@@ -523,19 +522,18 @@ forced. Add to that list rather than deviating quietly.
   `CutoverRules` — the one place a cutover reason no declaration carries is written down. A new
   repository joins by being a submodule with honest declarations; a new deploy-order reason is a
   `CutoverRules` entry quoting it, never a position. `order --wrapper` prints the derivation.
-- **The host's docker socket is granted to THREE services, and every grant is a socket bind
-  somebody wrote on purpose.** qits-containers starts every workload on the host, qits-deployments
-  is a deployer, and qits-platform-system owns the admin console's terminals. A fourth is a
-  decision, not a mount: it needs `binds: /var/run/docker.sock:/var/run/docker.sock` in that
-  repository's own `deployments.yml` — the deployer adds the socket's group itself, which is what
-  makes the socket usable by a container running as uid 1001 — plus a comment saying why the
-  power belongs there rather than behind an endpoint on one of the three. The seed stack grants
-  the same three by hand (`user: "1001:<gid>"`). A socket holder that also PULLS needs a `config.json` of its
-  own, and each of the three writes it itself now (qits-2266): at boot, under `/tmp/qits-docker`,
+- **The seed stack grants the host's docker socket to TWO services, and every grant is a socket
+  bind somebody wrote on purpose.** qits-deployments is a deployer, and qits-system owns the admin
+  console's terminals. (The container orchestrator was a third until it retired, qits-4264.)
+  Another is a decision, not a mount: it needs `binds: /var/run/docker.sock:/var/run/docker.sock`
+  in that repository's own `deployments.yml` — the deployer adds the socket's group itself, which
+  is what makes the socket usable by a container running as uid 1001 — plus a comment saying why
+  the power belongs there rather than behind an endpoint on one of the two. The seed stack grants
+  the two by hand (`user: "1001:<gid>"`). A socket holder that also PULLS needs a `config.json` of its
+  own, and each writes it itself now (qits-2266): at boot, under `/tmp/qits-docker`,
   from the `QITS_RESOURCE_IDP_CLIENT_ID`/`_SECRET` pair the seed stack already hands it, naming
-  the hosts that holder pulls from (the registry vhost for the first two, the registry AND the
-  mirror for qits-platform-system, whose glances image is the mirror's). The bootstrap no longer
-  writes any of the three — `SeedPhases.dockerConfig` and the `docker-configs` phase are gone.
+  the hosts that holder pulls from. The bootstrap no longer
+  writes any of them — `SeedPhases.dockerConfig` and the `docker-configs` phase are gone.
 - **This host's TARGET holds the socket as a CONTAINER, and never as a deployment.** Every CI run
   is a lease on a qits-system target since qits-1547 (and every workspace one since qits-1535), so
   `target-localhost` declares target `localhost` at `POST /system/api/targets` (reservations:

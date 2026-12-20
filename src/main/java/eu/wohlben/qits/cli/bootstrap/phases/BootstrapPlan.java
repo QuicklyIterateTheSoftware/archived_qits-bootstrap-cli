@@ -114,10 +114,6 @@ public final class BootstrapPlan {
             // qits-arch-rules, qits-auth-core, qits-http-core and qits-telemetry-core out of the
             // file repository, nothing more.
             phases.add(seed.seedImage(PlatformModel.CERTIFICATES));
-            // The orchestrator's own image. Its reactor resolves four qits jars out of the file
-            // repository. It has no client bundle to place: the service serves machines and there
-            // is no SPA to stand in for.
-            phases.add(seed.seedImage("containers"));
             // THE PROJECTS' OWNER, the Go service since qits-3398: a Go build, like the git
             // host's. Its platform libraries come from their release trees, its golden-masters
             // modules from the providers' golden-masters/, the rest from proxy.golang.org. It

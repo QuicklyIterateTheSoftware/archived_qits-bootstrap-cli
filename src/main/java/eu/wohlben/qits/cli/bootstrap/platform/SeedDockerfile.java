@@ -176,7 +176,7 @@ public final class SeedDockerfile {
      * Every {@code RUN} that names the hosted Maven gets {@link #SEED_M2_MOUNT} and has that url
      * replaced by {@link #LOCAL_REPOSITORY_URL} and the Central cache's by
      * {@link #UPSTREAM_CENTRAL_URL}. The values are replaced where they stand, so the
-     * {@code export} form, the inline {@code VAR=value ./mvnw} form (qits-edge, qits-containers)
+     * {@code export} form, the inline {@code VAR=value ./mvnw} form
      * and a literal {@code -Dqits.maven.repository.url=} come out alike. The secret mounts stay:
      * a seed build passes no secret, and the {@code || true} each Dockerfile carries reads that as
      * an empty credential the file repository never asks for.

@@ -165,11 +165,6 @@ public final class PlatformModel {
      * why it starts before the first one. qits-githost is the git host, and the first push of the
      * boot is a push to it: nothing can be built from a repository nothing hosts.
      * <p>
-     * <b>qits-containers joined on 2026-08-11.</b> It is the platform's container orchestrator: one
-     * service holds the docker socket and every module that needs a workload asks it, instead of
-     * each one shelling {@code docker run} with a vocabulary of its own. It joined for qits-ci's
-     * step containers; qits-ci is retired (qits-3382) and left the seed (qits-4058).
-     * <p>
      * <b>qits-projects joined on 2026-08-21, and it is in the seed because a repository has a
      * NAME.</b> It owns the projects, and {@code /git/<projectId>/<repoName>} — the one clone url
      * there is — names one of them; the registry the url resolves through is the git host's since
@@ -248,7 +243,7 @@ public final class PlatformModel {
      */
     public static final List<String> CORE = List.of(
             ARTIFACTS, GITHOST, PROJECTS,
-            "containers", "deployments", "idp", CERTIFICATES, EVENTS, "system",
+            "deployments", "idp", CERTIFICATES, EVENTS, "system",
             WORKSPACES, NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE,
             "oci-postgresql");
 
@@ -369,7 +364,7 @@ public final class PlatformModel {
      */
     public static final List<String> SEED_DEPLOYED = List.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns",
-            GITHOST, "containers", "system", NETWORK_ACCESS, "gateway", MAINTENANCE, RELEASE,
+            GITHOST, "system", NETWORK_ACCESS, "gateway", MAINTENANCE, RELEASE,
             ARTIFACTS);
 
     /**
@@ -476,22 +471,57 @@ public final class PlatformModel {
     }
 
     /**
+     * <b>Repositories the wrapper still declares that the boot no longer brings up</b> (qits-4264).
+     * They are skipped exactly like an {@link #ARCHIVED_PREFIX archived} entry: never cloned,
+     * hosted, replayed or deployed.
+     * <p>
+     * qits-containers-service is retired with epic qits-3745. Nothing on the platform calls it any
+     * more: qits-orchestrator's gc asks every target through qits-system (qits-4263), and this
+     * program neither seeds nor probes it. The wrapper drops its submodule when the service is
+     * decommissioned (qits-4265); until then a boot of that wrapper would otherwise derive it as a
+     * deploy of the train. Remove the entry once the wrapper no longer declares it.
+     * qits-containers-javalib, the docker driver this program embeds, is not retired.
+     */
+    public static final java.util.Set<String> RETIRED_REPOS = java.util.Set.of("qits-containers-service");
+
+    /**
+     * Whether a repository name (or the last segment of a submodule path) is in
+     * {@link #RETIRED_REPOS} (qits-4264).
+     */
+    public static boolean isRetiredRepository(String name) {
+        if (name == null) {
+            return false;
+        }
+        String trimmed = name;
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        int slash = trimmed.lastIndexOf('/');
+        return RETIRED_REPOS.contains(slash < 0 ? trimmed : trimmed.substring(slash + 1));
+    }
+
+    /**
      * Whether a wrapper submodule declaration names an archived repository — by its resolved
-     * repository name, its section name, or its path's last segment (qits-3743).
+     * repository name, its section name, or its path's last segment (qits-3743) — or a
+     * {@link #RETIRED_REPOS retired} one (qits-4264).
      */
     public static boolean isArchivedSubmodule(String entryName, String path, String repositoryName) {
         return isArchivedRepository(repositoryName)
                 || isArchivedRepository(entryName)
-                || isArchivedRepository(path);
+                || isArchivedRepository(path)
+                || isRetiredRepository(repositoryName)
+                || isRetiredRepository(entryName)
+                || isRetiredRepository(path);
     }
 
     /**
      * Whether a wrapper submodule repository is excluded from the bootstrap's hosted build list:
-     * {@link #READ_ONLY_REPOS} (read, never hosted) or {@link #isArchivedRepository archived}
-     * (defense-in-depth, qits-3743).
+     * {@link #READ_ONLY_REPOS} (read, never hosted), {@link #isArchivedRepository archived}
+     * (defense-in-depth, qits-3743) or {@link #RETIRED_REPOS retired} (qits-4264).
      */
     public static boolean isExcludedFromBuild(String repositoryName) {
-        if (repositoryName == null || isArchivedRepository(repositoryName)) {
+        if (repositoryName == null || isArchivedRepository(repositoryName)
+                || isRetiredRepository(repositoryName)) {
             return true;
         }
         for (String readOnly : READ_ONLY_REPOS) {
@@ -609,20 +639,7 @@ public final class PlatformModel {
      * bytes nobody asked for. qits-githost was the first entry, for its {@code githost-events}
      * vocabulary, until qits-3182: no consumer pins that module any more, so the seed skips it.
      * <p>
-     * <b>qits-containers publishes one module since qits-796.</b> Its consumers depend on
-     * {@code qits-containers-client} — the wire records and the HttpClient behind them — which is
-     * what the seed publishes; its {@code service} module is the deployable, a native image nobody
-     * resolves, and the seed leaves it to its own image build, which saves a native compile inside a
-     * maven container and keeps a jar only one image loads out of the registry.
-     * {@code qits-containers-core} USED TO be a second published module, but qits-containers-service
-     * stopped publishing it on 2026-10-04: it is an internal module of that reactor now — the
-     * container registry, the entities and the Flyway migrations behind {@code qits-containers-client}
-     * — with no consumer of its own, so publishing it bought nothing and cost a jar in the registry
-     * nobody resolved. {@code qits-containers-driver} is the library that replaced the gap a consumer
-     * had: a repository of its own ({@code qits-containers-javalib}), seeded and replayed on
-     * qits-eventstream's terms rather than published by this method — see {@link BootOrder}.
-     * <p>
-     * <b>The daemons are the same shape again, with the wire contract as the module.</b>
+     * <b>The daemons are the shape, with the wire contract as the module.</b>
      * qits-system compiles against {@code qits-system-runner-protocol} — a plain jar — and the
      * other module of the reactor is a native binary nobody resolves. {@code qits-ci-runner-protocol}
      * left with the CI runner (qits-1547), and {@code qits-ci-daemon-protocol} with qits-ci
@@ -634,7 +651,6 @@ public final class PlatformModel {
      */
     public static String mavenModule(String name) {
         return switch (name) {
-            case "containers" -> "client";
             case "system-runner-daemon" -> "system-runner-protocol";
             // qits-system compiles against the workspace daemon's contract. qits-ci compiled
             // against the binary pin until it retired. The Java qits-projects compiled against both
@@ -643,22 +659,6 @@ public final class PlatformModel {
             case "workspace-daemon" -> "workspace-daemon-protocol";
             case "platform-access-monorepo" -> "platform-access-cli-binary";
             default -> "";
-        };
-    }
-
-    /**
-     * <b>Modules the FILE REPOSITORY seed builds beside {@link #mavenModule}, where the tree has
-     * them.</b> {@code qits-containers-client-contracts} is the consumer pact kit qits-projects pins
-     * test-scoped at the client's version; it compiles against
-     * {@code qits-containers-golden-masters}, so it can only be built where those are resolvable —
-     * the file repository, which {@code seed-golden-masters} fills before {@code maven-seed}. Each
-     * entry is guarded by its {@code pom.xml}: the module joined the reactor on 2026-10-19, and a
-     * lagging pin older than that has none.
-     */
-    public static List<String> seedOptionalModules(String name) {
-        return switch (name) {
-            case "containers" -> List.of("client-contracts");
-            default -> List.of();
         };
     }
 
@@ -706,7 +706,6 @@ public final class PlatformModel {
             // THE CERTIFICATES SERVICE IS THE GO SERVICE (qits-3708): qits-certificates-goservice,
             // model CERTIFICATES by the plain derivation. The Java qits-certificates-service is
             // retired and no part of the boot's model any more.
-            Map.entry("containers", "qits-containers-service"),
             Map.entry("docs", "qits-docs-service"),
             // THE NETWORK-ACCESS SERVICE IS THE GO SERVICE (qits-4248):
             // qits-network-access-goservice, model NETWORK_ACCESS by the plain derivation. The Java
@@ -922,7 +921,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, ARTIFACTS,
-            GITHOST, "containers", "system", "deployments", NETWORK_ACCESS, "gateway",
+            GITHOST, "system", "deployments", NETWORK_ACCESS, "gateway",
             "dns", MAINTENANCE, RELEASE);
 
     /** Whether the application named is {@code exposure: private} — see {@link #PRIVATE_EXPOSURE}. */
@@ -1298,7 +1297,7 @@ public final class PlatformModel {
      * resource in its own {@code deployments.yml}, and qits-deployments creates the client, records
      * the secret in its {@code pd_resource} registry and injects the triple at deploy. That path
      * needs a deployer, a registry and a running idp, which is exactly what these five come up
-     * BEFORE. qits-projects, qits-containers and qits-deployments boot from the seed stack
+     * BEFORE. qits-projects and qits-deployments boot from the seed stack
      * and speak to each other from their first second; qits-platform-edge is the door, and a door
      * with no session client refuses every browser that arrives while the train is still running.
      * <p>
@@ -1307,8 +1306,8 @@ public final class PlatformModel {
      * of this model carries.
      * <p>
      * <b>qits-workspaces joined on 2026-10-30 (qits-889), with its seed image.</b> Its own
-     * {@code deployments.yml} declares {@code idp:client}, and every git-host, qits-projects,
-     * qits-system and qits-containers call it makes carries a bearer minted from that client — so a
+     * {@code deployments.yml} declares {@code idp:client}, and every git-host, qits-projects and
+     * qits-system call it makes carries a bearer minted from that client — so a
      * seed container started without one answers every workspace start with a 401 from a peer.
      * <p>
      * <b>qits-certificates does NOT join this list, despite declaring {@code idp:client} too</b>
@@ -1328,7 +1327,7 @@ public final class PlatformModel {
      * fetches its certificate with it. The Java registry it replaced held no client in the seed.
      */
     public static final List<String> SEED_IDP_CLIENT_APPS =
-            List.of(PROJECTS, "containers", "deployments", CERTIFICATES, "system",
+            List.of(PROJECTS, "deployments", CERTIFICATES, "system",
                     WORKSPACES, GITHOST, ARTIFACTS, EVENTS);
 
     /**

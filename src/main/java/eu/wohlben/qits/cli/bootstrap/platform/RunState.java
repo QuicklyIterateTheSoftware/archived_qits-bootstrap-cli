@@ -19,7 +19,7 @@ public class RunState {
     public Path srcDir;
     /** The generated seed compose file. */
     public Path composeFile;
-    /** The docker socket's group id, which the deployer, the orchestrator and qits-system join. */
+    /** The docker socket's group id, which the deployer and qits-system join. */
     public String dockerGid = "0";
     /**
      * The daemon's swarm as preflight left it — {@code active}, or {@code active (initialised by
@@ -101,8 +101,7 @@ public class RunState {
     /**
      * The idp's OUTBOX role, beside its own store above — it joined the event bus for qits-1977
      * (`resources: postgresql:db:qits_platform_idp, postgresql:eventstream:qits_idp_eventstream,
-     * idp:client`), the same pair the deployer, the git host, the orchestrator and qits-system
-     * already carry.
+     * idp:client`), the same pair the deployer, the git host and qits-system already carry.
      */
     public String pgPlatformIdpEventstreamPassword;
     public String pgEventsPassword;
@@ -120,14 +119,6 @@ public class RunState {
     public String pgArtifactsEventstreamPassword;
     public String pgGithostPassword;
     public String pgGithostEventstreamPassword;
-    /**
-     * The container orchestrator's pair, on the same terms as everything above. qits-containers keeps
-     * the registry of rows that says which containers may exist in one database and the eventstream
-     * outbox in a second, because two Flyway lineages cannot share one — the same pair the
-     * deployer and the git host carry.
-     */
-    public String pgContainersPassword;
-    public String pgContainersEventstreamPassword;
     public String pgCertificatesPassword;
     public String pgCertificatesEventstreamPassword;
     /** qits-system's pair, in the seed since qits-1547: the targets store and its outbox. */

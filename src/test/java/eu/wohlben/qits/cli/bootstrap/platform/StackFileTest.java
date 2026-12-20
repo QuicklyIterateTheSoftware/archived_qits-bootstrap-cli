@@ -80,8 +80,8 @@ class StackFileTest {
      * The socket group is delivered as the PRIMARY group instead, and 1001 is the images' own user
      * — naming a group means naming the user too.
      * <p>
-     * <b>Three holders since qits-1547</b>: the deployer, the container orchestrator and
-     * qits-system. qits-system always held the socket in steady state (its deployments.yml binds it, see
+     * <b>Two holders since qits-4264</b>: the deployer and qits-system (the container
+     * orchestrator was the third until it retired). qits-system always held the socket in steady state (its deployments.yml binds it, see
      * qits-system-plan.md decision 1); what changed is that it is a seed service now, because every
      * CI run is a lease on one of its targets, so its seed block carries the same grant.
      */
@@ -90,11 +90,10 @@ class StackFileTest {
         String stack = stack();
 
         assertThat(block(stack, alias("deployments"))).contains("user: \"1001:988\"");
-        assertThat(block(stack, alias("containers"))).contains("user: \"1001:988\"");
         assertThat(block(stack, alias("system"))).contains("user: \"1001:988\"");
         // And nobody else: a group this platform grants is a deliberate act, one service at a time.
         assertThat(stack.lines().filter(line -> line.contains("user: \"1001:")).count())
-                .isEqualTo(3);
+                .isEqualTo(2);
     }
 
     /** {@code restart:} is a compose word swarm ignores; the policy lives under deploy. */
@@ -218,9 +217,9 @@ class StackFileTest {
     /** A service's comment paragraph is read with the service, so it travels with it. */
     @Test
     void aKeptServiceKeepsTheCommentAboveIt() {
-        String subset = ComposeTemplate.only(stack(), List.of(alias("containers")));
+        String subset = ComposeTemplate.only(stack(), List.of(alias("system")));
 
-        assertThat(subset).contains("THE CONTAINER ORCHESTRATOR")
+        assertThat(subset).contains("THE TARGETS' OWNER")
                 .doesNotContain("THE BUS, and last in this file");
     }
 

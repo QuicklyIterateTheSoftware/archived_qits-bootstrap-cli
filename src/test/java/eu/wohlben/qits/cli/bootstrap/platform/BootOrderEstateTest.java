@@ -61,7 +61,7 @@ class BootOrderEstateTest {
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice",
-                "artifacts-goservice", "githost-goservice", "docs", "containers", "orchestrator-goservice", "maintenance-goservice",
+                "artifacts-goservice", "githost-goservice", "docs", "orchestrator-goservice", "maintenance-goservice",
                 "system", "deployments", "certificates-goservice", "network-access-goservice",
                 // The direct-access chain's three, under their model names (qits-3256,
                 // qits-3259, qits-3262).
@@ -73,6 +73,10 @@ class BootOrderEstateTest {
                 "platform-access-monorepo",
                 // As release, the application qits-release, not as release-service (qits-3493).
                 "release");
+        // The retired container orchestrator is skipped while the wrapper still declares it
+        // (qits-4264): nothing deploys or pushes it.
+        assertThat(order.deploys()).doesNotContain("containers", "containers-service");
+        assertThat(order.pushes()).doesNotContain("containers", "containers-service");
         // The retired edge left the estate (qits-3261): nothing deploys or pushes it.
         assertThat(order.deploys()).doesNotContain("edge");
         assertThat(order.pushes()).doesNotContain("edge");
@@ -139,21 +143,19 @@ class BootOrderEstateTest {
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
             pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "artifacts-goservice"),
-            pair("idp", "githost-goservice"), pair("idp", "docs"), pair("idp", "containers"),
+            pair("idp", "githost-goservice"), pair("idp", "docs"),
             pair("idp", "orchestrator-goservice"), pair("idp", "maintenance-goservice"),
             pair("idp", "system"), pair("idp", "deployments"),
             pair("idp", "certificates-goservice"),
             pair("artifacts-goservice", "githost-goservice"),
             pair("artifacts-goservice", "docs"),
-            // artifacts, containers, orchestrator
-            pair("artifacts-goservice", "containers"), pair("artifacts-goservice", "orchestrator-goservice"),
-            pair("containers", "orchestrator-goservice"),
+            // artifacts, orchestrator
+            pair("artifacts-goservice", "orchestrator-goservice"),
             // projects, artifacts, githost, maintenance — each before maintenance
             pair("projects-goservice", "maintenance-goservice"),
             pair("artifacts-goservice", "maintenance-goservice"), pair("githost-goservice", "maintenance-goservice"),
-            // containers, orchestrator, maintenance, system
-            pair("containers", "maintenance-goservice"), pair("orchestrator-goservice", "maintenance-goservice"),
-            pair("containers", "system"),
+            // orchestrator, maintenance, system
+            pair("orchestrator-goservice", "maintenance-goservice"),
             pair("orchestrator-goservice", "system"), pair("maintenance-goservice", "system"));
 
     /** Pairs the current tests assert that the derived order does not keep, each with why. */

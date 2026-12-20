@@ -320,21 +320,6 @@ public class PipelinePhases {
             // to warm.
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.EVENTS, env) + " (the bus, on qits-net)",
                     () -> boot.http.get(boot.config.eventsUrl() + "/q/health/ready", Map.of()));
-            // THE CONTAINER ORCHESTRATOR, waited for rather than trusted to arrive. It joined the
-            // seed for qits-ci's step containers; qits-ci left the seed (qits-4058) and this stays.
-            //
-            // At its OWN alias, the one exception to "everything through the edge", and for one
-            // reason: there is no public route to this service and there must not be one. Every caller is a machine on qits-net, and a route would put a
-            // socket-holding orchestrator behind the platform's public door. Health lives under
-            // /containers/q because that is the service's own non-application root path, and
-            // readiness includes the two databases it refuses to boot without.
-            //
-            // Its auth plane is warmed below, so the first request to touch its OIDC tenant is
-            // not a caller's.
-            boot.awaitHealth(ctx, PlatformModel.wireAlias("containers", env)
-                            + " (on qits-net, no public route)",
-                    () -> boot.http.get("http://" + PlatformModel.wireAlias("containers", env)
-                            + ":8080/containers/q/health/ready", Map.of()));
             // THE TARGETS' OWNER, in the seed since qits-1547: the localhost target registers with
             // it before the first release request, and its readiness includes the two databases it
             // refuses to boot without.
@@ -373,26 +358,6 @@ public class PipelinePhases {
                     () -> warmWhenGuardRefused(boot.http.postJson(
                             boot.config.platformDeploymentsUrl() + "/api/events/software-released",
                             "{}", PROBE_BEARER)));
-            // THE ORCHESTRATOR'S, and it is the one probe here that is READ-shaped. The one above
-            // is a write because a read on that service is unguarded and therefore never touches
-            // the tenant; every route of qits-containers is guarded, reads included — a row says
-            // which containers another module has running — so a listing presents the bearer and
-            // initializes the tenant exactly as a write would. It is also the safer shape by a
-            // wide margin: a write-shaped probe at a service whose writes START CONTAINERS is one
-            // malformed body away from being a workload, and with the gate OFF it would answer 400
-            // and spin here until the phase timed out. A read answers 401 warm, 200 with the gate
-            // off, and creates nothing either way.
-            //
-            // At its own alias, like its health poll above: there is no gateway route to this
-            // service and there must not be one. The owner in the path is the deployer's; any
-            // owner answers 401 with a junk bearer.
-            boot.awaitHealth(ctx, PlatformModel.wireAlias("containers", env)
-                            + " auth plane (junk bearer -> 401)",
-                    () -> warmWhenGuardRefused(boot.http.get(
-                            "http://" + PlatformModel.wireAlias("containers", env)
-                                    + ":8080/containers/api/containers/"
-                                    + PlatformModel.wireAlias("deployments", env),
-                            PROBE_BEARER)));
         });
     }
 
@@ -4210,12 +4175,6 @@ public class PipelinePhases {
             report.add("             sudo sysctl -w net.ipv4.tcp_congestion_control=bbr");
             report.add("           and remove any other net.ipv4.tcp_congestion_control line the "
                     + "phase named.");
-            report.add("workloads: " + PlatformModel.wireAlias("containers", env)
-                    + " on qits-net — the orchestrator that holds the");
-            report.add("           docker socket. No host port and no public route: every caller "
-                    + "is a machine");
-            report.add("           on this network, and every route of it is behind the machine "
-                    + "gate.");
             // THE TARGET THIS RUN STARTED OR FOUND, by container — the one name a person needs to
             // read its log. It is not a deployment, so nothing else here names it.
             if (boot.state.targetContainer != null) {
@@ -4393,12 +4352,14 @@ public class PipelinePhases {
      * <b>Teardown of the bootstrap's BUILD PLANE, and {@link Docker#BUILDKITD} is deliberately not
      * part of it.</b>
      * <p>
-     * That container is the platform's, not this run's. The bootstrap only made it first — it has
-     * to build the seed images before any platform exists — and from its first deployment on
-     * qits-containers owns the same name, image and state volume, re-ensuring it onto qits-net so
-     * every CI build dials {@code tcp://qits-buildkitd:1234}. Removing it here would throw away the
-     * warm cache the next build wants and leave qits-containers to make it again cold. So this
-     * phase leaves the container and {@link Docker#BUILDKIT_STATE_VOLUME} standing.
+     * That container was the platform's, not this run's. The bootstrap only made it first — it has
+     * to build the seed images before any platform exists — and the container orchestrator used to
+     * own the same name, image and state volume from its first deployment on, re-ensuring it onto
+     * qits-net for the CI builds that dialled {@code tcp://qits-buildkitd:1234}. It is retired
+     * (epic qits-3745) and every release build now runs on a target's own buildkitd, so nothing
+     * re-ensures it any more; this phase still leaves the container and
+     * {@link Docker#BUILDKIT_STATE_VOLUME} standing, because a rerun's seed builds want its warm
+     * cache. Whether a server should reclaim it after the boot is a separate decision.
      * <p>
      * <b>What it does still reclaim is the buildx era.</b> The bootstrap used to create a
      * {@code qits-bootstrap-builder-v<n>} buildx builder and bump its name whenever a driver-opt
@@ -4418,9 +4379,9 @@ public class PipelinePhases {
      * {@code qits/build-images/*:latest} step images — so each rebuild leaves its predecessor
      * dangling. But a dangling image carries no record of the tag it used to hold, so nothing here
      * can tell one of ours from one of somebody else's on a shared host, and a blanket prune is a
-     * sweep that guesses. Attributed image deletion is qits-containers' gc endpoint, driven by
-     * qits-platform-orchestrator with the platform's pin set in hand; it is that component's job
-     * and not this one's.
+     * sweep that guesses. Attributed image deletion is each target's own host cleanup, run by its
+     * runner on a schedule and driven by qits-orchestrator through qits-system with the platform's
+     * pin set in hand (epic qits-3745); it is that component's job and not this one's.
      */
     public Phase teardownBootstrapBuilder() {
         return new Phase("teardown-bootstrap-builder",
@@ -4429,8 +4390,8 @@ public class PipelinePhases {
                 ctx.skip("QITS_KEEP_BUILDER=1 — the seed caches stay");
             }
             List<String> reclaimed = new ArrayList<>();
-            ctx.log("  " + Docker.BUILDKITD + " stays: the platform owns it from here, and its "
-                    + "cache volume with it");
+            ctx.log("  " + Docker.BUILDKITD + " stays, and its cache volume with it: a rerun's "
+                    + "seed builds want it warm");
             // An empty "current": there is no builder of ours in use any more, so everything under
             // the prefix is a leftover.
             for (String stale : Docker.staleBuilders(boot.docker.builderRows(), "")) {

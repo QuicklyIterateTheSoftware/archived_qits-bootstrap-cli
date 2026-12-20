@@ -102,8 +102,6 @@ public class SeedPhases {
      *       way, minutes into the phase.
      *   <li><b>qits-containers-javalib joined on 2026-10-04 (qits-796), on qits-eventstream's own
      *       terms</b> — it resolves nothing of ours, so nothing above forces an order on it.
-     *   <li>qits-containers' client is written against qits-db-core, qits-eventstream and
-     *       qits-containers-driver, so the orchestrator is last.
      *   <li><b>qits-userflows is FIRST and depends on nothing of ours</b> — playwright, jackson,
      *       rest-assured, junit. It is here at all because seventeen root poms pin it and every one
      *       of those builds resolves it: it is TEST-scoped, and {@code mvn package -DskipTests}
@@ -117,10 +115,8 @@ public class SeedPhases {
      *       file repository holds every qits jar a seed image could ask for, and a daemon that
      *       becomes a seed image must not be able to turn that into a failed build.
      * </ul>
-     * <b>containers names a SERVICE repository and publishes one module of it</b> — the
-     * orchestrator's client. {@code containers-driver} is not this shape: it is a library repository
-     * of its own, published WHOLE like eventstream. {@link PlatformModel#mavenModule} says which
-     * modules and why.
+     * <b>Every entry is a library repository, published WHOLE.</b> {@code containers-driver} is
+     * qits-containers-javalib, the docker driver.
      * <p>
      * <b>qits-githost-events is not seeded any more (qits-3182).</b> No consumer pins it: qits-ci and
      * qits-projects dropped their unused {@code qits.githost-events.version} pins, and the git host
@@ -136,7 +132,7 @@ public class SeedPhases {
      */
     static final List<String> SEED_LIBRARIES = List.of(
             "userflows", "coding-agents", "integrations-quarkus", "registries", "eventstream",
-            "containers-driver", "containers");
+            "containers-driver");
 
     /**
      * <b>The third-party download cache every maven container this program starts shares.</b>
@@ -1536,7 +1532,7 @@ public class SeedPhases {
             for (String tree : seedTrees(library, pinned.getOrDefault(library, List.of()))) {
                 script.append("cd ").append(tree)
                         .append(" && mvn -B -ntp deploy -DskipTests")
-                        .append(seedModuleArgs(library))
+                        .append(mavenModuleArgs(library))
                         .append(MAVEN_REPO_LOCAL)
                         .append(SEED_REPOSITORY_URL)
                         .append(" -DaltDeploymentRepository=seed::default::file:///repo\n");
@@ -1555,25 +1551,6 @@ public class SeedPhases {
      * {@code seed-golden-masters} put there first.
      */
     static final String SEED_REPOSITORY_URL = " -Dqits.maven.repository.url=file:///repo";
-
-    /**
-     * {@link #mavenModuleArgs} plus the {@link PlatformModel#seedOptionalModules} of the library,
-     * each added only where the tree being built has its {@code pom.xml} — decided in the
-     * container, per tree, because the pinned versions are different trees.
-     */
-    static String seedModuleArgs(String library) {
-        String module = PlatformModel.mavenModule(library);
-        List<String> optional = PlatformModel.seedOptionalModules(library);
-        if (module.isEmpty() || optional.isEmpty()) {
-            return mavenModuleArgs(library);
-        }
-        StringBuilder args = new StringBuilder(" -pl ").append(module);
-        for (String extra : optional) {
-            args.append("$([ -f ").append(extra).append("/pom.xml ] && echo ,").append(extra)
-                    .append(" || true)");
-        }
-        return args.append(" -am").toString();
-    }
 
     /**
      * Where one version of the ONE repository a publish container holds sits. The checkout keeps
@@ -1970,8 +1947,8 @@ public class SeedPhases {
      *       also read as reactors ({@link #seedReactors}), so a pin spelled any other way is still
      *       found by its coordinate;
      *   <li>every {@link #SEED_LIBRARIES} root pom at every version {@code maven-seed} builds: the
-     *       contracts kits ({@code qits-eventstream-contracts}, {@code
-     *       qits-containers-client-contracts}) COMPILE against their provider's golden masters, and
+     *       contracts kit ({@code qits-eventstream-contracts}) COMPILES against its provider's
+     *       golden masters, and
      *       a consumer resolving the kit resolves those transitively;
      *   <li>qits-system-runner-daemon at qits-system's pin and qits-runner-javalib at every version
      *       {@link #runnerVersions} names, as before qits-889.
@@ -2234,8 +2211,8 @@ public class SeedPhases {
      * pins them TEST-scoped, and {@code mvn package -DskipTests} resolves test scope all the same
      * (measured: {@code -Dmaven.test.skip=true} does too), so the edge and the mirror — the first
      * two images — die on {@code qits-idp-golden-masters:jar (absent)} without them. And the
-     * contracts kits {@code maven-seed} builds COMPILE against them: qits-eventstream-contracts
-     * against qits-events', qits-containers-client-contracts against qits-containers'.
+     * contracts kit {@code maven-seed} builds COMPILES against them: qits-eventstream-contracts
+     * against qits-events'.
      * <p>
      * <b>Nothing here dials a server of the platform's</b>: the bytes are {@code git archive}s of the checkouts, the
      * jar is the JDK's {@code jar}, and the deploy plugin — pinned, the toolchain seed's rule — is
@@ -3519,7 +3496,6 @@ public class SeedPhases {
             // names from that file (githostDeclaration), so this line is the test's copy (qits-3155).
             "qits_githost_goservice", "qits_githost_goservice_eventstream",
             PROJECTS_DATABASE, PROJECTS_EVENTSTREAM_DATABASE,
-            "qits_containers", "qits_containers_eventstream",
             CERTIFICATES_DATABASE, CERTIFICATES_EVENTSTREAM_DATABASE,
             "qits_system", "qits_system_eventstream",
             // The Go workspaces service's two (qits-3354), as its deployments.yml names them:
@@ -3546,9 +3522,10 @@ public class SeedPhases {
      * outbox),
      * qits-events, qits-artifacts, qits-platform-mirror, qits-githost (its
      * database and its outbox), qits-projects (its own and its outbox, the Go service's since
-     * qits-3398) and qits-containers (the same pair). The outboxes are there because the
+     * qits-3398). The outboxes are there because the
      * eventstream library keeps its own Flyway lineage and cannot share a database with its host.
-     * qits-ci's pair was here until it left the seed (qits-4058).
+     * qits-ci's pair was here until it left the seed (qits-4058), and the container
+     * orchestrator's until it retired (qits-4264).
      * Every one of them runs Flyway at boot against a database that has to exist
      * already, and at that point in a bootstrap no deployer exists to make one.
      * qits-workspaces joined on 2026-10-30 (qits-889) with a pair, on the same terms; so did
@@ -3591,11 +3568,6 @@ public class SeedPhases {
             String projectsEventstream = pgPassword(ctx, state,
                     "PG_PROJECTS_EVENTSTREAM_PASSWORD",
                     "qits.pg.projects-eventstream-password");
-            String containers = pgPassword(ctx, state, "PG_CONTAINERS_PASSWORD",
-                    "qits.pg.containers-password");
-            String containersEventstream = pgPassword(ctx, state,
-                    "PG_CONTAINERS_EVENTSTREAM_PASSWORD",
-                    "qits.pg.containers-eventstream-password");
             String certificates = pgPassword(ctx, state, "PG_CERTIFICATES_PASSWORD",
                     "qits.pg.certificates-password");
             String certificatesEventstream = pgPassword(ctx, state,
@@ -3622,8 +3594,6 @@ public class SeedPhases {
             boot.state.pgGithostEventstreamPassword = githostEventstream;
             boot.state.pgProjectsPassword = projects;
             boot.state.pgProjectsEventstreamPassword = projectsEventstream;
-            boot.state.pgContainersPassword = containers;
-            boot.state.pgContainersEventstreamPassword = containersEventstream;
             boot.state.pgCertificatesPassword = certificates;
             boot.state.pgCertificatesEventstreamPassword = certificatesEventstream;
             boot.state.pgSystemPassword = system;
@@ -3652,8 +3622,6 @@ public class SeedPhases {
             state.put("PG_GITHOST_EVENTSTREAM_PASSWORD", githostEventstream);
             state.put("PG_PROJECTS_PASSWORD", projects);
             state.put("PG_PROJECTS_EVENTSTREAM_PASSWORD", projectsEventstream);
-            state.put("PG_CONTAINERS_PASSWORD", containers);
-            state.put("PG_CONTAINERS_EVENTSTREAM_PASSWORD", containersEventstream);
             state.put("PG_CERTIFICATES_PASSWORD", certificates);
             state.put("PG_CERTIFICATES_EVENTSTREAM_PASSWORD", certificatesEventstream);
             state.put("PG_SYSTEM_PASSWORD", system);
@@ -3745,9 +3713,6 @@ public class SeedPhases {
             projects = registry.getOrDefault(PROJECTS_DATABASE, projects);
             projectsEventstream =
                     registry.getOrDefault(PROJECTS_EVENTSTREAM_DATABASE, projectsEventstream);
-            containers = registry.getOrDefault("qits_containers", containers);
-            containersEventstream =
-                    registry.getOrDefault("qits_containers_eventstream", containersEventstream);
             certificates = registry.getOrDefault(CERTIFICATES_DATABASE, certificates);
             certificatesEventstream =
                     registry.getOrDefault(CERTIFICATES_EVENTSTREAM_DATABASE, certificatesEventstream);
@@ -3766,8 +3731,6 @@ public class SeedPhases {
                 boot.state.pgGithostEventstreamPassword = githostEventstream;
                 boot.state.pgProjectsPassword = projects;
                 boot.state.pgProjectsEventstreamPassword = projectsEventstream;
-                boot.state.pgContainersPassword = containers;
-                boot.state.pgContainersEventstreamPassword = containersEventstream;
                 boot.state.pgCertificatesPassword = certificates;
                 boot.state.pgCertificatesEventstreamPassword = certificatesEventstream;
                 boot.state.pgSystemPassword = system;
@@ -3783,8 +3746,6 @@ public class SeedPhases {
                 state.put("PG_GITHOST_EVENTSTREAM_PASSWORD", githostEventstream);
                 state.put("PG_PROJECTS_PASSWORD", projects);
                 state.put("PG_PROJECTS_EVENTSTREAM_PASSWORD", projectsEventstream);
-                state.put("PG_CONTAINERS_PASSWORD", containers);
-                state.put("PG_CONTAINERS_EVENTSTREAM_PASSWORD", containersEventstream);
                 state.put("PG_CERTIFICATES_PASSWORD", certificates);
                 state.put("PG_CERTIFICATES_EVENTSTREAM_PASSWORD", certificatesEventstream);
                 state.put("PG_SYSTEM_PASSWORD", system);
@@ -3826,7 +3787,7 @@ public class SeedPhases {
                 // THE IDP'S OWN OUTBOX, since qits-1977: the idp joined the event bus and its
                 // deployments.yml now declares `resources: postgresql:db:qits_platform_idp,
                 // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair the
-                // deployer, the git host, the orchestrator and qits-system already carry. Created
+                // deployer, the git host and qits-system already carry. Created
                 // once here, never altered again — from the first pipeline deployment the
                 // deployer's registry owns it.
                 provision(ctx, on.apply("idp"), "qits_idp_eventstream",
@@ -3883,14 +3844,6 @@ public class SeedPhases {
                         false);
                 provision(ctx, on.apply(PlatformModel.PROJECTS), PROJECTS_EVENTSTREAM_DATABASE,
                         projectsEventstream, false);
-                // THE ORCHESTRATOR, a seed service since 2026-08-11 and a two-database one for the
-                // same reason the git host is: its registry of rows and the eventstream
-                // outbox are two Flyway lineages and cannot share a database. Both names are the
-                // deployer's own derivation from the application name, so the rows it registers on
-                // the first pipeline deployment are the rows this creates.
-                provision(ctx, on.apply("containers"), "qits_containers", containers, false);
-                provision(ctx, on.apply("containers"), "qits_containers_eventstream",
-                        containersEventstream, false);
                 provision(ctx, on.apply(PlatformModel.CERTIFICATES), CERTIFICATES_DATABASE,
                         certificates, false);
                 provision(ctx, on.apply(PlatformModel.CERTIFICATES),
@@ -3990,7 +3943,6 @@ public class SeedPhases {
                 List.of(githost.database(), githost.eventstreamDatabase()));
         byApp.put(PlatformModel.PROJECTS,
                 List.of(PROJECTS_DATABASE, PROJECTS_EVENTSTREAM_DATABASE));
-        byApp.put("containers", List.of("qits_containers", "qits_containers_eventstream"));
         byApp.put(PlatformModel.CERTIFICATES,
                 List.of(CERTIFICATES_DATABASE, CERTIFICATES_EVENTSTREAM_DATABASE));
         byApp.put("system", List.of("qits_system", "qits_system_eventstream"));
@@ -4732,9 +4684,6 @@ public class SeedPhases {
         values.put("PG_PROJECTS_PASSWORD", orEmpty(boot.state.pgProjectsPassword));
         values.put("PG_PROJECTS_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgProjectsEventstreamPassword));
-        values.put("PG_CONTAINERS_PASSWORD", orEmpty(boot.state.pgContainersPassword));
-        values.put("PG_CONTAINERS_EVENTSTREAM_PASSWORD",
-                orEmpty(boot.state.pgContainersEventstreamPassword));
         values.put("PG_CERTIFICATES_PASSWORD", orEmpty(boot.state.pgCertificatesPassword));
         values.put("PG_CERTIFICATES_EVENTSTREAM_PASSWORD",
                 orEmpty(boot.state.pgCertificatesEventstreamPassword));

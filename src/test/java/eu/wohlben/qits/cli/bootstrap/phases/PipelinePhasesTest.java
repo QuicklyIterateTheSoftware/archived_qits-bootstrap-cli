@@ -404,10 +404,10 @@ class PipelinePhasesTest {
     @Test
     void anApplicationWithADeployedContainerIsLeftAlone() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("qits-pd-prod-qits-containers-a1b2c3d4"), List.of(), ENV);
+                List.of("qits-pd-prod-qits-system-a1b2c3d4"), List.of(), ENV);
 
-        assertThat(plan.managed()).containsExactly(alias("containers"));
-        assertThat(plan.deploy()).doesNotContain(alias("containers")).contains(alias(PlatformModel.EVENTS));
+        assertThat(plan.managed()).containsExactly(alias("system"));
+        assertThat(plan.deploy()).doesNotContain(alias("system")).contains(alias(PlatformModel.EVENTS));
     }
 
     /**
@@ -418,10 +418,10 @@ class PipelinePhasesTest {
     @Test
     void thePredecessorServiceOfADeployedApplicationIsRemoved() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("qits-pd-prod-qits-containers-a1b2c3d4"),
-                List.of("qits_prod-qits-containers", "qits_qits-events"), ENV);
+                List.of("qits-pd-prod-qits-system-a1b2c3d4"),
+                List.of("qits_prod-qits-system", "qits_qits-events"), ENV);
 
-        assertThat(plan.stale()).containsExactly("qits_prod-qits-containers");
+        assertThat(plan.stale()).containsExactly("qits_prod-qits-system");
     }
 
     /**
@@ -469,13 +469,13 @@ class PipelinePhasesTest {
     @Test
     void aSwarmDeployedApplicationIsManagedByItsServiceName() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
-                List.of("prod-qits-containers.1.x8x1yz"),
-                List.of("prod-qits-containers", "qits_prod-qits-containers"), ENV);
+                List.of("prod-qits-system.1.x8x1yz"),
+                List.of("prod-qits-system", "qits_prod-qits-system"), ENV);
 
-        assertThat(plan.managed()).contains(alias("containers"));
-        assertThat(plan.deploy()).doesNotContain(alias("containers"));
+        assertThat(plan.managed()).contains(alias("system"));
+        assertThat(plan.deploy()).doesNotContain(alias("system"));
         // And the seed twin left beside it from an interrupted boot is still reaped.
-        assertThat(plan.stale()).containsExactly("qits_prod-qits-containers");
+        assertThat(plan.stale()).containsExactly("qits_prod-qits-system");
     }
 
     // --- the register token in the closing report --------------------------------------------------
@@ -1120,10 +1120,9 @@ class PipelinePhasesTest {
 
     /**
      * <b>qits-buildkitd survives its own maker.</b> The bootstrap creates it because it has to
-     * build the seed images before any platform exists, but from the first deployment on it is
-     * qits-containers' container at the same name, image and state volume — and its cache is what
-     * every CI build after this run reads. Removing it here would be this program throwing away
-     * the platform's build cache on its way out.
+     * build the seed images before any platform exists. The retired container orchestrator used
+     * to re-ensure the same container; nothing does now, and a rerun's seed builds still want its
+     * warm cache, so this program does not throw it away on its way out.
      */
     @Test
     void theOwnedBuildkitdAndItsCacheAreLeftStanding() throws Exception {
@@ -1290,28 +1289,28 @@ class PipelinePhasesTest {
     @Test
     void aPushIsIdAddressedUntilTheAliasesAreRegisteredAndNameAddressedAfter(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
-        boot.state.repositoryIds.put("qits-containers-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        boot.state.repositoryIds.put("qits-system-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
         // Before the pair is registered there is nothing to resolve a name through, so the storage
         // scheme is the only address the git host can answer.
-        assertThat(boot.gitUrl("containers")).isEqualTo(
+        assertThat(boot.gitUrl("system")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
         boot.state.projectId = "1f0a-project";
         boot.state.repositoriesRegistered = true;
 
-        assertThat(boot.gitUrl("containers"))
-                .isEqualTo("http://dev-qits-githost-goservice:8080/git/1f0a-project/qits-containers-service");
+        assertThat(boot.gitUrl("system"))
+                .isEqualTo("http://dev-qits-githost-goservice:8080/git/1f0a-project/qits-system-service");
     }
 
     /** A project id with no registration behind it changes nothing: both halves have to be true. */
     @Test
     void aProjectIdAloneDoesNotMoveThePushes(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
-        boot.state.repositoryIds.put("qits-containers-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        boot.state.repositoryIds.put("qits-system-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
         boot.state.projectId = "1f0a-project";
 
-        assertThat(boot.gitUrl("containers")).isEqualTo(
+        assertThat(boot.gitUrl("system")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
     }
 
@@ -1322,10 +1321,10 @@ class PipelinePhasesTest {
     @Test
     void aRecordedStorageIdWinsOverTheDefault(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
-        boot.state.repositoryIds.put("qits-containers-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        boot.state.repositoryIds.put("qits-system-service", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
-        assertThat(boot.storageId("containers")).isEqualTo("8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
-        assertThat(boot.gitUrl("containers")).isEqualTo(
+        assertThat(boot.storageId("system")).isEqualTo("8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
+        assertThat(boot.gitUrl("system")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
     }
 
@@ -1347,7 +1346,7 @@ class PipelinePhasesTest {
         assertThat(boot.state.repositoryIds)
                 .containsEntry("qits-events-goservice", minted);
         // And two repositories never share one, which a name-shaped id could not have got wrong.
-        assertThat(boot.storageId("containers")).isNotEqualTo(minted);
+        assertThat(boot.storageId("system")).isNotEqualTo(minted);
     }
 
     /**
@@ -1658,8 +1657,8 @@ class PipelinePhasesTest {
         assertThat(replays).filteredOn(SeedPhases.SEED_LIBRARIES::contains)
                 .containsExactlyInAnyOrder("userflows", "coding-agents", "integrations-quarkus",
                         "eventstream", "containers-driver");
-        // githost and containers publish a seed-library module each, and are deploys.
-        assertThat(ESTATE.deploys()).contains(PlatformModel.GITHOST, "containers");
+        // githost is a deploy; the retired container orchestrator is none (qits-4264).
+        assertThat(ESTATE.deploys()).contains(PlatformModel.GITHOST).doesNotContain("containers");
         assertThat(replays).filteredOn(name -> !SeedPhases.SEED_LIBRARIES.contains(name))
                 .containsExactlyInAnyOrder(
                         "integrations-angular", "oci-workspace", "workspace-daemon",
@@ -2069,7 +2068,6 @@ class PipelinePhasesTest {
                 "registry.qits.qits-dev.eu/qits/qits-events-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-dns:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-githost-goservice:" + RELEASE,
-                "registry.qits.qits-dev.eu/qits/qits-containers:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-system:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-network-access-goservice:" + RELEASE,
                 "registry.qits.qits-dev.eu/qits/qits-gateway:" + RELEASE,
@@ -2089,14 +2087,14 @@ class PipelinePhasesTest {
         ScriptedRunner runner = seedImagesDocker(true);
         Map<String, Integer> held = new java.util.HashMap<>();
         eu.wohlben.qits.cli.bootstrap.platform.PlatformModel.SEED_DEPLOYED.stream()
-                .filter(name -> !name.equals("containers")).forEach(name -> held.put(name, 200));
+                .filter(name -> !name.equals("system")).forEach(name -> held.put(name, 200));
         Boot boot = pushBoot(runner, seedStore(held), Map.of("QITS_MACHINE_AUTH", "0"));
 
         new PipelinePhases(boot).seedImagesPublish().action().run(new Recorder());
 
         assertThat(runner.argv.stream().filter(command -> command.contains("push"))
                 .map(List::getLast))
-                .containsExactly("registry.qits.qits-dev.eu/qits/qits-containers:" + RELEASE);
+                .containsExactly("registry.qits.qits-dev.eu/qits/qits-system:" + RELEASE);
 
         ScriptedRunner again = seedImagesDocker(true);
         eu.wohlben.qits.cli.bootstrap.platform.PlatformModel.SEED_DEPLOYED
@@ -2105,7 +2103,7 @@ class PipelinePhasesTest {
         assertThatThrownBy(() -> new PipelinePhases(rerun).seedImagesPublish().action()
                 .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
-                .hasMessageContaining("the registry holds all 14 seed-deployed images");
+                .hasMessageContaining("the registry holds all 13 seed-deployed images");
         assertThat(again.lines()).noneMatch(line -> line.startsWith("docker tag")
                 || line.contains(" push "));
     }
@@ -2205,7 +2203,7 @@ class PipelinePhasesTest {
         boot.state.environmentId = "env-1";
         boot.state.projectId = "p-qits";
         boot.state.repositoriesRegistered = true;
-        boot.state.repositoryIds.put("qits-containers-service", STORAGE_ID_OF_THE_APP);
+        boot.state.repositoryIds.put("qits-system-service", STORAGE_ID_OF_THE_APP);
         return boot;
     }
 
@@ -2228,7 +2226,7 @@ class PipelinePhasesTest {
         boolean[] posted = {false};
         CannedHttp http = new CannedHttp();
         http.answer(DEPLOYMENTS, () -> posted[0]
-                ? deployments(deploymentRow("d-1", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1"))
+                ? deployments(deploymentRow("d-1", "qits-system", RELEASE, "ACTIVE", "prod-qits-system.1"))
                 : deployments());
         http.answer(DOOR, () -> {
             posted[0] = true;
@@ -2242,7 +2240,7 @@ class PipelinePhasesTest {
         Boot boot = deployBoot(runner, http, Map.of());
         Recorder ctx = new Recorder();
 
-        new PipelinePhases(boot).seedDeploy("containers").action().run(ctx);
+        new PipelinePhases(boot).seedDeploy("system").action().run(ctx);
 
         assertThat(runner.lines()).anyMatch(line -> line.contains(" push -o qits.token=")
                 && line.endsWith("main:refs/heads/main"));
@@ -2250,12 +2248,12 @@ class PipelinePhasesTest {
                 && line.endsWith("refs/tags/" + RELEASE));
         assertThat(http.calls.stream().filter(DOOR::equals)).hasSize(1);
         assertThat(http.bodies.get(DOOR)).isEqualTo("{\"repoId\":\"" + STORAGE_ID_OF_THE_APP
-                + "\",\"projectId\":\"p-qits\",\"repoName\":\"qits-containers-service\","
-                + "\"application\":\"qits-containers\",\"version\":\"" + RELEASE + "\"}");
+                + "\",\"projectId\":\"p-qits\",\"repoName\":\"qits-system-service\","
+                + "\"application\":\"qits-system\",\"version\":\"" + RELEASE + "\"}");
         // qits:system: the bootstrap's own client, on the platform audience.
         assertThat(http.headers.get(DOOR)).containsEntry("Authorization", "Bearer bootstrap-bearer");
         assertThat(recordedAtTheDoor).singleElement().asString()
-                .contains("SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE);
+                .contains("SEED_DEPLOYED_QITS_SYSTEM=" + RELEASE);
         assertThat(ctx.logs).noneMatch(line -> line.startsWith("!! "));
         // Nothing is built: step two asks qits-ci for nothing at all.
         assertThat(http.calls).noneMatch(call -> call.contains("-qits-ci:"));
@@ -2267,12 +2265,12 @@ class PipelinePhasesTest {
      */
     @Test
     void anApplicationAlreadyLiveAtItsReleaseIsNeitherDeployedNorRecorded() throws Exception {
-        ScriptedRunner runner = deployDocker(List.of("prod-qits-containers.1.abc|Up 3 hours (healthy)"));
+        ScriptedRunner runner = deployDocker(List.of("prod-qits-system.1.abc|Up 3 hours (healthy)"));
         CannedHttp http = new CannedHttp().answer(DEPLOYMENTS, 200, deployments(
-                deploymentRow("d-0", "qits-containers", RELEASE, "ACTIVE", "prod-qits-containers.1.abc")).body());
+                deploymentRow("d-0", "qits-system", RELEASE, "ACTIVE", "prod-qits-system.1.abc")).body());
         Boot boot = deployBoot(runner, http, Map.of());
 
-        new PipelinePhases(boot).seedDeploy("containers").action().run(new Recorder());
+        new PipelinePhases(boot).seedDeploy("system").action().run(new Recorder());
 
         assertThat(http.calls).doesNotContain(DOOR);
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
@@ -2285,10 +2283,10 @@ class PipelinePhasesTest {
                 .answer(DOOR, 403, "qits:system required");
         Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("containers").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-containers " + RELEASE)
+                .hasMessageContaining("qits-system " + RELEASE)
                 .hasMessageContaining("403");
     }
 
@@ -2296,11 +2294,11 @@ class PipelinePhasesTest {
     @Test
     void aSeedIsNotHandedOverWhenANewerReleaseIsLive() throws Exception {
         CannedHttp http = new CannedHttp().answer(DEPLOYMENTS, 200, deployments(
-                deploymentRow("d-9", "qits-containers", "2099.101.1", "ACTIVE",
-                        "prod-qits-containers.1.abc")).body());
+                deploymentRow("d-9", "qits-system", "2099.101.1", "ACTIVE",
+                        "prod-qits-system.1.abc")).body());
         Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
 
-        new PipelinePhases(boot).seedDeploy("containers").action().run(new Recorder());
+        new PipelinePhases(boot).seedDeploy("system").action().run(new Recorder());
 
         assertThat(http.calls).doesNotContain(DOOR);
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
@@ -2315,7 +2313,7 @@ class PipelinePhasesTest {
     private static final String READ = "GET " + REQUESTS + "/rr-1";
     private static final String MAINTENANCE =
             "GET http://prod-qits-maintenance-goservice:8080/maintenance/api/repositories/"
-                    + "qits-containers-service";
+                    + "qits-system-service";
     private static final String BRANCH = "bootstrap/" + MAIN_SHA;
     private static final String COMMIT = "c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff";
 
@@ -2374,14 +2372,14 @@ class PipelinePhasesTest {
     @Test
     void theTrainReleasesARepositoryThroughOneRequest() throws Exception {
         Files.writeString(temp.resolve(".qits-bootstrap.env"),
-                "SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE + "\n", StandardCharsets.UTF_8);
+                "SEED_DEPLOYED_QITS_SYSTEM=" + RELEASE + "\n", StandardCharsets.UTF_8);
         int[] reads = {0};
         CannedHttp http = releasing(reads);
         ScriptedRunner runner = trainGit();
         Boot boot = trainBoot(runner, http, Map.of());
         Recorder ctx = new Recorder();
 
-        new PipelinePhases(boot).deploy("containers").action().run(ctx);
+        new PipelinePhases(boot).deploy("system").action().run(ctx);
 
         List<String> lines = runner.lines();
         int main = indexOf(lines, line -> line.endsWith("main:refs/heads/main"));
@@ -2400,7 +2398,7 @@ class PipelinePhasesTest {
         assertThat(http.headers.get(OPEN)).containsEntry("Authorization", "Bearer bootstrap-bearer");
         assertThat(reads[0]).isEqualTo(2);
         assertThat(ctx.logs).anyMatch(line -> line.contains("2026.1217.90000 FINALIZED"));
-        assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_QITS_CONTAINERS=" + RELEASE);
+        assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_QITS_SYSTEM=" + RELEASE);
     }
 
     private static int indexOf(List<String> lines, java.util.function.Predicate<String> test) {
@@ -2420,7 +2418,7 @@ class PipelinePhasesTest {
         ScriptedRunner runner = trainGit();
         Boot boot = trainBoot(runner, http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
                 .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("2026.1217.90000");
@@ -2440,7 +2438,7 @@ class PipelinePhasesTest {
                         + ",\"placement\":{\"outcome\":\"CREATED\"}}"));
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
-        new PipelinePhases(boot).deploy("containers").action().run(new Recorder());
+        new PipelinePhases(boot).deploy("system").action().run(new Recorder());
 
         assertThat(opens[0]).isEqualTo(2);
     }
@@ -2453,10 +2451,10 @@ class PipelinePhasesTest {
                 + request("REJECTED", ",\"detail\":\"Rejected: its build failed.\"") + "}");
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("qits-containers-service: qcs-rr-1 is REJECTED: Rejected: its build "
+                .hasMessage("qits-system-service: qcs-rr-1 is REJECTED: Rejected: its build "
                         + "failed..");
     }
 
@@ -2469,7 +2467,7 @@ class PipelinePhasesTest {
                 + "\"reason\":\"a pact changed\",\"detail\":[],\"satisfied\":false}]") + "}");
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("waits for approval")
@@ -2483,7 +2481,7 @@ class PipelinePhasesTest {
         http.answer(READ, 200, "{\"request\":" + request("PENDING", "") + "}");
         Boot boot = trainBoot(trainGit(), http, Map.of("QITS_RELEASE_TIMEOUT", "PT0.05S"));
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("containers").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("was not FINALIZED")
@@ -2503,17 +2501,17 @@ class PipelinePhasesTest {
         http.answer(MAINTENANCE, () -> switch (++asks[0]) {
             case 1 -> new Http.Response(404, "{\"message\":\"no repository\"}");
             case 2 -> new Http.Response(200, "{\"pins\":[{\"ecosystem\":\"maven\","
-                    + "\"name\":\"eu.wohlben.qits:qits-containers-driver\","
+                    + "\"name\":\"eu.wohlben.qits:qits-userflows\","
                     + "\"latest\":\"2026.1009.100140\"}]}");
             default -> new Http.Response(200, "{\"pins\":[{\"ecosystem\":\"maven\","
-                    + "\"name\":\"eu.wohlben.qits:qits-containers-driver\","
+                    + "\"name\":\"eu.wohlben.qits:qits-userflows\","
                     + "\"latest\":\"2026.1217.50000\"}]}");
         });
         Boot boot = trainBoot(trainGit(), http, Map.of());
         PipelinePhases phases = new PipelinePhases(boot);
-        phases.recordRelease("containers-driver", "2026.1217.50000");
+        phases.recordRelease("userflows", "2026.1217.50000");
 
-        phases.deploy("containers").action().run(new Recorder());
+        phases.deploy("system").action().run(new Recorder());
 
         assertThat(asks[0]).isEqualTo(3);
         assertThat(http.calls.indexOf(OPEN))
@@ -2527,12 +2525,12 @@ class PipelinePhasesTest {
         http.answer(MAINTENANCE, 200, "{\"pins\":[]}");
         Boot boot = trainBoot(trainGit(), http, Map.of("QITS_MAINTENANCE_TIMEOUT", "PT0.05S"));
         PipelinePhases phases = new PipelinePhases(boot);
-        phases.recordRelease("containers-driver", "2026.1217.50000");
+        phases.recordRelease("userflows", "2026.1217.50000");
 
-        assertThatThrownBy(() -> phases.deploy("containers").action().run(new Recorder()))
+        assertThatThrownBy(() -> phases.deploy("system").action().run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("QITS_MAINTENANCE_TIMEOUT")
-                .hasMessageContaining("eu.wohlben.qits:qits-containers-driver 2026.1217.50000");
+                .hasMessageContaining("eu.wohlben.qits:qits-userflows 2026.1217.50000");
         assertThat(http.calls).doesNotContain(OPEN);
     }
 

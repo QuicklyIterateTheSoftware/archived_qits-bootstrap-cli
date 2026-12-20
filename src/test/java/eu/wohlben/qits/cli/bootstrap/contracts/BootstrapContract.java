@@ -105,10 +105,9 @@ final class BootstrapContract {
     static final Provider GITHOST = new Provider("qits-githost-goservice", "qits-githost");
     static final Provider ARTIFACTS = new Provider("qits-artifacts-goservice", "qits-artifacts");
     static final Provider SYSTEM = new Provider("qits-system-goservice", "qits-system");
-    static final Provider CONTAINERS = new Provider("qits-containers-service", "qits-containers");
 
     static final List<Provider> PROVIDERS = List.of(PROJECTS, EVENTS, RELEASE, MAINTENANCE, DEPLOYMENTS, IDP,
-            GITHOST, ARTIFACTS, SYSTEM, CONTAINERS);
+            GITHOST, ARTIFACTS, SYSTEM);
 
     /**
      * What a row against a door that judges its caller sends: the credential the provider's state
@@ -967,17 +966,7 @@ final class BootstrapContract {
                     200, List.of(),
                     (base, params, recorded, op) -> assertThat(
                             system(base).greenlight(params.get("targetId")).ok()).isTrue(),
-                    "param targetId; the body-less greenlight answers 200"),
-
-            // qits-containers -------------------------------------------------------------------
-            new Case(CONTAINERS, Trigger.phase("seed-health"), "the machine gate is on",
-                    "listOwnerContainers",
-                    Request.get("/containers/api/containers/{owner}").with(JUNK_BEARER), 401,
-                    List.of(),
-                    (base, params, recorded, op) -> assertThat(new Http().get(
-                            base + "/containers/api/containers/" + params.get("owner"),
-                            JUNK_BEARER).status()).isEqualTo(401),
-                    "param owner (dev-qits-ci); a bearer no idp issued answers 401"));
+                    "param targetId; the body-less greenlight answers 200"));
 
     /** {@code environment} and {@code summary}: the slugs of a listing, as the phase reads them. */
     private static Call projectSlugs() {

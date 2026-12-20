@@ -268,13 +268,14 @@ class SeedPhasesTest {
     void theSeedLibrariesAreEveryJarASeedImageResolves() {
         assertThat(SeedPhases.SEED_LIBRARIES).containsExactly(
                 "userflows", "coding-agents", "integrations-quarkus", "registries", "eventstream",
-                "containers-driver", "containers");
+                "containers-driver");
+        // qits-4264: the container orchestrator's client is not seeded; the service is retired.
+        assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("containers");
         // qits-3182: qits-githost-events is not seeded; no consumer pins it.
         assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("githost");
         // Dependency order, and every pair is forced by a pom: the blob store is written against
         // qits-db-core (a module of qits-integrations-quarkus) since its DbRetry release,
-        // qits-eventstream against qits-db-core too,
-        // and the orchestrator's two libraries against qits-db-core and qits-eventstream both.
+        // qits-eventstream against qits-db-core too.
         // THE BLOB STORE HAS NO ENTRY, and needs none since 2026-08-30: it is a module of the
         // qits-registries reactor, which is published whole, so the registries entry is what puts
         // qits-blobstore in the registry — after the integrations, as it always was.
@@ -283,16 +284,8 @@ class SeedPhasesTest {
                 .containsSubsequence("integrations-quarkus", "registries");
         assertThat(SeedPhases.SEED_LIBRARIES)
                 .containsSubsequence("integrations-quarkus", "eventstream");
-        assertThat(SeedPhases.SEED_LIBRARIES)
-                .containsSubsequence("integrations-quarkus", "containers");
-        assertThat(SeedPhases.SEED_LIBRARIES).containsSubsequence("eventstream", "containers");
-        // The new library, beside eventstream and before the service that now depends on it.
-        assertThat(SeedPhases.SEED_LIBRARIES)
-                .containsSubsequence("eventstream", "containers-driver", "containers");
-        // containers is last, because the probe that skips the whole phase asks for
-        // qits-containers-client — the last thing this phase publishes, so its presence is the one
-        // honest answer for the whole set.
-        assertThat(SeedPhases.SEED_LIBRARIES).endsWith("containers");
+        // The docker driver, beside eventstream.
+        assertThat(SeedPhases.SEED_LIBRARIES).containsSubsequence("eventstream", "containers-driver");
         // <b>qits-userflows resolves nothing of ours and seventeen root poms resolve it.</b> It is
         // TEST-scoped in every one of them, which buys a store nothing: `mvn package -DskipTests`
         // resolves test-scoped dependencies too, so a bootstrap's first seed image build died on
@@ -302,14 +295,15 @@ class SeedPhasesTest {
     }
 
     /**
-     * The orchestrator is seeded by MODULE, and the git host not at all (qits-3182). Publishing a
-     * service repository whole would build its service to hand over a library; {@code -am} is what carries the root pom with
+     * A daemon is seeded by MODULE, and the git host not at all (qits-3182). Publishing a
+     * daemon repository whole would build its binary to hand over a library; {@code -am} is what carries the root pom with
      * it, without which the jar resolves nowhere.
      */
     @Test
-    void theOrchestratorPublishesItsClientAndNothingElse() {
+    void aDaemonPublishesItsProtocolAndALibraryPublishesWhole() {
         assertThat(SeedPhases.mavenModuleArgs(PlatformModel.GITHOST)).isEmpty();
-        assertThat(SeedPhases.mavenModuleArgs("containers")).isEqualTo(" -pl client -am");
+        assertThat(SeedPhases.mavenModuleArgs("system-runner-daemon"))
+                .isEqualTo(" -pl system-runner-protocol -am");
         assertThat(SeedPhases.mavenModuleArgs("containers-driver")).isEmpty();
         assertThat(SeedPhases.mavenModuleArgs("eventstream")).isEmpty();
         // Whole, and that is what carries the blob store: it is a module of this reactor.
@@ -358,7 +352,7 @@ class SeedPhasesTest {
     void aProtocolBuildCachesAndPurgesTheSameWay() {
         String script = new SeedPhases(
                 new Boot(TestConfig.from(Map.of()), new RunLog(temp.resolve("run.log"))))
-                .protocolScript("containers", List.of("2026.1.1"));
+                .protocolScript("system-runner-daemon", List.of("2026.1.1"));
 
         assertThat(script).contains("rm -rf /cache/repository/eu/wohlben/qits\n");
         assertThat(script).contains("-Dmaven.repo.local=/cache/repository");
@@ -368,7 +362,7 @@ class SeedPhasesTest {
                 .isLessThan(script.indexOf("rm -rf /cache/repository"));
         assertThat(script.indexOf("rm -rf /cache/repository")).isLessThan(script.indexOf("mvn "));
         // Still by module, and into the file repository only.
-        assertThat(script).contains(" -pl client -am")
+        assertThat(script).contains(" -pl system-runner-protocol -am")
                 .contains("-DaltDeploymentRepository=seed::default::file:///repo")
                 .doesNotContain("qits::default::");
     }
@@ -956,7 +950,7 @@ class SeedPhasesTest {
               <properties>
                 <qits.idp-golden-masters.version>2026.1027.165632</qits.idp-golden-masters.version>
                 <qits.idp-frontend-pacts-qits-edge-service.version>2026.1021.191659</qits.idp-frontend-pacts-qits-edge-service.version>
-                <qits.containers-service-pacts-qits-edge-service.version>2026.1028.12758</qits.containers-service-pacts-qits-edge-service.version>
+                <qits.deployments-service-pacts-qits-edge-service.version>2026.1028.12758</qits.deployments-service-pacts-qits-edge-service.version>
                 <qits.nowhere-app-pacts-qits-edge-service.version>2026.1001.1</qits.nowhere-app-pacts-qits-edge-service.version>
                 <qits.eventstream.version>2026.1018.151251</qits.eventstream.version>
               </properties>
@@ -993,7 +987,7 @@ class SeedPhasesTest {
                         "qits-idp-frontend_qits-ui-components-jslib_qits-edge-service.json");
             }
             if (line.contains("ls-tree --name-only 6dbeb40a:pacts")) {
-                return ScriptedRunner.ok("qits-containers-service_qits-edge-service.json");
+                return ScriptedRunner.ok("qits-deployments-service_qits-edge-service.json");
             }
             if (line.contains("show 2026.1021.191659:.config/qits/release.yml")) {
                 return ScriptedRunner.ok("contracts:", "  application: qits-idp");
@@ -1054,10 +1048,10 @@ class SeedPhasesTest {
                         + " -Dversion=2026.1021.191659")
                 .contains("'-DgeneratePom.description=qits-idp pacts with qits-edge-service"
                         + " (contracts)'")
-                .contains("-DartifactId=qits-containers-service-pacts-qits-edge-service"
+                .contains("-DartifactId=qits-deployments-service-pacts-qits-edge-service"
                         + " -Dversion=2026.1028.12758")
                 // No release.yml read for that one: the description falls back to the repository.
-                .contains("'-DgeneratePom.description=qits-containers-service pacts with"
+                .contains("'-DgeneratePom.description=qits-deployments-service pacts with"
                         + " qits-edge-service (contracts)'")
                 .doesNotContain("golden-masters").doesNotContain("nowhere");
         // The bytes are archives of the consumers' checkouts at the release — the commit, where
@@ -1068,7 +1062,7 @@ class SeedPhasesTest {
                         .resolve("qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar")
                 + " 2026.1021.191659 -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("git -C "
-                + boot.state.repoDir("containers") + " archive") && line.contains(" 6dbeb40a -- pacts"));
+                + boot.state.repoDir("deployments") + " archive") && line.contains(" 6dbeb40a -- pacts"));
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker cp ") && line.endsWith(
                 "cid-7:/tmp/qits-idp-frontend-pacts-qits-edge-service@2026.1021.191659.tar"));
         assertThat(runner.lines()).contains("docker start -a cid-7");
@@ -1290,21 +1284,19 @@ class SeedPhasesTest {
     /**
      * <b>maven-seed resolves what it did not build from the file repository</b> — the golden
      * masters the contracts kits compile against — never from the live registry its poms default
-     * to; and builds qits-containers' contracts kit where the tree has one.
+     * to. Every seed library is published whole (qits-4264: the container orchestrator's client,
+     * the one module-shaped entry, left with the service).
      */
     @Test
-    void theMavenSeedResolvesFromTheFileRepositoryAndBuildsTheContainersContractsKit() {
+    void theMavenSeedResolvesFromTheFileRepository() {
         String script = SeedPhases.seedScript(Map.of());
 
         assertThat(script.lines().filter(line -> line.startsWith("cd /src-")))
                 .allSatisfy(line -> assertThat(line)
-                        .contains(" -Dqits.maven.repository.url=file:///repo"));
-        assertThat(script).contains("cd /src-containers && mvn -B -ntp deploy -DskipTests"
-                + " -pl client$([ -f client-contracts/pom.xml ] && echo ,client-contracts || true)"
-                + " -am");
-        // A protocol build keeps the module its consumers resolve.
-        assertThat(SeedPhases.mavenModuleArgs("containers")).isEqualTo(" -pl client -am");
-        assertThat(SeedPhases.seedModuleArgs(PlatformModel.GITHOST)).isEmpty();
+                        .contains(" -Dqits.maven.repository.url=file:///repo")
+                        .doesNotContain(" -pl "));
+        assertThat(script).doesNotContain("/src-containers ");
+        assertThat(script).contains("cd /src-containers-driver && mvn -B -ntp deploy -DskipTests");
     }
 
     // --- the runner library (qits-1547) ----------------------------------------------------------
@@ -1801,7 +1793,7 @@ class SeedPhasesTest {
      */
     @Test
     void aDeployableStandsAtItsNewestRelease() {
-        assertThat(SeedPhases.bootIdentity("containers", ESTATE, TAGS)).isEqualTo("2026.812.153438");
+        assertThat(SeedPhases.bootIdentity("system", ESTATE, TAGS)).isEqualTo("2026.812.153438");
     }
 
     /** A release publisher's output is a coordinate consumers pin, so it follows its tag too. */
@@ -1829,9 +1821,9 @@ class SeedPhasesTest {
     /** In scope but never released: main, which is what an empty answer means to the caller. */
     @Test
     void aRepositoryWithNoReleaseStaysOnMain() {
-        assertThat(SeedPhases.bootIdentity("containers", ESTATE, List.of())).isEmpty();
+        assertThat(SeedPhases.bootIdentity("system", ESTATE, List.of())).isEmpty();
         // A stray tag is not a release.
-        assertThat(SeedPhases.bootIdentity("containers", ESTATE, List.of("latest"))).isEmpty();
+        assertThat(SeedPhases.bootIdentity("system", ESTATE, List.of("latest"))).isEmpty();
     }
 
     /**
@@ -1843,7 +1835,7 @@ class SeedPhasesTest {
      */
     @Test
     void nothingButTheNameAndTheTagsDecidesWhatACheckoutStandsAt() {
-        assertThat(SeedPhases.bootIdentity("containers", ESTATE, TAGS)).isEqualTo("2026.812.153438");
+        assertThat(SeedPhases.bootIdentity("system", ESTATE, TAGS)).isEqualTo("2026.812.153438");
         assertThat(SeedPhases.bootIdentity("eventstream", ESTATE, TAGS)).isEqualTo("2026.812.153438");
         assertThat(SeedPhases.bootIdentity("spa-projects", ESTATE, TAGS)).isEmpty();
     }
@@ -1973,7 +1965,7 @@ class SeedPhasesTest {
     @Test
     void aBootstrapFromNothingPlacesPrivateApplicationsOnThePrivateServer() {
         for (String app : List.of("deployments", "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS,
-                PlatformModel.GITHOST, PlatformModel.PROJECTS, "containers", "system",
+                PlatformModel.GITHOST, PlatformModel.PROJECTS, "system",
                 PlatformModel.WORKSPACES)) {
             assertThat(SeedPhases.pgPlacement(app, false, false)).as(app)
                     .isEqualTo(PlatformModel.PRIVATE_POSTGRES);
