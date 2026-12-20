@@ -43,7 +43,7 @@
         <!-- Every docker argv and the process host that runs it (qits-2212): the library the
              platform's own docker callers use, so a docker behaviour fix lands once. Released by
              qits-containers-javalib; qits-maintenance bumps it. -->
-        <qits.containers-driver.version>2026.1218.184809</qits.containers-driver.version>
+        <qits.containers-driver.version>2026.1220.170942</qits.containers-driver.version>
 
         <!-- The v7 id generator (qits-2910): Ids.newId() mints a time-ordered UUID. qits-arch-rules
              (test scope) is this repository's first use of IdRules, the shared ArchUnit rule that
@@ -62,7 +62,7 @@
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
              per repository and waits for maintenance to take in what it released. -->
-        <qits.release-golden-masters.version>2026.1218.200555</qits.release-golden-masters.version>
+        <qits.release-golden-masters.version>2026.1220.170733</qits.release-golden-masters.version>
         <qits.maintenance-golden-masters.version>2026.1220.164214</qits.maintenance-golden-masters.version>
         <qits.deployments-golden-masters.version>2026.1220.153522</qits.deployments-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
