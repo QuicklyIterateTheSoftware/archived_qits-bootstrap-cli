@@ -63,7 +63,7 @@
         <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
              per repository and waits for maintenance to take in what it released. -->
         <qits.release-golden-masters.version>2026.1218.200555</qits.release-golden-masters.version>
-        <qits.maintenance-golden-masters.version>2026.1217.174603</qits.maintenance-golden-masters.version>
+        <qits.maintenance-golden-masters.version>2026.1220.164214</qits.maintenance-golden-masters.version>
         <qits.deployments-golden-masters.version>2026.1220.153522</qits.deployments-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1219.203635</qits.githost-golden-masters.version>
