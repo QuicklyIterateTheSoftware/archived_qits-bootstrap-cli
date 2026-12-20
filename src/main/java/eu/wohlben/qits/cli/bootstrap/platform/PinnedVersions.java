@@ -71,9 +71,8 @@ public final class PinnedVersions {
      * repository rename moves nothing here.
      * <p>
      * Several properties share a producer, and that is the reactor's doing rather than an
-     * accident: {@code qits-integrations-quarkus} publishes six jars a consumer pins one at a time,
-     * and {@code qits-registries} carries the blob store as a module since 2026-08-30. Two
-     * properties name a repository that is a SERVICE and publishes library modules — the
+     * accident: {@code qits-integrations-quarkus} publishes six jars a consumer pins one at a time.
+     * Two properties name a repository that is a SERVICE and publishes library modules — the
      * orchestrator's client pair. {@link PlatformModel#mavenModule}
      * says which modules, and this reader uses that answer to decide which of a tag's own pins are
      * really needed.
@@ -88,8 +87,6 @@ public final class PinnedVersions {
     static final Map<String, String> PRODUCERS = Map.ofEntries(
             Map.entry("eventstream", "eventstream"),
             Map.entry("containers-driver", "containers-driver"),
-            Map.entry("blobstore", "registries"),
-            Map.entry("registries", "registries"),
             Map.entry("integrations-quarkus", "integrations-quarkus"),
             Map.entry("db-core", "integrations-quarkus"),
             Map.entry("arch-rules", "integrations-quarkus"),
@@ -108,10 +105,6 @@ public final class PinnedVersions {
             // qits-system pins the target's runner the same way (qits-1535).
             Map.entry("system-runner-protocol", "system-runner-daemon"),
             Map.entry("userflows", "userflows"),
-            // One property for the harness reactor's two jars, spelled two ways: qits-workspace-
-            // daemon says <qits.coding-agents.version>, qits-projects-daemon
-            // <qits-coding-agents.version>. PIN reads both.
-            Map.entry("coding-agents", "coding-agents"),
             // qits-maintenance-service pins the boot-order library by <qits.bootstrap-graph.version>
             // (qits-3); its release replay publishes it, and a lagging pin is one more tag to replay.
             Map.entry("bootstrap-graph", "bootstrap-javalib"));

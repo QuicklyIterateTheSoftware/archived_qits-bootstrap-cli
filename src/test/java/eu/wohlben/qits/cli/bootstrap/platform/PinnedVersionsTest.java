@@ -172,7 +172,6 @@ class PinnedVersionsTest {
     void onlyThePinsTheBuiltModulesUseCountForARepositoryPublishedByModule() {
         pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
         pom("eventstream", "2026.817.202549", library("2026.817.202549"));
-        pom("registries", PinnedVersions.HEAD, library("2026.905.90028"));
         pom("containers", PinnedVersions.HEAD, library("2026.905.1"));
         pom("containers", "2026.820.65553", """
                 <project><artifactId>qits-containers</artifactId><version>2026.820.65553</version>
@@ -203,7 +202,6 @@ class PinnedVersionsTest {
         assertThat(pins.extraVersions("eventstream")).containsExactly("2026.817.202549");
         // The blob store version that tag names is in no repository any more, and the module the
         // seed builds does not depend on it. Nothing chases it and nothing warns.
-        assertThat(pins.extraVersions("registries")).isEmpty();
         assertThat(pins.warnings()).isEmpty();
     }
 
@@ -217,10 +215,12 @@ class PinnedVersionsTest {
         // qits-githost-events is gone (qits-3182): no consumer pins it.
         assertThat(PinnedVersions.PRODUCERS).containsEntry("db-core", "integrations-quarkus")
                 .containsEntry("auth-core", "integrations-quarkus")
-                .containsEntry("blobstore", "registries")
                 .containsEntry("containers-client", "containers")
                 .containsEntry("containers-driver", "containers-driver")
-                .doesNotContainKey("githost-events");
+                .doesNotContainKey("githost-events")
+                .doesNotContainKey("blobstore")
+                .doesNotContainKey("registries")
+                .doesNotContainKey("coding-agents");
     }
 
     /** A property nothing publishes is said once rather than chased. */
@@ -234,9 +234,7 @@ class PinnedVersionsTest {
     }
 
     /**
-     * <b>The agent harness is pinned two ways, and both are pins.</b> qits-workspace-daemon says
-     * {@code <qits.coding-agents.version>}, qits-projects-daemon {@code <qits-coding-agents.version>}.
-     * A reader that saw only the first let the second daemon's lagging pin go unpublished.
+     * <b>Pins are accepted in both dot and dash spellings</b> (matching open and close tags).
      */
     @Test
     void theHarnessIsAPinInBothItsSpellings() {
@@ -249,25 +247,6 @@ class PinnedVersionsTest {
         // Mismatched open and close tags are no pin.
         assertThat(PinnedVersions.pinsIn(
                 "<qits-coding-agents.version>1</qits.coding-agents.version>")).isEmpty();
-
-        pom("coding-agents", PinnedVersions.HEAD, library("2026.909.122712"));
-        pom("coding-agents", "2026.909.101408", library("2026.909.101408"));
-        pom("coding-agents", "2026.909.111643", library("2026.909.111643"));
-        pom("workspace-daemon", PinnedVersions.HEAD,
-                library("1.0.0", "coding-agents", "2026.909.111643"));
-        pom("projects-daemon", PinnedVersions.HEAD, """
-                <project><artifactId>qits-projects-daemon</artifactId><version>1.0.0</version>
-                <properties>
-                  <qits-coding-agents.version>2026.909.101408</qits-coding-agents.version>
-                </properties></project>
-                """);
-
-        PinnedVersions pins =
-                PinnedVersions.read(List.of("workspace-daemon", "projects-daemon"), source, ESTATE_PRODUCERS);
-
-        assertThat(pins.extraVersions("coding-agents"))
-                .containsExactly("2026.909.101408", "2026.909.111643");
-        assertThat(pins.warnings()).isEmpty();
     }
 
     @Test
@@ -361,13 +340,13 @@ class PinnedVersionsTest {
     @Test
     void anImagePinnedByAnotherImagesTagIsFollowedThrough() {
         releases.put("oci-workspace", "2026.905.92439");
-        releases.put("workspace-daemon", "2026.905.92112");
+        releases.put("workspace-godaemon", "2026.905.92112");
         // The daemon's main pins a base four releases back...
-        dockerfile("workspace-daemon", PinnedVersions.HEAD, "docker/Dockerfile",
+        dockerfile("workspace-godaemon", PinnedVersions.HEAD, "docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.dev.localhost:8080/qits/workspace-base:2026.904.223651\n"
                         + "FROM ${WORKSPACE_BASE}\n");
         // ...and the daemon release something else pins names an older base still.
-        dockerfile("workspace-daemon", "2026.904.223250", "docker/Dockerfile",
+        dockerfile("workspace-godaemon", "2026.904.223250", "docker/Dockerfile",
                 "ARG WORKSPACE_BASE=qits/workspace-base:2026.902.143920\nFROM ${WORKSPACE_BASE}\n");
         dockerfile("oci-workspace", "2026.904.223651", "Dockerfile", "FROM debian:13\n");
         dockerfile("oci-workspace", "2026.902.143920", "Dockerfile", "FROM debian:13\n");
@@ -377,9 +356,9 @@ class PinnedVersionsTest {
                         + "FROM ${WORKSPACE_IMAGE}\n");
 
         PinnedVersions pins = PinnedVersions.read(
-                List.of("editor", "workspace-daemon", "oci-workspace"), source, ESTATE_PRODUCERS);
+                List.of("editor", "workspace-godaemon", "oci-workspace"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("workspace-daemon")).containsExactly("2026.904.223250");
+        assertThat(pins.extraVersions("workspace-godaemon")).containsExactly("2026.904.223250");
         // Oldest first, which is the order they are replayed in.
         assertThat(pins.extraVersions("oci-workspace"))
                 .containsExactly("2026.902.143920", "2026.904.223651");
@@ -390,10 +369,10 @@ class PinnedVersionsTest {
     @Test
     void anImagePinOnTheNewestReleaseIsNotAnExtra() {
         releases.put("oci-workspace", "2026.905.92439");
-        dockerfile("workspace-daemon", PinnedVersions.HEAD, "docker/Dockerfile",
+        dockerfile("workspace-godaemon", PinnedVersions.HEAD, "docker/Dockerfile",
                 "FROM qits/workspace-base:2026.905.92439\n");
 
-        assertThat(PinnedVersions.read(List.of("workspace-daemon"), source, ESTATE_PRODUCERS)
+        assertThat(PinnedVersions.read(List.of("workspace-godaemon"), source, ESTATE_PRODUCERS)
                 .extraVersions("oci-workspace")).isEmpty();
     }
 
@@ -402,9 +381,8 @@ class PinnedVersionsTest {
     void everyQitsImageNamesItsPublisher() {
         assertThat(ESTATE_PRODUCERS.images())
                 .containsEntry("qits/workspace-base", "oci-workspace")
-                .containsEntry("qits/workspace", "workspace-daemon")
-                .containsEntry("qits/projects-daemon", "projects-daemon")
-                .containsEntry("qits/project-agent", "projects-daemon");
+                .containsEntry("qits/workspace", "workspace-godaemon")
+                .doesNotContainKeys("qits/projects-daemon", "qits/project-agent");
         // Derived from each replay's release.yml, so a publisher that grows an image says so in
         // one place — and only a replay publishes one: a deploy's image is its own deployment.
         assertThat(ESTATE_PRODUCERS.images().values())

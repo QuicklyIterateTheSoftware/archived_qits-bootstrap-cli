@@ -267,20 +267,14 @@ class SeedPhasesTest {
     @Test
     void theSeedLibrariesAreEveryJarASeedImageResolves() {
         assertThat(SeedPhases.SEED_LIBRARIES).containsExactly(
-                "userflows", "coding-agents", "integrations-quarkus", "registries", "eventstream",
+                "userflows", "integrations-quarkus", "eventstream",
                 "containers-driver", "containers");
         // qits-3182: qits-githost-events is not seeded; no consumer pins it.
         assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("githost");
-        // Dependency order, and every pair is forced by a pom: the blob store is written against
-        // qits-db-core (a module of qits-integrations-quarkus) since its DbRetry release,
-        // qits-eventstream against qits-db-core too,
+        // Dependency order, and every pair is forced by a pom: qits-eventstream against qits-db-core
         // and the orchestrator's two libraries against qits-db-core and qits-eventstream both.
-        // THE BLOB STORE HAS NO ENTRY, and needs none since 2026-08-30: it is a module of the
-        // qits-registries reactor, which is published whole, so the registries entry is what puts
-        // qits-blobstore in the registry — after the integrations, as it always was.
-        assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("blobstore");
-        assertThat(SeedPhases.SEED_LIBRARIES)
-                .containsSubsequence("integrations-quarkus", "registries");
+        assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("blobstore", "registries",
+                "coding-agents");
         assertThat(SeedPhases.SEED_LIBRARIES)
                 .containsSubsequence("integrations-quarkus", "eventstream");
         assertThat(SeedPhases.SEED_LIBRARIES)
@@ -651,14 +645,14 @@ class SeedPhasesTest {
         });
         Boot boot = protocolBoot(runner, new CannedHttp());
         Files.writeString(Files.createDirectories(boot.state.repoDir("projects")).resolve("pom.xml"),
-                "<qits.workspace-daemon-protocol.version>2026.1030.80103"
-                        + "</qits.workspace-daemon-protocol.version>", StandardCharsets.UTF_8);
+                "<qits.system-runner-protocol.version>2026.1030.80103"
+                        + "</qits.system-runner-protocol.version>", StandardCharsets.UTF_8);
         Files.writeString(boot.state.repoDir("system").resolve("pom.xml"),
-                "<qits.workspace-daemon-protocol.version>2026.1030.124906"
-                        + "</qits.workspace-daemon-protocol.version>", StandardCharsets.UTF_8);
+                "<qits.system-runner-protocol.version>2026.1030.124906"
+                        + "</qits.system-runner-protocol.version>", StandardCharsets.UTF_8);
 
-        new SeedPhases(boot).protocolSeed(List.of("projects", "system"), "workspace-daemon",
-                "qits-workspace-daemon-protocol", "qits.workspace-daemon-protocol.version")
+        new SeedPhases(boot).protocolSeed(List.of("projects", "system"), "system-runner-daemon",
+                "qits-system-runner-protocol", "qits.system-runner-protocol.version")
                 .action().run(new Recorder());
 
         String script = runner.argv.stream()
@@ -666,7 +660,7 @@ class SeedPhasesTest {
                 .findFirst().orElseThrow().getLast();
         assertThat(script.lines().filter(line -> line.startsWith("cd ")).toList())
                 .anySatisfy(line -> assertThat(line).startsWith("cd /src@2026.1030.80103 &&")
-                        .contains("-pl workspace-daemon-protocol -am")
+                        .contains("-pl system-runner-protocol -am")
                         .endsWith("seed::default::file:///repo"))
                 .anySatisfy(line -> assertThat(line).startsWith("cd /src@2026.1030.124906 &&")
                         .endsWith("seed::default::file:///repo"));
@@ -2137,36 +2131,35 @@ class SeedPhasesTest {
 
     /**
      * <b>Every version of every workspace-side image, closed over its bases</b>: qits/workspace at
-     * each consumer's pin, qits/project-agent at the version qits-projects' Dockerfile pins
-     * (qits-3398), the workspace bases their Dockerfiles name at those tags, and the browser
-     * base and qits binary each base names.
+     * each consumer's pin and at the version qits-projects' Dockerfile pins (qits-4214), the
+     * workspace bases its Dockerfile names at those tags, and the browser base and qits binary
+     * each base names.
      */
     @Test
     void theWorkspaceImagesAreClosedOverTheirBases() {
         Map<String, String> poms = Map.of(
                 PlatformModel.WORKSPACES, goPin("10"),
                 "system", pom(SeedPhases.WORKSPACE_IMAGE_PIN, "11"));
-        String agentPin = "ARG " + SeedPhases.AGENT_IMAGE_ARG
-                + "=registry.qits.${QITS_DOMAIN}/qits/project-agent:20\n";
+        String projectsPin = "ARG " + SeedPhases.WORKSPACE_IMAGE_ARG
+                + "=registry.qits.${QITS_DOMAIN}/qits/workspace:20\n";
         Map<String, String> files = new java.util.HashMap<>();
-        files.put("workspace-daemon@10:docker/Dockerfile",
+        files.put("workspace-godaemon@10:docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:1\n");
-        files.put("workspace-daemon@11:docker/Dockerfile",
+        files.put("workspace-godaemon@11:docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:2\n");
-        files.put("projects-daemon@20:docker/Dockerfile.projects",
-                "ARG BASE=qits/workspace-base:1\n");
+        files.put("workspace-godaemon@20:docker/Dockerfile",
+                "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:1\n");
         for (String base : List.of("1", "2")) {
             files.put("oci-workspace@" + base + ":Dockerfile", "ARG BROWSER_BASE=registry.qits."
                     + "${QITS_DOMAIN}/qits/build-images/node-browser-base:99\n");
             files.put("oci-workspace@" + base + ":pom.xml", pom(SeedPhases.CLI_PIN, "c" + base));
         }
 
-        SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(poms, agentPin,
+        SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(poms, projectsPin,
                 releases(files));
 
         assertThat(closure.workspaces()).containsExactlyInAnyOrderEntriesOf(
-                Map.of("10", "1", "11", "2"));
-        assertThat(closure.agents()).containsExactlyInAnyOrderEntriesOf(Map.of("20", "1"));
+                Map.of("10", "1", "11", "2", "20", "1"));
         assertThat(closure.bases()).containsExactlyInAnyOrderEntriesOf(
                 Map.of("1", "99", "2", "99"));
         assertThat(closure.browserBases()).containsExactly("99");
@@ -2174,24 +2167,25 @@ class SeedPhasesTest {
     }
 
     /**
-     * <b>The Go qits-projects pins the agent image in its Dockerfile</b> (qits-3398): the tag of
-     * {@code ARG PROJECT_AGENT_IMAGE}. No file or no argument pins none; a tag that is no release
+     * <b>The Go qits-projects pins qits/workspace in its Dockerfile</b> (qits-4214): the tag of
+     * {@code ARG WORKSPACE_IMAGE}. No file or no argument pins none; a tag that is no release
      * stops the boot. The estate's own Dockerfile carries a release.
      */
     @Test
-    void theGoProjectsServicePinsTheAgentImageInItsDockerfile() throws IOException {
-        assertThat(SeedPhases.agentImagePin(
-                "ARG PROJECT_AGENT_IMAGE=registry.qits.${QITS_DOMAIN}/qits/project-agent:"
-                        + "2026.1217.94603\n")).isEqualTo("2026.1217.94603");
-        assertThat(SeedPhases.agentImagePin(null)).isNull();
-        assertThat(SeedPhases.agentImagePin("FROM scratch\n")).isNull();
-        assertThatThrownBy(() -> SeedPhases.agentImagePin(
-                "ARG PROJECT_AGENT_IMAGE=registry.qits.${QITS_DOMAIN}/qits/project-agent:${V}\n"))
+    void theGoProjectsServicePinsTheWorkspaceImageInItsDockerfile() throws IOException {
+        assertThat(SeedPhases.projectsWorkspaceImagePin(
+                "ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:"
+                        + "2026.1220.155923\n")).isEqualTo("2026.1220.155923");
+        assertThat(SeedPhases.projectsWorkspaceImagePin(null)).isNull();
+        assertThat(SeedPhases.projectsWorkspaceImagePin("FROM scratch\n")).isNull();
+        assertThatThrownBy(() -> SeedPhases.projectsWorkspaceImagePin(
+                "ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:${V}\n"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-projects-goservice")
-                .hasMessageContaining(SeedPhases.AGENT_IMAGE_FILE);
-        assertThat(SeedPhases.agentImagePin(Files.readString(Path.of("src/test/resources/estate/"
-                + "qits-projects-goservice/files/docker/Dockerfile.fixture"))))
+                .hasMessageContaining(SeedPhases.PROJECTS_WORKSPACE_IMAGE_FILE);
+        assertThat(SeedPhases.projectsWorkspaceImagePin(Files.readString(Path.of(
+                "src/test/resources/estate/qits-projects-goservice/files/docker/"
+                        + "Dockerfile.fixture"))))
                 .matches("\\d{4}\\.\\d+\\.\\d+");
     }
 
@@ -2204,11 +2198,11 @@ class SeedPhasesTest {
                 Map.of(PlatformModel.WORKSPACES, goPin("10")), null,
                 releases(Map.of())))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-workspace-daemon 10")
+                .hasMessageContaining("qits-workspace-godaemon 10")
                 .hasMessageContaining("git fetch --tags");
         assertThatThrownBy(() -> SeedPhases.workspaceImages(
                 Map.of(PlatformModel.WORKSPACES, goPin("10")), null,
-                releases(Map.of("workspace-daemon@10:docker/Dockerfile",
+                releases(Map.of("workspace-godaemon@10:docker/Dockerfile",
                         "ARG WORKSPACE_BASE=${BASE}\n"))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("names no versioned base");

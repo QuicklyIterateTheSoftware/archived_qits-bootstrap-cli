@@ -29,8 +29,6 @@ class PlatformModelTest {
                 .isEqualTo("services/qits-idp-service");
         // The byte plane's own, each in the directory its ROLE puts it in: one library and two
         // services, whatever plane the services are on.
-        assertThat(PlatformModel.repoPath("registries"))
-                .isEqualTo("libs/qits-registries-javalib");
         assertThat(PlatformModel.repoPath(PlatformModel.GITHOST)).isEqualTo("services/qits-githost-goservice");
         assertThat(PlatformModel.repoPath("docs")).isEqualTo("services/qits-docs-service");
         // The container orchestrator: a service, so services/ and docker/Dockerfile, and its wire
@@ -41,12 +39,10 @@ class PlatformModelTest {
         assertThat(PlatformModel.wireAlias("containers", "prod")).isEqualTo("prod-qits-containers");
         assertThat(PlatformModel.pdNamePrefix("containers", "prod"))
                 .isEqualTo("qits-pd-prod-qits-containers-");
-        // The two daemons that joined the replay set on 2026-08-10. The default arm would clone
-        // services/ from GitHub and the sources phase would fail on a directory nobody has.
-        assertThat(PlatformModel.repoPath("workspace-daemon"))
-                .isEqualTo("daemons/qits-workspace-daemon");
-        assertThat(PlatformModel.repoPath("projects-daemon"))
-                .isEqualTo("daemons/qits-projects-daemon");
+        // The unified Go agent daemon (qits-4214). The default arm would clone services/ from
+        // GitHub and the sources phase would fail on a directory nobody has.
+        assertThat(PlatformModel.repoPath("workspace-godaemon"))
+                .isEqualTo("daemons/qits-workspace-godaemon");
         // The renamed repositories: the DIRECTORY is the repository's name, which is no longer the
         // application name the model is keyed by.
         assertThat(PlatformModel.repoPath("oci")).isEqualTo("images/qits-build-images-oci");
@@ -93,7 +89,6 @@ class PlatformModelTest {
         assertThat(PlatformModel.repo("oci")).isEqualTo("qits-build-images-oci");
         assertThat(PlatformModel.repo("oci-workspace")).isEqualTo("qits-workspace-oci");
         assertThat(PlatformModel.repo("eventstream")).isEqualTo("qits-eventstream-javalib");
-        assertThat(PlatformModel.repo("registries")).isEqualTo("qits-registries-javalib");
         assertThat(PlatformModel.repo("userflows")).isEqualTo("qits-userflows-javalib");
         assertThat(PlatformModel.repo("integrations-angular"))
                 .isEqualTo("qits-integrations-angular-jslib");
@@ -340,7 +335,6 @@ class PlatformModelTest {
         expected.put("containers-driver", "qits-containers-javalib");
         expected.put("integrations-angular", "qits-integrations-angular-jslib");
         expected.put("integrations-quarkus", "qits-integrations-quarkus-javalib");
-        expected.put("registries", "qits-registries-javalib");
         expected.put("userflows", "qits-userflows-javalib");
         // The Go libraries the Go githost builds against (qits-3155).
         expected.put("integrations-golib", "qits-integrations-golib");
@@ -351,16 +345,12 @@ class PlatformModelTest {
         expected.put("oci-postgresql", "qits-database-oci");
         expected.put("oci-workspace", "qits-workspace-oci");
         expected.put("oci-workspace-editor", "qits-workspace-editor-oci");
-        // The daemons keep the name they have, already in the grammar.
-        expected.put("projects-daemon", "qits-projects-daemon");
-        expected.put("workspace-daemon", "qits-workspace-daemon");
+        // The unified Go agent daemon keeps the name it has, already in the grammar (qits-4214).
+        expected.put("workspace-godaemon", "qits-workspace-godaemon");
         // The target's runner, the same shape (qits-1535).
         expected.put("system-runner-daemon", "qits-system-runner-daemon");
         // The runner library its consumers pin, seeded since qits-1547.
         expected.put("runner", "qits-runner-javalib");
-        // The agent harness, born on 2026-09-08 under a name outside the grammar. The wrapper
-        // declares it so, and the boot follows the wrapper.
-        expected.put("coding-agents", "qits-coding-agents");
         // The boot-order library (qits-3): the default qits-<name> is already its repository.
         expected.put("bootstrap-javalib", "qits-bootstrap-javalib");
         // Deployed by the train; toggles named by its application (qits-3320),
@@ -382,24 +372,13 @@ class PlatformModelTest {
     }
 
     /**
-     * The one repository whose name says no role. qits-coding-agents was created on 2026-09-08
-     * after the renames, and {@code qits-agents-javalib} would be its grammar name. Renaming it is
-     * an estate decision, not this program's: the boot clones what the wrapper declares.
-     */
-    private static final String OUT_OF_GRAMMAR = "coding-agents";
-
-    /**
-     * <b>The renames are complete, so every repository says its role in its own name.</b> There is
-     * no exception left: the home page was the last one, and it is out of the model entirely since
-     * 2026-08-30, and it is the assertion a half-taught rename fails: a repository left at its old
-     * spelling ends in none of these.
+     * <b>The renames are complete, so every repository says its role in its own name.</b>
      */
     @Test
     void noRepositoryIsLeftAtAStaleName() {
         assertThat(ESTATE.repos())
-                .filteredOn(name -> !name.equals(OUT_OF_GRAMMAR))
                 .allSatisfy(name -> assertThat(PlatformModel.repo(name)).as(name)
-                        .matches(".*-(service|goservice|frontend|daemon|oci|cli|javalib|jslib|golib|monorepo)$"));
+                        .matches(".*-(service|goservice|frontend|daemon|godaemon|oci|cli|javalib|jslib|golib|monorepo)$"));
         // And the spellings the renames replaced are gone: a name that resolves to no repository on
         // the git host creates one, pushes to it, and waits an hour for a build nobody asked for.
         assertThat(ESTATE.repos().stream().map(PlatformModel::repo))
@@ -529,6 +508,10 @@ class PlatformModelTest {
         assertThat(PlatformModel.contractProvider("workspaces")).isEqualTo(PlatformModel.WORKSPACES);
         assertThat(PlatformModel.contractProvider("registry")).isEqualTo(PlatformModel.ARTIFACTS);
         assertThat(PlatformModel.contractProvider("events")).isEqualTo(PlatformModel.EVENTS);
+        assertThat(PlatformModel.contractProvider("workspace-daemon"))
+                .isEqualTo(PlatformModel.WORKSPACE_DAEMON);
+        assertThat(PlatformModel.contractProvider("projects-daemon"))
+                .isEqualTo(PlatformModel.WORKSPACE_DAEMON);
         assertThat(PlatformModel.contractProvider("ci")).isEqualTo("ci");
     }
 
@@ -771,24 +754,6 @@ class PlatformModelTest {
     }
 
     /**
-     * The shared agent harness, added on 2026-09-10. Both agent daemons resolve its jars from the
-     * store, so it is cloned, hosted and seed-published like qits-userflows — and neither deployed
-     * nor replayed: nothing pins an image of it, and the seed publishes put its jars in the store.
-     */
-    @Test
-    void theAgentHarnessIsASeededLibrary() {
-        assertThat(ESTATE.order().pushes()).contains("coding-agents");
-        assertThat(ESTATE.deploys()).doesNotContain("coding-agents");
-        // A replay since qits-3: both agent daemons and qits-workspaces pin its jars at a calver,
-        // and being seed-built is no exemption.
-        assertThat(ESTATE.order().replays()).contains("coding-agents");
-        assertThat(PlatformModel.repo("coding-agents")).isEqualTo("qits-coding-agents");
-        assertThat(PlatformModel.nameOf("qits-coding-agents")).isEqualTo("coding-agents");
-        assertThat(PlatformModel.mavenModule("coding-agents")).isEmpty();
-        assertThat(ESTATE.carriesVersionIdentity("coding-agents")).isTrue();
-    }
-
-    /**
      * Every publisher whose release is replayed needs a repository on the git host, a checkout and a
      * main history — which is what being a push gets it. A replay that were no push would have no
      * source directory to read a tag out of, and the replay phase fails on a path nobody cloned.
@@ -796,14 +761,12 @@ class PlatformModelTest {
     @Test
     void everyReleasePublisherIsARepositoryTheBootstrapSeeds() {
         assertThat(ESTATE.order().pushes()).containsAll(ESTATE.order().replays());
-        // Dependency order, and the one pair that is load-bearing: the daemon builds pull
+        // Dependency order, and the one pair that is load-bearing: the daemon build pulls
         // qits/workspace-base at a pinned version, and the base's own replay is what publishes it.
         assertThat(ESTATE.order().replays())
-                .containsSubsequence("oci-workspace", "workspace-daemon")
-                .containsSubsequence("oci-workspace", "projects-daemon");
-        // artifacts, githost and mirror were the last consumers of qits-registries-javalib; once
-        // artifacts and githost moved to Go and mirror was retired, nothing pins it anymore.
-        assertThat(ESTATE.order().replays()).doesNotContain("registries");
+                .containsSubsequence("oci-workspace", "workspace-godaemon");
+        assertThat(ESTATE.repos()).doesNotContain("workspace-daemon", "projects-daemon",
+                "coding-agents", "registries");
     }
 
     /**

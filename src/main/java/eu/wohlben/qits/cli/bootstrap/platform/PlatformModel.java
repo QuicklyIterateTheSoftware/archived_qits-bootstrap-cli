@@ -119,6 +119,13 @@ public final class PlatformModel {
     public static final String PROJECTS = "projects-goservice";
 
     /**
+     * <b>The unified workspace and project agent daemon's model name: {@code workspace-godaemon}</b>
+     * (qits-4214). It is qits-workspace-godaemon, the Go daemon that replaced the retired Java
+     * qits-workspace-daemon and qits-projects-daemon; it publishes {@code qits/workspace}.
+     */
+    public static final String WORKSPACE_DAEMON = "workspace-godaemon";
+
+    /**
      * <b>The network-access service's model name: {@code network-access-goservice}</b> (qits-4248).
      * It is qits-network-access-goservice, the Go service that replaced the retired Java
      * qits-network-access-service; it deploys as the application its repository derives
@@ -546,17 +553,17 @@ public final class PlatformModel {
      */
     public static String repoPath(String name) {
         return switch (name) {
-            case "workspace-daemon", "workspaces-runner-daemon",
-                 "system-runner-daemon", "projects-daemon" ->
+            case "workspace-godaemon", "workspaces-runner-daemon",
+                 "system-runner-daemon" ->
                     "daemons/" + repo(name);
             case "oci", "oci-postgresql", "oci-workspace", "oci-workspace-editor" ->
                     "images/" + repo(name);
             // Framework glue is shared code, so the integrations sit in libs/ like any other lib —
             // and so does the byte plane's own, a library by the same test: three services consume
             // it and it is not deployed.
-            case "eventstream", "containers-driver", "registries", "userflows",
+            case "eventstream", "containers-driver", "userflows",
                  "runner", "bootstrap-javalib",
-                 "integrations-angular", "integrations-quarkus", "coding-agents" ->
+                 "integrations-angular", "integrations-quarkus" ->
                     "libs/" + repo(name);
             // Anything served at a URL is a frontend, and there is one spelling now. It was two
             // while a client took its service's PLANE as well as its component — qits-spa-artifacts
@@ -636,11 +643,6 @@ public final class PlatformModel {
         return switch (name) {
             case "containers" -> "client";
             case "system-runner-daemon" -> "system-runner-protocol";
-            // qits-system compiles against the workspace daemon's contract. qits-ci compiled
-            // against the binary pin until it retired. The Java qits-projects compiled against both
-            // daemons' contracts; the Go service (qits-3398) compiles against no jar.
-            case "projects-daemon" -> "projects-daemon-protocol";
-            case "workspace-daemon" -> "workspace-daemon-protocol";
             case "platform-access-monorepo" -> "platform-access-cli-binary";
             default -> "";
         };
@@ -685,8 +687,8 @@ public final class PlatformModel {
      * key is now simply the component and nothing decides a plane. The application name is still
      * the wire alias, the container name and the client id — it just has one shape.
      * <p>
-     * <b>The daemons keep one name</b>: they are already in the grammar
-     * ({@code qits-workspace-daemon}, {@code qits-projects-daemon}).
+     * <b>The daemon keeps one name</b>: it is already in the grammar
+     * ({@code qits-workspace-godaemon}).
      */
     private static final Map<String, String> REPOSITORIES = Map.ofEntries(
             Map.entry("oci", "qits-build-images-oci"),
@@ -696,7 +698,6 @@ public final class PlatformModel {
             Map.entry("eventstream", "qits-eventstream-javalib"),
             Map.entry("containers-driver", "qits-containers-javalib"),
             Map.entry("runner", "qits-runner-javalib"),
-            Map.entry("registries", "qits-registries-javalib"),
             Map.entry("userflows", "qits-userflows-javalib"),
             Map.entry("integrations-angular", "qits-integrations-angular-jslib"),
             Map.entry("integrations-quarkus", "qits-integrations-quarkus-javalib"),
@@ -1146,6 +1147,9 @@ public final class PlatformModel {
      * name.
      */
     public static String contractProvider(String app) {
+        if ("workspace-daemon".equals(app) || "projects-daemon".equals(app)) {
+            return WORKSPACE_DAEMON;
+        }
         for (Map.Entry<String, String> host : DECLARED_HOSTS.entrySet()) {
             if (host.getValue().equals(app)) {
                 return host.getKey();

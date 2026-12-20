@@ -135,7 +135,7 @@ public class SeedPhases {
      * versions this same container has already deployed.
      */
     static final List<String> SEED_LIBRARIES = List.of(
-            "userflows", "coding-agents", "integrations-quarkus", "registries", "eventstream",
+            "userflows", "integrations-quarkus", "eventstream",
             "containers-driver", "containers");
 
     /**
@@ -1997,20 +1997,12 @@ public class SeedPhases {
             poms.add(boot.git.fileAt(boot.state.repoDir("runner"), version,
                     PinnedVersions.ROOT_POM));
         }
-        // THE WORKSPACE-SIDE NATIVE BUILDS (qits-889): the qits binary, the workspace daemon and
-        // the projects daemon, each at the tags workspaceImages names. Their suites' pacts and
-        // golden masters are pinned in their root poms like everyone else's.
+        // THE WORKSPACE-SIDE NATIVE BUILD (qits-889): the qits binary at the tags workspaceImages
+        // names. Its suite's pacts and golden masters are pinned in its root pom like everyone
+        // else's. qits-workspace-godaemon (qits-4214) is a Go module and has no pom.xml.
         WorkspaceImages workspace = workspaceImages();
         for (String version : workspace.cli()) {
             poms.add(boot.git.fileAt(boot.state.repoDir("platform-access-monorepo"), version,
-                    PinnedVersions.ROOT_POM));
-        }
-        for (String version : workspace.workspaces().keySet()) {
-            poms.add(boot.git.fileAt(boot.state.repoDir("workspace-daemon"), version,
-                    PinnedVersions.ROOT_POM));
-        }
-        for (String version : workspace.agents().keySet()) {
-            poms.add(boot.git.fileAt(boot.state.repoDir("projects-daemon"), version,
                     PinnedVersions.ROOT_POM));
         }
         return poms;
@@ -2685,8 +2677,7 @@ public class SeedPhases {
         built.put("system-runner-daemon",
                 "qits/qits-system-runner, its protocol and the musl builder image");
         built.put("runner", "qits-runner-javalib into " + SEED_REPO_VOLUME);
-        built.put("projects-daemon", "qits/projects-daemon and qits/project-agent");
-        built.put("workspace-daemon", "qits/workspace and qits-workspace-daemon-protocol");
+        built.put(PlatformModel.WORKSPACE_DAEMON, "qits/workspace");
         built.put("oci-workspace", "qits/workspace-base");
         built.put("platform-access-monorepo", "the qits binary, qits-platform-access-cli-binary, pacts");
         // Contract sources only: their pacts at the pinned releases.
@@ -2702,14 +2693,14 @@ public class SeedPhases {
     static final String WORKSPACE_IMAGE_PIN = "qits.workspace-daemon-protocol.version";
 
     /**
-     * <b>Where qits-projects pins {@code qits/project-agent}</b> (qits-3398): the default of this
-     * build argument in the Go service's {@link #AGENT_IMAGE_FILE}, a registry reference ending in
-     * {@code qits/project-agent:<version>}. The Java service pinned it in its root pom.
+     * <b>Where qits-projects pins {@code qits/workspace}</b> (qits-4214): the default of this
+     * build argument in the Go service's {@link #PROJECTS_WORKSPACE_IMAGE_FILE}, a registry
+     * reference ending in {@code qits/workspace:<version>}.
      */
-    static final String AGENT_IMAGE_ARG = "PROJECT_AGENT_IMAGE";
+    static final String WORKSPACE_IMAGE_ARG = "WORKSPACE_IMAGE";
 
-    /** The file of the Go qits-projects that holds {@link #AGENT_IMAGE_ARG}. */
-    static final String AGENT_IMAGE_FILE = "docker/Dockerfile";
+    /** The file of the Go qits-projects that holds {@link #WORKSPACE_IMAGE_ARG}. */
+    static final String PROJECTS_WORKSPACE_IMAGE_FILE = "docker/Dockerfile";
 
     /** The pin qits-workspace-oci names the {@code qits} binary it bakes in by. */
     static final String CLI_PIN = "qits.platform-access-cli-binary.version";
@@ -2764,11 +2755,8 @@ public class SeedPhases {
         return pin.group(1);
     }
 
-    /** Where qits-workspace-daemon keeps the Dockerfile of {@code qits/workspace}. */
+    /** Where qits-workspace-godaemon keeps the Dockerfile of {@code qits/workspace}. */
     static final String WORKSPACE_DOCKERFILE = "docker/Dockerfile";
-
-    /** Where qits-projects-daemon keeps the Dockerfile of {@code qits/project-agent}. */
-    static final String AGENT_DOCKERFILE = "docker/Dockerfile.projects";
 
     /** Where qits-build-images-oci keeps the browser base qits/workspace-base starts from. */
     static final String BROWSER_BASE_DOCKERFILE = "node-browser-base/Dockerfile";
@@ -2776,19 +2764,16 @@ public class SeedPhases {
     static final String BROWSER_BASE_IMAGE = "qits/build-images/node-browser-base";
     static final String WORKSPACE_BASE_IMAGE = "qits/workspace-base";
     static final String WORKSPACE_IMAGE = "qits/workspace";
-    static final String PROJECTS_DAEMON_IMAGE = "qits/projects-daemon";
-    static final String AGENT_IMAGE = "qits/project-agent";
 
     /**
      * <b>EVERY VERSION OF EVERY WORKSPACE-SIDE IMAGE THE PLATFORM NEEDS, closed over their bases</b>
-     * (qits-889) — read from the checkouts, never guessed:
+     * (qits-889, qits-4214) — read from the checkouts, never guessed:
      * <ul>
-     *   <li>{@code qits/workspace} at every {@link #WORKSPACE_IMAGE_PIN} a consumer pins, and
-     *       {@code qits/project-agent} (with the {@code qits/projects-daemon} it copies its binary
-     *       from) at the version qits-projects pins in {@link #AGENT_IMAGE_ARG} — the images the platform STARTS, under
-     *       {@code registry.qits.<domain>/qits/<image>:<pin>};
+     *   <li>{@code qits/workspace} at every {@link #WORKSPACE_IMAGE_PIN} a consumer pins and at
+     *       the version qits-projects pins in {@link #WORKSPACE_IMAGE_ARG} — the image the platform
+     *       STARTS, under {@code registry.qits.<domain>/qits/workspace:<pin>};
      *   <li>{@code qits/workspace-base} at every version those images' Dockerfiles name at their
-     *       tags ({@code ARG WORKSPACE_BASE}, {@code ARG BASE});
+     *       tags ({@code ARG WORKSPACE_BASE});
      *   <li>{@code qits/build-images/node-browser-base} and the {@code qits} binary at what each
      *       base's tag names ({@code ARG BROWSER_BASE}, the {@link #CLI_PIN} of its pom).
      * </ul>
@@ -2796,11 +2781,9 @@ public class SeedPhases {
      *
      * @param bases      workspace-base version → the browser-base version it starts from
      * @param workspaces workspace version → the workspace-base version it starts from
-     * @param agents     project-agent version → the workspace-base version it starts from
      */
     record WorkspaceImages(List<String> cli, List<String> browserBases,
-                           Map<String, String> bases, Map<String, String> workspaces,
-                           Map<String, String> agents) {
+                           Map<String, String> bases, Map<String, String> workspaces) {
     }
 
     /** The checkout reads {@link #workspaceImages} needs, as a seam a test can answer. */
@@ -2815,27 +2798,26 @@ public class SeedPhases {
      * A tag that is not in a checkout, or a Dockerfile that names no base, stops the boot by name:
      * an image built at anything else is not the image the platform asks for.
      */
-    static WorkspaceImages workspaceImages(Map<String, String> consumerPoms, String agentPinFile,
-                                           ReleaseFiles files) {
+    static WorkspaceImages workspaceImages(Map<String, String> consumerPoms,
+                                           String projectsDockerfile, ReleaseFiles files) {
         java.util.LinkedHashMap<String, String> workspaces = new java.util.LinkedHashMap<>();
-        java.util.LinkedHashMap<String, String> agents = new java.util.LinkedHashMap<>();
         for (String consumer : WORKSPACE_IMAGE_CONSUMERS) {
             // A consumer that pins no workspace image starts none, and is owed none.
             String version = workspaceImagePin(consumer, consumerPoms.get(consumer));
             if (version == null) {
                 continue;
             }
-            workspaces.computeIfAbsent(version, v -> baseOf(files, "workspace-daemon", v,
-                    WORKSPACE_DOCKERFILE, "WORKSPACE_BASE"));
+            workspaces.computeIfAbsent(version, v -> baseOf(files, PlatformModel.WORKSPACE_DAEMON,
+                    v, WORKSPACE_DOCKERFILE, "WORKSPACE_BASE"));
         }
-        String agent = agentImagePin(agentPinFile);
-        if (agent != null) {
-            agents.computeIfAbsent(agent, v -> baseOf(files, "projects-daemon", v,
-                    AGENT_DOCKERFILE, "BASE"));
+        String projectsWorkspace = projectsWorkspaceImagePin(projectsDockerfile);
+        if (projectsWorkspace != null) {
+            workspaces.computeIfAbsent(projectsWorkspace, v -> baseOf(files,
+                    PlatformModel.WORKSPACE_DAEMON, v, WORKSPACE_DOCKERFILE, "WORKSPACE_BASE"));
         }
         java.util.LinkedHashMap<String, String> bases = new java.util.LinkedHashMap<>();
         java.util.LinkedHashSet<String> cli = new java.util.LinkedHashSet<>();
-        Stream.concat(workspaces.values().stream(), agents.values().stream()).forEach(base -> {
+        workspaces.values().forEach(base -> {
             if (bases.containsKey(base)) {
                 return;
             }
@@ -2850,29 +2832,29 @@ public class SeedPhases {
         });
         return new WorkspaceImages(List.copyOf(cli),
                 bases.values().stream().distinct().toList(), Map.copyOf(bases),
-                Map.copyOf(workspaces), Map.copyOf(agents));
+                Map.copyOf(workspaces));
     }
 
     /**
-     * The {@code qits/project-agent} version qits-projects pins, or null when it pins none (no
-     * file, or a Dockerfile without {@link #AGENT_IMAGE_ARG}).
+     * The {@code qits/workspace} version qits-projects pins, or null when it pins none (no file,
+     * or a Dockerfile without {@link #WORKSPACE_IMAGE_ARG}).
      *
      * @throws IllegalStateException for a pin that names no released version
      */
-    static String agentImagePin(String dockerfile) {
+    static String projectsWorkspaceImagePin(String dockerfile) {
         if (dockerfile == null) {
             return null;
         }
-        String reference = SeedDockerfile.argDefault(dockerfile, AGENT_IMAGE_ARG);
+        String reference = SeedDockerfile.argDefault(dockerfile, WORKSPACE_IMAGE_ARG);
         if (reference == null) {
             return null;
         }
         String version = SeedDockerfile.tagOf(reference);
         if (version == null || !version.matches("[0-9][0-9.]*")) {
             throw new IllegalStateException(PlatformModel.repo(PlatformModel.PROJECTS) + "'s "
-                    + AGENT_IMAGE_FILE + " pins `ARG " + AGENT_IMAGE_ARG + "=" + reference
-                    + "`, which names no released qits/project-agent. Release the image, bump the"
-                    + " pin and rerun");
+                    + PROJECTS_WORKSPACE_IMAGE_FILE + " pins `ARG " + WORKSPACE_IMAGE_ARG + "="
+                    + reference + "`, which names no released qits/workspace. Release the image,"
+                    + " bump the pin and rerun");
         }
         return version;
     }
@@ -2906,10 +2888,11 @@ public class SeedPhases {
                 poms.put(consumer, Files.readString(pom, StandardCharsets.UTF_8));
             }
         }
-        Path agentPin = boot.state.repoDir(PlatformModel.PROJECTS).resolve(AGENT_IMAGE_FILE);
-        String agentPinFile = Files.isRegularFile(agentPin)
-                ? Files.readString(agentPin, StandardCharsets.UTF_8) : null;
-        return workspaceImages(poms, agentPinFile,
+        Path projectsPin = boot.state.repoDir(PlatformModel.PROJECTS)
+                .resolve(PROJECTS_WORKSPACE_IMAGE_FILE);
+        String projectsPinFile = Files.isRegularFile(projectsPin)
+                ? Files.readString(projectsPin, StandardCharsets.UTF_8) : null;
+        return workspaceImages(poms, projectsPinFile,
                 (repository, version, path) -> boot.git.fileAt(boot.state.repoDir(repository),
                         version, path));
     }
@@ -2932,10 +2915,9 @@ public class SeedPhases {
 
     /**
      * <b>Every image the workspace-side phases build, as the store is asked for it</b> — the
-     * browser bases, the workspace bases, the workspace images, the projects daemons and the
-     * agents, each at its version. {@code images-publish} pushes them beside the step images: a
-     * release build in phase 4 starts {@code FROM} the bases through the registry, and a target
-     * pulls the started images from it.
+     * browser bases, the workspace bases and the workspace images, each at its version.
+     * {@code images-publish} pushes them beside the step images: a release build in phase 4 starts
+     * {@code FROM} the bases through the registry, and a target pulls the started images from it.
      */
     List<PipelinePhases.StoreImage> workspaceStoreImages() throws IOException {
         WorkspaceImages closure = workspaceImages();
@@ -2945,10 +2927,6 @@ public class SeedPhases {
                 .forEach(v -> images.add(new PipelinePhases.StoreImage(WORKSPACE_BASE_IMAGE, v)));
         closure.workspaces().keySet().stream().sorted()
                 .forEach(v -> images.add(new PipelinePhases.StoreImage(WORKSPACE_IMAGE, v)));
-        closure.agents().keySet().stream().sorted().forEach(v -> {
-            images.add(new PipelinePhases.StoreImage(PROJECTS_DAEMON_IMAGE, v));
-            images.add(new PipelinePhases.StoreImage(AGENT_IMAGE, v));
-        });
         return images;
     }
 
@@ -3199,9 +3177,9 @@ public class SeedPhases {
     }
 
     /**
-     * <b>{@code qits/workspace} at every version a consumer pins, from qits-workspace-daemon's
-     * tag</b>: the daemon's native compile out of the {@code qits-maven-seed} volume, on the
-     * workspace base this run exported. Tagged under the registry name the consumers start it by —
+     * <b>{@code qits/workspace} at every version a consumer pins, from qits-workspace-godaemon's
+     * tag</b> (qits-4214): a Go build out of the {@code qits-maven-seed} volume, on the workspace
+     * base this run exported. Tagged under the registry name the consumers start it by —
      * {@code registry.qits.<domain>}, the one {@code images-publish} pushes too — so a target finds
      * it on this host and pulls nothing.
      */
@@ -3219,102 +3197,38 @@ public class SeedPhases {
                     ctx.log("  " + image + ": held");
                     continue;
                 }
-                String origin = PlatformModel.repo("workspace-daemon") + "@" + version + "/"
-                        + WORKSPACE_DOCKERFILE;
+                String origin = PlatformModel.repo(PlatformModel.WORKSPACE_DAEMON) + "@" + version
+                        + "/" + WORKSPACE_DOCKERFILE;
                 Docker.LocalBase base = localBase(WORKSPACE_BASE_IMAGE, entry.getValue(),
                         "seed-workspace-base");
-                String dockerfile = SeedDockerfile.refusePlatformBases(SeedDockerfile.localBase(
-                        SeedDockerfile.localMaven(SeedDockerfile.rewrite(boot.git.fileAt(
-                                boot.state.repoDir("workspace-daemon"), version,
-                                WORKSPACE_DOCKERFILE)), origin),
-                        origin, "WORKSPACE_BASE", base.reference()), origin);
-                Path tree = exportTree(ctx, "workspace-daemon", version);
+                Path tree = exportTree(ctx, PlatformModel.WORKSPACE_DAEMON, version);
                 try {
-                    mavenPreflight(ctx, "workspace-daemon@" + version, tree);
-                    ctx.status("cold GraalVM native build of " + image + " — ~4 GB RAM");
-                    Boot.must(boot.docker.buildSeedImage(image, dockerfile, tree, List.of(),
+                    List<GoSeed.Module> modules = GoSeed.modules(
+                            Files.readString(tree.resolve("go.mod"), StandardCharsets.UTF_8));
+                    String dockerfile = SeedDockerfile.refusePlatformBases(SeedDockerfile.localBase(
+                            SeedDockerfile.localGo(SeedDockerfile.rewrite(boot.git.fileAt(
+                                    boot.state.repoDir(PlatformModel.WORKSPACE_DAEMON), version,
+                                    WORKSPACE_DOCKERFILE)), origin, modules),
+                            origin, "WORKSPACE_BASE", base.reference()), origin);
+                    if (!modules.isEmpty()) {
+                        ctx.status("copying " + PlatformModel.repo(PlatformModel.WORKSPACE_DAEMON)
+                                + "'s platform Go modules into " + SEED_REPO_VOLUME);
+                        goSources(ctx, modules);
+                    }
+                    ctx.status("Go build of " + image);
+                    Boot.must(boot.docker.buildSeedImage(image, dockerfile, tree,
+                                    List.of("QITS_VERSION=" + version),
                                     Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
                                     List.of(base), null, null, ctx::log),
                             "the build of " + image + " failed");
                 } finally {
-                    removeTree("workspace-daemon", tree);
+                    removeTree(PlatformModel.WORKSPACE_DAEMON, tree);
                 }
                 tag(ctx, image, tags);
                 built.add(version);
             }
             if (built.isEmpty()) {
                 ctx.skip("held: " + String.join(", ", new java.util.TreeSet<>(closure.workspaces().keySet())));
-            }
-            ctx.note(String.join(", ", built));
-        });
-    }
-
-    /**
-     * <b>{@code qits/project-agent} at the version qits-projects pins, and the
-     * {@code qits/projects-daemon} it is layered from</b>, from qits-projects-daemon's tag — the
-     * release's own two builds: the daemon's native image first (exported for the second), then
-     * {@code docker/Dockerfile.projects}, which copies its binary onto the workspace base.
-     */
-    public Phase projectAgentSeed() {
-        return new Phase("seed-project-agent", "build the project agent images the platform starts",
-                ctx -> {
-            WorkspaceImages closure = workspaceImages();
-            List<String> built = new ArrayList<>();
-            for (Map.Entry<String, String> entry : new java.util.TreeMap<>(closure.agents())
-                    .entrySet()) {
-                String version = entry.getKey();
-                String agent = image(AGENT_IMAGE, version);
-                List<String> agentTags = List.of(publicName(AGENT_IMAGE, version));
-                if (baseHeld(PROJECTS_DAEMON_IMAGE, version) && boot.docker.imageExists(agent)) {
-                    tag(ctx, image(PROJECTS_DAEMON_IMAGE, version),
-                            List.of(publicName(PROJECTS_DAEMON_IMAGE, version)));
-                    tag(ctx, agent, agentTags);
-                    ctx.log("  " + agent + ": held");
-                    continue;
-                }
-                Path repo = boot.state.repoDir("projects-daemon");
-                String daemonOrigin = PlatformModel.repo("projects-daemon") + "@" + version
-                        + "/docker/Dockerfile";
-                String agentOrigin = PlatformModel.repo("projects-daemon") + "@" + version + "/"
-                        + AGENT_DOCKERFILE;
-                Docker.LocalBase base = localBase(WORKSPACE_BASE_IMAGE, entry.getValue(),
-                        "seed-workspace-base");
-                String daemonFile = SeedDockerfile.refusePlatformBases(SeedDockerfile.localMaven(
-                        SeedDockerfile.rewrite(boot.git.fileAt(repo, version, "docker/Dockerfile")),
-                        daemonOrigin), daemonOrigin);
-                String daemon = image(PROJECTS_DAEMON_IMAGE, version);
-                Path tree = exportTree(ctx, "projects-daemon", version);
-                try {
-                    if (!baseHeld(PROJECTS_DAEMON_IMAGE, version)) {
-                        mavenPreflight(ctx, "projects-daemon@" + version, tree);
-                        ctx.status("cold GraalVM native build of " + daemon + " — ~4 GB RAM");
-                        Boot.must(boot.docker.buildSeedImage(daemon, daemonFile, tree, List.of(),
-                                        Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
-                                        List.of(), layout(PROJECTS_DAEMON_IMAGE, version), null,
-                                        ctx::log),
-                                "the build of " + daemon + " failed");
-                    }
-                    Docker.LocalBase daemonBase = localBase(PROJECTS_DAEMON_IMAGE, version,
-                            "this phase's daemon build");
-                    String agentFile = SeedDockerfile.refusePlatformBases(SeedDockerfile
-                            .refuseServers(SeedDockerfile.localBase(SeedDockerfile.localBase(
-                                    SeedDockerfile.rewrite(boot.git.fileAt(repo, version,
-                                            AGENT_DOCKERFILE)), agentOrigin, "BASE",
-                                    base.reference()), agentOrigin, "DAEMON_IMAGE",
-                                    daemonBase.reference()), agentOrigin), agentOrigin);
-                    ctx.status("building " + agent);
-                    Boot.must(boot.docker.buildSeedImage(agent, agentFile, tree, List.of(),
-                                    Map.of(), List.of(base, daemonBase), null, null, ctx::log),
-                            "the build of " + agent + " failed");
-                } finally {
-                    removeTree("projects-daemon", tree);
-                }
-                tag(ctx, daemon, List.of(publicName(PROJECTS_DAEMON_IMAGE, version)));
-                tag(ctx, agent, agentTags);
-                built.add(version);
-            }
-            if (built.isEmpty()) {
-                ctx.skip("held: " + String.join(", ", new java.util.TreeSet<>(closure.agents().keySet())));
             }
             ctx.note(String.join(", ", built));
         });

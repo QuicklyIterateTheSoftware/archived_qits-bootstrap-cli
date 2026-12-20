@@ -87,11 +87,9 @@ public final class BootstrapPlan {
             // publishing credential at. The store is filled once, by store-seed, after the seed
             // stack is up.
             // No edge image (qits-3273): qits-edge is retired, and a cold boot deploys none.
-            // THE BYTE PLANE'S THREE. The mirror is built out of qits-blobstore and
-            // qits-registries, which maven-seed put in the file repository. The registry and the
-            // git host are Go builds (qits-3560, qits-3155): their platform modules come from their
-            // release trees, the rest from proxy.golang.org. The Java registry is no seed image any
-            // more: the train deploys it.
+            // THE BYTE PLANE'S THREE. The registry and the git host are Go builds (qits-3560,
+            // qits-3155): their platform modules come from their release trees, the rest from
+            // proxy.golang.org. The Java registry is no seed image any more: the train deploys it.
             phases.add(seed.seedImage(PlatformModel.ARTIFACTS));
             phases.add(seed.seedImage(PlatformModel.GITHOST));
             // Upstream postgres, built from one FROM line, so it costs seconds.
@@ -123,14 +121,6 @@ public final class BootstrapPlan {
             // modules from the providers' golden-masters/, the rest from proxy.golang.org. It
             // compiles against no daemon contract jar and serves no client.
             phases.add(seed.seedImage(PlatformModel.PROJECTS));
-            // THE WORKSPACE DAEMON'S WIRE CONTRACT (qits-889): qits-system
-            // compiles against qits-workspace-daemon-protocol at the version its root pom pins,
-            // built from that release tag. The Java qits-projects compiled against it too, and
-            // against qits-projects-daemon-protocol; the Go services (qits-3354, qits-3398)
-            // compile against no jar.
-            phases.add(seed.protocolSeed("system",
-                    "workspace-daemon", "qits-workspace-daemon-protocol",
-                    "qits.workspace-daemon-protocol.version"));
             // THE TARGETS' OWNER, a seed service since qits-1547 because every CI run is a lease on
             // one of its targets. Its reactor resolves qits-eventstream, qits-db-core and
             // qits-auth-core out of the file repository, and the runner's wire contract, which the
@@ -186,15 +176,15 @@ public final class BootstrapPlan {
             // versions qits-workspaces, qits-projects and qits-system pin, each producer before its
             // consumer. The qits binary first — a static musl native build on the toolchain
             // seed-toolchain filled — because qits/workspace-base carries it; then the browser
-            // base, then the workspace bases on it; then qits/workspace and qits/project-agent on
-            // those. qits-buildkitd cannot see the host's image store, so every platform-built base
-            // is exported to the qits-oci-seed volume and read back as a named context: nothing
-            // here pulls from a registry. images-publish pushes them after the idp.
+            // base, then the workspace bases on it; then qits/workspace on those
+            // (qits-workspace-godaemon, qits-4214). qits-buildkitd cannot see the host's image
+            // store, so every platform-built base is exported to the qits-oci-seed volume and read
+            // back as a named context: nothing here pulls from a registry. images-publish pushes
+            // them after the idp.
             phases.add(seed.qitsCliSeed());
             phases.add(seed.browserBaseSeed());
             phases.add(seed.workspaceBaseSeed());
             phases.add(seed.workspaceImageSeed());
-            phases.add(seed.projectAgentSeed());
         }
 
         // seed-postgres is inside BOTH arms above rather than here: the build arm starts it among
