@@ -12,11 +12,9 @@
 # composed postlude submits the document for the artifact that declares one. What is left below is
 # the coordinate — which is the one thing about this repository the platform cannot derive.
 #
-# THE IMAGE NAME IS NOT THE REPOSITORY NAME AND MUST NOT BECOME ONE. Every environment spells this
-# database's swarm service, wire alias, container and data volume `qits-oci-postgresql`, the
-# bootstrap writes that host into every consumer's JDBC url, and `deployments.yml` pins
-# `application: qits-oci-postgresql` beside this file so the deployer derives the same image. The
-# repository was renamed; the coordinate did not follow it and does not.
+# THE IMAGE IS NAMED AFTER THE APPLICATION, NOT THE REPOSITORY. The image is
+# `qits/qits-oci-postgresql-private`, the name of the application in `deployments.yml` (qits-4323).
+# The release check `check application consistency` requires that the two names agree.
 #
 # THE DECLARATION IS ALSO WHAT THE BUILD PUSHES. The recipe reads the docker entry out of this file
 # and composes the ref from it — first path segment replaced by `$QITS_IMAGE_REPOSITORY`, tag
@@ -38,4 +36,4 @@
 # QA push for the same reason before this file existed.
 archetype: oci
 artifacts:
-  - { type: docker, name: qits/qits-oci-postgresql, sbom: .sbom/sbom.json }
+  - { type: docker, name: qits/qits-oci-postgresql-private, sbom: .sbom/sbom.json }
