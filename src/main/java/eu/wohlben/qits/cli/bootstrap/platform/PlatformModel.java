@@ -159,10 +159,11 @@ public final class PlatformModel {
      * uses fixed service aliases until that projection is authoritative; a browser uses the
      * published edge port.
      * <p>
-     * qits-oci-postgresql is in here because qits-deployments refuses to boot without the database
-     * it holds. It is the one member that is not a service of this platform's own making — the
-     * image adds nothing to upstream postgres — and it is hand-built and hand-started like the
-     * rest. Unlike the rest it STAYS the seed service: the train never re-deploys the database,
+     * {@code oci-postgresql} is in here because qits-deployments refuses to boot without the
+     * database it holds. It is the one member that is not a service of this platform's own making —
+     * the image adds nothing to upstream postgres — and it is hand-built like the rest. Since
+     * qits-4323 it names the repository and the image only: the one server that runs from them is
+     * {@link #PRIVATE_POSTGRES}, hand-started by the seed. Unlike the rest it STAYS the seed service: the train never re-deploys the database,
      * because reading its spec back from qits-githost (whose storage is this database) is a circular
      * dependency that crash-loops it. It is no deploy for that reason ({@link BootOrder#SEED_HELD_RESOURCES}).
      * <p>
@@ -345,7 +346,7 @@ public final class PlatformModel {
      * <p>
      * It is {@link #CORE} in deploy order ({@link BootOrder}), less two, and written out rather
      * than read off the derivation because the seed deploys run before the train is planned.
-     * qits-oci-postgresql is never deployed at all (see {@link BootOrder#SEED_HELD_RESOURCES}).
+     * The postgres server is never deployed at all (see {@link BootOrder#SEED_HELD_RESOURCES}).
      * qits-deployments stays where it is, LAST of the
      * train: its own deployment is the self-update handoff, and nothing may follow it. No edge is
      * among them: the edges are retired (qits-3261), and each service serves its own name.
@@ -683,12 +684,10 @@ public final class PlatformModel {
      * {@code @qits/angular}, {@code qits/build-images/*}, {@code qits/workspace-base},
      * {@code qits/qits-oci-postgresql} — are independent of both names and stay where they are.
      * <p>
-     * <b>qits-oci-postgresql is the entry that shows why the two names cannot be one.</b> Its
-     * application name is in every environment's wire alias, in the seed container this program
-     * starts, in the seed image tag {@code qits/oci-postgresql:latest} the generated stack names,
-     * and in the JDBC url of every consumer that stack renders. Its repository is
-     * {@code qits-database-oci}. Renaming the model entry instead of adding it here would have
-     * pointed the boot's own database at a host nothing answers to.
+     * <b>{@code oci-postgresql} is the entry that shows why the two names cannot be one.</b> Its
+     * name is in the seed image tag {@code qits/oci-postgresql:latest} the generated stack names;
+     * its repository is {@code qits-database-oci}; and its application is
+     * {@code qits-oci-postgresql-private} (see {@link #SPELLED_APPLICATIONS}).
      * <p>
      * <b>The plane is gone from both halves.</b> A service's repository once said
      * {@code <component>-platform-<role>} and its application answered at a bare
@@ -801,9 +800,13 @@ public final class PlatformModel {
      * application among them: {@code qits-platform-access-mcp-service}. Its model name keeps
      * naming the repository — phase 1 reads the binary pin and the pacts from it by that name —
      * and the train's deploy waits for the row of the application its file spells.
+     * <p>
+     * qits-database-oci spells {@code qits-oci-postgresql-private}, its one server since the public
+     * one went (qits-4323): {@code oci-postgresql} keeps naming the repository and its image.
      */
     private static final Map<String, String> SPELLED_APPLICATIONS =
-            Map.of("platform-access-monorepo", "qits-platform-access-mcp-service");
+            Map.of("platform-access-monorepo", "qits-platform-access-mcp-service",
+                    "oci-postgresql", "qits-oci-postgresql-private");
 
     /**
      * <b>The model name a git-host repository belongs to</b> — the inverse of {@link #repo}: the
@@ -914,8 +917,9 @@ public final class PlatformModel {
      * <b>The seed applications whose own {@code .config/qits/deployments.yml} says
      * {@code exposure: private}</b> (qits-2811) — model names, so {@link #ARTIFACTS} is the
      * registry. Read off those files at the 2026-12-05 releases: every seed application but two.
-     * qits-edge is the public door and says no exposure at all (public is the default), and
-     * qits-oci-postgresql says {@code public}; both stay on qits-net alone.
+     * qits-edge is the public door and says no exposure at all (public is the default). And
+     * {@code oci-postgresql} names the database repository, not a server: its one server is
+     * {@link #PRIVATE_POSTGRES}, which the stack file puts on {@link #PRIVATE_NETWORK} itself.
      * <p>
      * <b>Restated rather than read, and that is a choice with a cost.</b> Nothing in this program
      * parses a {@code deployments.yml} — the deployer reads it at the release tag, and the boot only
@@ -942,21 +946,15 @@ public final class PlatformModel {
     }
 
     /**
-     * <b>The platform's public postgres</b>, {@code qits-oci-postgresql}, as a model name — the
-     * server on qits-net that public applications keep their data on.
-     */
-    public static final String PUBLIC_POSTGRES = "oci-postgresql";
-
-    /**
-     * <b>The platform's private postgres</b> (qits-2175, qits-3210), {@code qits-oci-postgresql-private}:
-     * the {@code variants: private} deployment of qits-database-oci, from the same image, on
-     * {@link #PRIVATE_NETWORK} alone, with its own {@code qits-oci-postgresql-private-data} volume.
-     * Every {@code exposure: private} application keeps its data here
-     * ({@code DatabaseServer.forExposure} in qits-deployments).
+     * <b>The platform's one postgres server</b> (qits-2175, qits-3210, qits-4323),
+     * {@code qits-oci-postgresql-private}: the application qits-database-oci declares, from the
+     * image {@code qits/qits-oci-postgresql}, on {@link #PRIVATE_NETWORK} alone, with its own
+     * {@code qits-oci-postgresql-private-data} volume. Every application keeps its data here; the
+     * public server is gone (owner ruling 2026-12-21).
      * <p>
      * <b>It is no {@link #CORE} entry, and that is deliberate.</b> CORE is what the boot builds and
-     * clones, one repository each; this server is a second application of
-     * {@link #PUBLIC_POSTGRES}'s repository and image, so nothing is built for it. It is a seed
+     * clones, one repository each; the repository and image are {@code oci-postgresql}'s, so
+     * nothing is built for this name. It is a seed
      * STACK service all the same — see {@link #SEED_STACK} — because the deployer finds a server
      * through the swarm service under its alias (or the seed stack's {@code qits_<alias>}), and a
      * private seed deploy that finds none fails before it provisions anything.
@@ -964,25 +962,14 @@ public final class PlatformModel {
     public static final String PRIVATE_POSTGRES = "oci-postgresql-private";
 
     /**
-     * <b>Every service the generated seed stack may carry</b>: {@link #CORE} plus
-     * {@link #PRIVATE_POSTGRES}. It is what {@code PipelinePhases.seedPlan} walks to decide what the
-     * stack deploys, leaves to the deployer, or retires.
+     * <b>Every service the generated seed stack may carry</b>: {@link #CORE} less
+     * {@code oci-postgresql}, which is a repository and an image and no server (qits-4323), plus
+     * {@link #PRIVATE_POSTGRES}. It is what {@code PipelinePhases.seedPlan} walks to decide what
+     * the stack deploys, leaves to the deployer, or retires.
      */
     public static final List<String> SEED_STACK = java.util.stream.Stream
-            .concat(CORE.stream(), java.util.stream.Stream.of(PRIVATE_POSTGRES)).toList();
-
-    /**
-     * <b>The postgres server an application's NEW databases belong on</b> (qits-3210) — the
-     * deployer's own rule, {@code DatabaseServer.forExposure}, asked from the outside: a
-     * {@link #privateExposure private} application's data is on {@link #PRIVATE_POSTGRES}, every
-     * other one's on {@link #PUBLIC_POSTGRES}. The seed provisions where the deployer will look, so
-     * a seed deploy finds no claim to move and the database it was handed already where the rule
-     * puts it. A database an earlier boot already put on the public server is
-     * {@code SeedPhases.pgPlacement}'s exception, not this rule's.
-     */
-    public static String postgresServer(String name) {
-        return privateExposure(name) ? PRIVATE_POSTGRES : PUBLIC_POSTGRES;
-    }
+            .concat(CORE.stream().filter(name -> !name.equals("oci-postgresql")),
+                    java.util.stream.Stream.of(PRIVATE_POSTGRES)).toList();
 
     /**
      * <b>Whether the edge latch may move this label onto its public name</b>: the label's
@@ -1079,10 +1066,8 @@ public final class PlatformModel {
     /**
      * Whether a container is the deployer's container OF THIS application — its
      * {@link #pdNamePrefix}, and not the longer prefix of another {@link #SEED_STACK} application
-     * that happens to start with it. {@code qits-pd-<env>-qits-oci-postgresql-} is a prefix of
-     * {@code qits-pd-<env>-qits-oci-postgresql-private-} (qits-3210): asked by prefix alone, a
-     * deployed private server would read as the public one, and the seed would leave the public
-     * server unstarted.
+     * that happens to start with it: asked by prefix alone, one application's containers would
+     * read as another's whose name is a prefix of its own.
      */
     public static boolean pdContainerOf(String name, String envName, String container) {
         String prefix = pdNamePrefix(name, envName);
@@ -1392,7 +1377,7 @@ public final class PlatformModel {
      *       See {@link #tierEnv}.
      *   <li>{@code PG_HOST_<APP>} — the wire alias of the postgres server the application's seed
      *       databases are on, which every {@code QITS_RESOURCE_*_URL} of its seed service dials
-     *       (qits-3210). See {@link #postgresServer}.
+     *       (qits-3210). Since qits-4323 it is {@link #PRIVATE_POSTGRES} for every application.
      * </ul>
      * <p>
      * A third family went with the idp's config-file registry: {@code CLIENT_KEY_<APP>} was the
@@ -1423,9 +1408,8 @@ public final class PlatformModel {
             tokens.put("DIAL_" + clientKey(app), wireAlias(app, envName));
             tokens.put("SEED_NETWORKS_" + clientKey(app), seedNetworks(app, envName, "    "));
             tokens.put("TIER_ENV_" + clientKey(app), tierEnv(envName, "      "));
-            // The host of the server this application's databases are on (qits-3210). The rule
-            // here; SeedPhases.tokens overrides it with what seed-postgres actually decided.
-            tokens.put("PG_HOST_" + clientKey(app), wireAlias(postgresServer(app), envName));
+            // The host of the server this application's databases are on: the one server.
+            tokens.put("PG_HOST_" + clientKey(app), wireAlias(PRIVATE_POSTGRES, envName));
         }
         tokens.put("RESERVED_SLUGS", reservedSlugs(envName, estate.deploys()));
         return tokens;

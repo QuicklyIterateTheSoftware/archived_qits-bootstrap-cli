@@ -79,7 +79,7 @@ public final class DeploymentSettings {
         // is started from them.
         settings.add(plain(deployments, "QITS_DOMAIN", in.domain()));
         // The credential it provisions every other application's database with. The seed stack
-        // spells the same value, and qits-oci-postgresql's row below is the other half of it.
+        // spells the same value, and the deployer starts its postgres server with it.
         settings.add(secret(deployments, "QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                 in.postgresPassword()));
         // Every pull carries a bearer since the registry flip; false is a deployer that can pull
@@ -161,12 +161,6 @@ public final class DeploymentSettings {
         // of qits-release's database alone opens nothing. Kept in .qits-bootstrap.env, because a
         // different one leaves the stored key unreadable.
         settings.add(secret(release, "QITS_RELEASE_SEALING_KEY", in.releaseSealingKey()));
-
-        // The superuser the deployer's admin password above logs in as. No phase of this boot
-        // deploys postgres — it stays the seed service — so this row is for a deployer that ever
-        // redeploys it, which must then not initdb with the image's default password.
-        settings.add(secret(PlatformModel.application("oci-postgresql"), "POSTGRES_PASSWORD",
-                in.postgresPassword()));
         return List.copyOf(settings);
     }
 

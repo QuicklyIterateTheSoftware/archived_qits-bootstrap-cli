@@ -72,7 +72,7 @@ import java.util.Set;
  *   <li><b>qits-configuration was fourth, and is gone</b> (qits-765, qits-1396): the deployer
  *       reads its own settings store, which {@code deployment-settings} fills before the first
  *       deployment, so no position is load-bearing for configuration any more.
- *   <li><b>qits-oci-postgresql is no deploy at all</b> — see {@link BootOrder#SEED_HELD_RESOURCES}.
+ *   <li><b>qits-oci-postgresql-private is no deploy at all</b> — see {@link BootOrder#SEED_HELD_RESOURCES}.
  * </ul>
  */
 public final class CutoverRules {

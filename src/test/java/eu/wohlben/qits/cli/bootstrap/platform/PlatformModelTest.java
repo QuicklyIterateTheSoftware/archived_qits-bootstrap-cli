@@ -78,12 +78,15 @@ class PlatformModelTest {
     @Test
     void aRenamedRepositoryKeepsItsApplicationName() {
         assertThat(PlatformModel.repo("oci-postgresql")).isEqualTo("qits-database-oci");
-        assertThat(PlatformModel.application("oci-postgresql")).isEqualTo("qits-oci-postgresql");
+        // Its one application is the private server since the public one went (qits-4323).
+        assertThat(PlatformModel.application("oci-postgresql"))
+                .isEqualTo("qits-oci-postgresql-private")
+                .isEqualTo(PlatformModel.application(PlatformModel.PRIVATE_POSTGRES));
         // The alias every consumer's JDBC url spells, and the container this program starts.
         assertThat(PlatformModel.wireAlias("oci-postgresql", "dev"))
-                .isEqualTo("dev-qits-oci-postgresql");
+                .isEqualTo("dev-qits-oci-postgresql-private");
         assertThat(PlatformModel.pdNamePrefix("oci-postgresql", "dev"))
-                .isEqualTo("qits-pd-dev-qits-oci-postgresql-");
+                .isEqualTo("qits-pd-dev-qits-oci-postgresql-private-");
 
         assertThat(PlatformModel.repo("oci")).isEqualTo("qits-build-images-oci");
         assertThat(PlatformModel.repo("oci-workspace")).isEqualTo("qits-workspace-oci");
@@ -227,45 +230,45 @@ class PlatformModelTest {
     }
 
     /**
-     * <b>The postgres server an application's new databases belong on is the deployer's rule</b>
-     * (qits-3210, DatabaseServer.forExposure): private applications on qits-oci-postgresql-private,
-     * the rest on qits-oci-postgresql — and each seed service's PG_HOST token says which.
+     * <b>Every application's databases are on the one private server</b> (qits-4323), and every
+     * PG_HOST token says so. No token names the retired public server.
      */
     @Test
-    void aPrivateApplicationsDatabasesBelongOnThePrivateServer() {
-        assertThat(PlatformModel.postgresServer("idp")).isEqualTo("oci-postgresql-private");
-        assertThat(PlatformModel.postgresServer(PlatformModel.DEPLOYMENTS)).isEqualTo("oci-postgresql-private");
-        assertThat(PlatformModel.postgresServer("edge")).isEqualTo("oci-postgresql");
+    void everyApplicationsDatabasesAreOnThePrivateServer() {
         assertThat(PlatformModel.wireAlias(PlatformModel.PRIVATE_POSTGRES, "dev"))
                 .isEqualTo("dev-qits-oci-postgresql-private");
 
         Map<String, String> tokens = PlatformModel.modelTokens("dev", ESTATE);
         assertThat(tokens).containsEntry("PG_HOST_IDP", "dev-qits-oci-postgresql-private")
                 .containsEntry("PG_HOST_GITHOST_GOSERVICE", "dev-qits-oci-postgresql-private")
-                .containsEntry("PG_HOST_STT", "dev-qits-oci-postgresql");
+                .containsEntry("PG_HOST_STT", "dev-qits-oci-postgresql-private");
+        tokens.entrySet().stream().filter(token -> token.getKey().startsWith("PG_HOST_"))
+                .forEach(token -> assertThat(token.getValue()).as(token.getKey())
+                        .isEqualTo("dev-qits-oci-postgresql-private"));
     }
 
     /**
-     * <b>The seed stack is CORE plus the private postgres</b>, which has no repository of its own
-     * and so no CORE entry (qits-3210).
+     * <b>The seed stack is CORE less the database repository, plus the private postgres</b>
+     * (qits-3210, qits-4323): {@code oci-postgresql} names the repository and the image, and no
+     * server runs under that name any more.
      */
     @Test
-    void theSeedStackIsCorePlusThePrivatePostgres() {
-        assertThat(PlatformModel.SEED_STACK).containsAll(PlatformModel.CORE)
+    void theSeedStackIsCoreWithThePrivatePostgresInPlaceOfThePublicOne() {
+        assertThat(PlatformModel.SEED_STACK)
+                .containsAll(PlatformModel.CORE.stream()
+                        .filter(name -> !name.equals("oci-postgresql")).toList())
                 .contains(PlatformModel.PRIVATE_POSTGRES)
-                .hasSize(PlatformModel.CORE.size() + 1);
+                .doesNotContain("oci-postgresql")
+                .hasSize(PlatformModel.CORE.size());
         assertThat(PlatformModel.CORE).doesNotContain(PlatformModel.PRIVATE_POSTGRES);
     }
 
-    /** A deployed private postgres container is not the public server's, prefix or not. */
+    /** A deployed container is its own application's. */
     @Test
-    void aPrivatePostgresContainerIsNotThePublicServers() {
+    void aDeployedContainerIsItsOwnApplications() {
         String privateContainer = "qits-pd-dev-qits-oci-postgresql-private-a1b2c3d4";
-        assertThat(PlatformModel.pdContainerOf("oci-postgresql", "dev", privateContainer)).isFalse();
         assertThat(PlatformModel.pdContainerOf("oci-postgresql-private", "dev", privateContainer))
                 .isTrue();
-        assertThat(PlatformModel.pdContainerOf("oci-postgresql", "dev",
-                "qits-pd-dev-qits-oci-postgresql-a1b2c3d4")).isTrue();
         assertThat(PlatformModel.pdContainerOf("ci", "dev", "qits-pd-dev-qits-ci-a1b2c3d4"))
                 .isTrue();
     }
@@ -1195,7 +1198,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.browserLabel("idp")).isEqualTo("idp");
         assertThat(PlatformModel.browserLabel("edge")).isEqualTo("edge");
         assertThat(PlatformModel.browserLabel("orchestrator")).isEqualTo("orchestrator");
-        assertThat(PlatformModel.browserLabel("oci-postgresql")).isEqualTo("oci-postgresql");
+        assertThat(PlatformModel.browserLabel("oci-postgresql")).isEqualTo("oci-postgresql-private");
     }
 
     /**

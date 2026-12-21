@@ -130,17 +130,16 @@ public record BootOrder(List<String> pushes, List<String> replays, List<String> 
 
     /**
      * <b>The resource kinds the SEED holds and the train never re-deploys.</b> Their provider
-     * carries a deployments.yml and is still no deploy. qits-oci-postgresql is the platform's one
-     * database, every service's store and qits_githost's included, and it stays the seed-stack
+     * carries a deployments.yml and is still no deploy. qits-oci-postgresql-private is the
+     * platform's one database server, every service's store and qits_githost's included, and it stays the seed-stack
      * postgres that {@link ComposeTemplate} renders {@code pg_isready}-gated. Re-deploying it would
      * make qits-deployments read its spec from qits-githost, whose storage IS this database: during
      * postgres's own cutover that read misses, the deployer falls back to its HTTP-probe default,
      * and swarm kills a bare postgres that cannot answer it — a crash-loop out of a circular
      * dependency. The bootstrapper stands the database up directly, so the train leaves it alone.
      * <p>
-     * The same holds for its {@code variants: private} application, qits-oci-postgresql-private
-     * (qits-3210): the seed stands it up beside the public server, every private application's
-     * data is on it, and holding qits-database-oci back holds both.
+     * There is no public server beside it any more (qits-4323): qits-database-oci declares this one
+     * application, and holding the repository back holds it.
      */
     static final Set<String> SEED_HELD_RESOURCES = Set.of("postgresql");
 

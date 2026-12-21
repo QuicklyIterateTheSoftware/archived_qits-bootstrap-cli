@@ -370,8 +370,9 @@ class PipelinePhasesTest {
     }
 
     /**
-     * <b>The private postgres follows the public one's rule</b> (qits-3210): once the deployer
-     * runs it as a service under its alias, the stack leaves it alone and its seed twin goes.
+     * <b>The private postgres follows every seed service's rule</b> (qits-3210): once the
+     * deployer runs it as a service under its alias, the stack leaves it alone and its seed twin
+     * goes. No public server is in the plan at all (qits-4323).
      */
     @Test
     void aDeployedPrivatePostgresIsLeftToTheDeployerAndItsSeedTwinRemoved() {
@@ -382,22 +383,18 @@ class PipelinePhasesTest {
 
         assertThat(plan.managed()).containsExactly(ENV + "-qits-oci-postgresql-private");
         assertThat(plan.stale()).containsExactly("qits_" + ENV + "-qits-oci-postgresql-private");
-        assertThat(plan.deploy()).contains(alias("oci-postgresql"))
+        assertThat(plan.deploy()).doesNotContain(alias("oci-postgresql"))
                 .doesNotContain(ENV + "-qits-oci-postgresql-private");
     }
 
-    /**
-     * <b>A deployed private postgres container is not the public one</b> (qits-3210): the public
-     * server's {@code qits-pd-} prefix is a prefix of the private one's, so a prefix test alone
-     * would leave the public server unstarted.
-     */
+    /** A deployed private postgres container is the deployer's, and the stack leaves it alone. */
     @Test
-    void aPrivatePostgresContainerDoesNotPassForThePublicOne() {
+    void aDeployedPrivatePostgresContainerIsLeftToTheDeployer() {
         PipelinePhases.SeedPlan plan = PipelinePhases.seedPlan(
                 List.of("qits-pd-" + ENV + "-qits-oci-postgresql-private-a1b2c3d4"), List.of(), ENV);
 
         assertThat(plan.managed()).containsExactly(ENV + "-qits-oci-postgresql-private");
-        assertThat(plan.deploy()).contains(alias("oci-postgresql"));
+        assertThat(plan.deploy()).doesNotContain(alias("oci-postgresql"));
     }
 
     /** The rule the stack file has no depends_on for: never a seed service beside a deployment. */
@@ -920,7 +917,6 @@ class PipelinePhasesTest {
                 "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT",
                 // The sealing key, made on this first run and recorded (qits-2397).
                 "qits-release/prod/QITS_RELEASE_SEALING_KEY",
-                "qits-oci-postgresql/prod/POSTGRES_PASSWORD",
                 // qits-dns writes the zone (qits-3256, D6).
                 "qits-dns/prod/QITS_DNS_ZONE_MODE")) {
             http.answer("PUT " + base + row, 200, "{}");
@@ -930,7 +926,7 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(16).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(15).allMatch(call -> call.startsWith("PUT " + base));
         BootstrapState recorded = new BootstrapState(temp.resolve(BootstrapState.FILE_NAME));
         recorded.read();
         String sealingKey = recorded.value(BootstrapState.RELEASE_SEALING_KEY).orElseThrow();
@@ -954,8 +950,10 @@ class PipelinePhasesTest {
                 .isEqualTo("{\"value\":\"write\",\"secret\":false}");
         assertThat(puts).noneMatch(call -> call.contains("/qits-edge/"));
         assertThat(http.bodies.get("PUT " + base
-                + "qits-oci-postgresql/prod/POSTGRES_PASSWORD"))
+                + "qits-deployments-goservice/prod/QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD"))
                 .isEqualTo("{\"value\":\"pg-superuser-secret\",\"secret\":true}");
+        // No row for the postgres server itself: the deployer injects its password (qits-4323).
+        assertThat(puts).noneMatch(call -> call.contains("/qits-oci-postgresql"));
         assertThat(http.bodies.get("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN"))
                 .isEqualTo("{\"value\":\"qits-dev.eu\",\"secret\":false}");
         assertThat(http.headers.get("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN"))
@@ -963,8 +961,8 @@ class PipelinePhasesTest {
         assertThat(String.join("\n", ctx.lines)).doesNotContain("pg-superuser-secret")
                 .doesNotContain(boot.config.pushToken())
                 .doesNotContain(sealingKey)
-                .contains("qits-oci-postgresql POSTGRES_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("16 settings");
+                .contains("qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD (secret)");
+        assertThat(ctx.note).isEqualTo("15 settings");
 
         // A rerun writes the same sealing key: a different one would leave the sealed signing
         // key unreadable.

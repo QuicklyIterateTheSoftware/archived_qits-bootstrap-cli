@@ -1950,59 +1950,6 @@ class SeedPhasesTest {
                 List.of("prod-qits-ci"), List.of("qits_prod-qits-ci"))).isEmpty();
     }
 
-    // --- which postgres server a seed application's databases go on (qits-3210) -----------------
-
-    /**
-     * <b>A bootstrap from nothing puts every private application's databases on the private
-     * server</b>, where the deployer's DatabaseServer.forExposure will look for them, and the
-     * edge's on the public one. A seed deploy then finds no claim to move and the database already
-     * in place.
-     */
-    @Test
-    void aBootstrapFromNothingPlacesPrivateApplicationsOnThePrivateServer() {
-        for (String app : List.of(PlatformModel.DEPLOYMENTS, "idp", PlatformModel.EVENTS, PlatformModel.ARTIFACTS,
-                PlatformModel.GITHOST, PlatformModel.PROJECTS, "system",
-                PlatformModel.WORKSPACES)) {
-            assertThat(SeedPhases.pgPlacement(app, false, false)).as(app)
-                    .isEqualTo(PlatformModel.PRIVATE_POSTGRES);
-        }
-        assertThat(SeedPhases.pgPlacement("edge", false, false))
-                .isEqualTo(PlatformModel.PUBLIC_POSTGRES);
-    }
-
-    /**
-     * <b>A database an earlier boot left on the public server stays there</b>: the seed twin keeps
-     * dialling the data it has rather than an empty database beside it, and the deployer moves it
-     * once it holds the claim. Already on the private server wins over both.
-     */
-    @Test
-    void anEarlierBootsPublicDatabaseStaysWhereItIs() {
-        assertThat(SeedPhases.pgPlacement("idp", true, false))
-                .isEqualTo(PlatformModel.PUBLIC_POSTGRES);
-        assertThat(SeedPhases.pgPlacement("idp", false, true))
-                .isEqualTo(PlatformModel.PRIVATE_POSTGRES);
-        assertThat(SeedPhases.pgPlacement("idp", true, true))
-                .isEqualTo(PlatformModel.PRIVATE_POSTGRES);
-        // A public application never goes private, whatever the private server holds.
-        assertThat(SeedPhases.pgPlacement("edge", false, true))
-                .isEqualTo(PlatformModel.PUBLIC_POSTGRES);
-    }
-
-    /**
-     * The grouping the placement is decided over covers exactly the databases the phase creates,
-     * each once, and only seed applications own them.
-     */
-    @Test
-    void theSeedDatabasesByApplicationAreExactlyTheSeedDatabases() {
-        Map<String, List<String>> byApp = SeedPhases.seedDatabases(new GithostDeclaration(
-                PlatformModel.application(PlatformModel.GITHOST), "qits_githost_goservice",
-                "qits_githost_goservice_eventstream", "qits-githost-goservice-data", "/data"));
-
-        assertThat(byApp.values().stream().flatMap(List::stream).toList())
-                .containsExactlyInAnyOrderElementsOf(SeedPhases.SEED_DATABASES);
-        assertThat(PlatformModel.CORE).containsAll(byApp.keySet());
-    }
-
     // --- the IPv6 loopback landmine ---------------------------------------------------------------
 
     /**

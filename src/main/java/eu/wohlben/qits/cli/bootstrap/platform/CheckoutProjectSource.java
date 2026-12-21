@@ -55,9 +55,10 @@ public final class CheckoutProjectSource implements ProjectSource {
      * Resource kind to the application that provides it — what turns a {@code resources:} entry
      * into a RUNTIME edge. The database is the seed's and never re-deployed (see
      * {@link BootOrder#SEED_HELD_RESOURCES}); the edge to it still orders every consumer after it.
+     * The one postgres server is the private one (qits-4323).
      */
     public static final Map<String, String> RESOURCE_PROVIDERS =
-            Map.of("postgresql", "qits-oci-postgresql", "idp", "qits-idp");
+            Map.of("postgresql", "qits-oci-postgresql-private", "idp", "qits-idp");
 
     // INTERNAL VS EXTERNAL IS A NAME RULE. These three restate qits-maintenance-service's
     // maintenance/src/main/resources/META-INF/microprofile-config.properties:145-147

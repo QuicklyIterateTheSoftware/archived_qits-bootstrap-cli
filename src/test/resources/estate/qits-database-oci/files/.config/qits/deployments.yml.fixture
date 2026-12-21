@@ -8,14 +8,14 @@
 # (`qits.workspaces.release.entry-branch`) and the `deploy_branches` that used to name it here, in
 # thirteen copies of one platform-wide answer, went with the release door.
 #
-# THE APPLICATION NAME OUTLIVES THE REPOSITORY NAME, and this key is what pins it. The repository is
-# renamed qits-database-oci; the application stays `qits-oci-postgresql`, which is the name every
-# environment already spells — the swarm service and its wire alias, the container, the data volume,
-# the image `qits/qits-oci-postgresql` both pipelines push — the QA pipeline under a fold's merged
-# sha, the release pipeline under the CalVer a deploy pulls — and the host in every consumer's
-# JDBC url the bootstrap writes. Drop this key and the deployer derives all of that from the new
-# repository name instead, looking for an image nothing publishes and a database nobody has.
-application: qits-oci-postgresql
+# THE ONE POSTGRES SERVER (qits-4323): every database of the platform is on it, behind the one
+# ingress proxy. The public server `qits-oci-postgresql` is retired. The image keeps its name,
+# `qits/qits-oci-postgresql`, so `image:` names it; the data volume is `qits-oci-postgresql-private-data`.
+application: qits-oci-postgresql-private
+
+image: qits-oci-postgresql
+
+exposure: private
 
 # NOT AN HTTP SERVICE, so the derived health path cannot work: the gate curls localhost:8080 inside
 # the container and nothing there answers. `health_cmd` replaces that gate with a command the
@@ -33,8 +33,8 @@ update_order: stop-first
 
 # THE PLATFORM DATABASE'S DATA, declared here rather than in deployment config (qits-1391). A
 # private volume's name is derived as `<application>-<name>`, so `private:data` under
-# `application: qits-oci-postgresql` above is exactly `qits-oci-postgresql-data` — the volume the
-# bootstrap created and every environment has run on since. The name must not drift by a character:
+# `application: qits-oci-postgresql-private` above is exactly `qits-oci-postgresql-private-data` —
+# the volume the bootstrap creates. The name must not drift by a character:
 # docker answers an unknown volume name by creating an empty one, and an empty data directory is a
 # fresh cluster that passes `pg_isready`. The deployer drops the config mount of the same target,
 # and a live service already mounting this volume at this target is updated in place, not recreated.

@@ -3557,14 +3557,9 @@ public class SeedPhases {
             // stay so the phase says what it needs, and each is a no-op on an existing network.
             boot.docker.ensureNetwork(Boot.NETWORK, ctx::log);
             boot.docker.ensurePrivateNetwork(Boot.PRIVATE_NETWORK, ctx::log);
-            // TWO SERVERS (qits-3210). The public one on qits-net, which the edge keeps its data
-            // on, and the private one on qits-private — qits-database-oci's `variants: private`
-            // application — which every `exposure: private` application keeps its data on
-            // (qits-deployments' DatabaseServer.forExposure). A private seed deploy provisions its
-            // claim on the private server, so a boot without one fails at the first of them.
-            String pg = startSeedPostgres(ctx, PlatformModel.PUBLIC_POSTGRES, Boot.NETWORK,
-                    superuser);
-            String pgPrivate = startSeedPostgres(ctx, PlatformModel.PRIVATE_POSTGRES,
+            // ONE SERVER (qits-4323): the private one on qits-private, which every application
+            // keeps its data on. There is no public server any more.
+            String pg = startSeedPostgres(ctx, PlatformModel.PRIVATE_POSTGRES,
                     Boot.PRIVATE_NETWORK, superuser);
 
             // Always waited for, whoever is behind it: the statements below need a server, and a
@@ -3572,43 +3567,14 @@ public class SeedPhases {
             //
             // The WIRE ALIAS on 5432, which is the only address this server has: nothing publishes
             // it any more. It is also the address that survives the deployer's own cutover of
-            // qits-oci-postgresql, because the alias is what the successor answers to. The private
-            // server's alias resolves on qits-private, which this run joined in `network`.
+            // the server, because the alias is what the successor answers to. It resolves on
+            // qits-private, which this run joined in `network`.
             String url = "jdbc:postgresql://" + pg + ":5432/postgres";
-            String privateUrl = "jdbc:postgresql://" + pgPrivate + ":5432/postgres";
             PgAdmin.awaitReady(url, "postgres", superuser, boot.config.healthTimeout(), ctx);
             ctx.log("  postgres answering on " + pg + ":5432");
-            PgAdmin.awaitReady(privateUrl, "postgres", superuser, boot.config.healthTimeout(), ctx);
-            ctx.log("  postgres answering on " + pgPrivate + ":5432");
 
-            // WHERE EACH APPLICATION'S DATABASES GO, decided before a single one is created or
-            // read. The rule is the deployer's (PlatformModel.postgresServer); the exception is a
-            // cluster an earlier boot left databases in — see pgPlacement.
             // The Go git host's two databases are named by its own deployments.yml (qits-3155).
             GithostDeclaration githostStorage = githostDeclaration();
-            Map<String, List<String>> databases = seedDatabases(githostStorage);
-            try (Connection publicAdmin = PgAdmin.connect(url, "postgres", superuser);
-                 Connection privateAdmin = PgAdmin.connect(privateUrl, "postgres", superuser)) {
-                for (Map.Entry<String, List<String>> app : databases.entrySet()) {
-                    boolean onPublic = false;
-                    boolean onPrivate = false;
-                    for (String database : app.getValue()) {
-                        onPublic |= PgAdmin.hasDatabase(publicAdmin, database);
-                        onPrivate |= PgAdmin.hasDatabase(privateAdmin, database);
-                    }
-                    String server = pgPlacement(app.getKey(), onPublic, onPrivate);
-                    boot.state.pgServers.put(app.getKey(), server);
-                    if (!server.equals(PlatformModel.postgresServer(app.getKey()))) {
-                        ctx.log("  " + PlatformModel.application(app.getKey()) + " keeps its "
-                                + "databases on " + PlatformModel.wireAlias(server,
-                                boot.config.envName()) + ", where an earlier boot created them"
-                                + " — the deployer moves them once it holds their claim");
-                    }
-                }
-            }
-            String registryHost = PlatformModel.wireAlias(
-                    boot.state.pgServer(PlatformModel.DEPLOYMENTS),
-                    boot.config.envName());
 
             // A SURVIVING cluster's application roles are not on the recorded passwords any more:
             // from an application's first deploy on, the deployer's pd_resource registry is the
@@ -3621,7 +3587,7 @@ public class SeedPhases {
             // recorded values: its role is CONVERGED on them below, and its boot registration
             // rewrites their rows from the environment this phase hands it.
             Map<String, String> registry = PgAdmin.recordedPasswords(
-                    "jdbc:postgresql://" + registryHost + ":5432/qits_deployments", "postgres",
+                    "jdbc:postgresql://" + pg + ":5432/qits_deployments", "postgres",
                     superuser);
             platformIdp = registry.getOrDefault("qits_platform_idp", platformIdp);
             platformIdpEventstream =
@@ -3681,19 +3647,13 @@ public class SeedPhases {
             }
 
             // Role, database and username are one name throughout, and every database is owned by
-            // its own role and closed to public. Each on the server its application was placed on
-            // above (qits-3210): the edge's on the public server, every private application's on the
-            // private one unless an earlier boot already put it on the public one.
-            try (Connection publicAdmin = PgAdmin.connect(url, "postgres", superuser);
-                 Connection privateAdmin = PgAdmin.connect(privateUrl, "postgres", superuser)) {
-                java.util.function.Function<String, Connection> on = app ->
-                        PlatformModel.PRIVATE_POSTGRES.equals(boot.state.pgServer(app))
-                                ? privateAdmin : publicAdmin;
+            // its own role and closed to public. All on the one server.
+            try (Connection admin = PgAdmin.connect(url, "postgres", superuser)) {
                 // The deployer's own identity, and the ONE role whose password converges on every
                 // rerun: the deployer records the credential this CLI hands it, so a cluster that
                 // survived while this file did not is repaired rather than left refusing
                 // connections.
-                provision(ctx, on.apply(PlatformModel.DEPLOYMENTS), DEPLOYMENTS_DATABASE,
+                provision(ctx, admin, DEPLOYMENTS_DATABASE,
                         deployments, true);
                 // The deployer's OUTBOX, a second database with its own Flyway lineage. The Go
                 // deployer (qits-4273, qits-4281) declares
@@ -3702,20 +3662,20 @@ public class SeedPhases {
                 // compose file, before any deployer exists, and refuses to boot without it. Not
                 // converged, like every other role below: the deployer's registry owns the
                 // password from that first pipeline deployment on.
-                provision(ctx, on.apply(PlatformModel.DEPLOYMENTS),
+                provision(ctx, admin,
                         DEPLOYMENTS_EVENTSTREAM_DATABASE,
                         deploymentsEventstream, false);
                 // The core seed services. Created once and never altered again — from their
                 // first pipeline deployment the deployer's resource registry owns these passwords,
                 // and it rotates them when it has to. See PgAdmin.ensureRoleIfMissing.
-                provision(ctx, on.apply("idp"), "qits_platform_idp", platformIdp, false);
+                provision(ctx, admin, "qits_platform_idp", platformIdp, false);
                 // THE IDP'S OWN OUTBOX, since qits-1977: the idp joined the event bus and its
                 // deployments.yml now declares `resources: postgresql:db:qits_platform_idp,
                 // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair the
                 // deployer, the git host and qits-system already carry. Created
                 // once here, never altered again — from the first pipeline deployment the
                 // deployer's registry owns it.
-                provision(ctx, on.apply("idp"), "qits_idp_eventstream",
+                provision(ctx, admin, "qits_idp_eventstream",
                         platformIdpEventstream, false);
                 // The BUS, on the same terms and for the same reason: it joined the seed on
                 // 2026-08-10, so it boots from the compose file before any deployer could have
@@ -3731,7 +3691,7 @@ public class SeedPhases {
                 // value. Every redeploy after that finds a row and touches nothing. This is
                 // exactly what the idp already goes through; the CLI only
                 // opens the door and never alters the role again.
-                provision(ctx, on.apply(PlatformModel.EVENTS), EVENTS_DATABASE, events, false);
+                provision(ctx, admin, EVENTS_DATABASE, events, false);
                 // THE BYTE PLANE'S THREE SERVICES, FOUR DATABASES, on the same terms as everything
                 // above: every one of these containers boots before any deployer exists, and each
                 // dies at Flyway's first connect without its database.
@@ -3752,26 +3712,26 @@ public class SeedPhases {
                 //
                 // The Go registry's two since qits-3560: its metadata and its eventstream library's
                 // own lineage. Nothing of the Java registry's database is reused.
-                provision(ctx, on.apply(PlatformModel.ARTIFACTS), ARTIFACTS_DATABASE, artifacts,
+                provision(ctx, admin, ARTIFACTS_DATABASE, artifacts,
                         false);
-                provision(ctx, on.apply(PlatformModel.ARTIFACTS), ARTIFACTS_EVENTSTREAM_DATABASE,
+                provision(ctx, admin, ARTIFACTS_EVENTSTREAM_DATABASE,
                         artifactsEventstream, false);
-                provision(ctx, on.apply(PlatformModel.GITHOST), githostStorage.database(),
+                provision(ctx, admin, githostStorage.database(),
                         githost, false);
-                provision(ctx, on.apply(PlatformModel.GITHOST), githostStorage.eventstreamDatabase(),
+                provision(ctx, admin, githostStorage.eventstreamDatabase(),
                         githostEventstream, false);
                 // THE PROJECTS, a seed service since 2026-08-21: the qits project every repository
                 // is registered under is created in it before the first push. The Go service
                 // (qits-3398) has two Flyway lineages, its own store and the eventstream outbox,
                 // and its deployments.yml declares both (`postgresql:db,
                 // postgresql:eventstream:qits_projects_goservice_eventstream`).
-                provision(ctx, on.apply(PlatformModel.PROJECTS), PROJECTS_DATABASE, projects,
+                provision(ctx, admin, PROJECTS_DATABASE, projects,
                         false);
-                provision(ctx, on.apply(PlatformModel.PROJECTS), PROJECTS_EVENTSTREAM_DATABASE,
+                provision(ctx, admin, PROJECTS_EVENTSTREAM_DATABASE,
                         projectsEventstream, false);
-                provision(ctx, on.apply(PlatformModel.CERTIFICATES), CERTIFICATES_DATABASE,
+                provision(ctx, admin, CERTIFICATES_DATABASE,
                         certificates, false);
-                provision(ctx, on.apply(PlatformModel.CERTIFICATES),
+                provision(ctx, admin,
                         CERTIFICATES_EVENTSTREAM_DATABASE, certificatesEventstream, false);
                 // THE TARGETS' STORE AND ITS OUTBOX, in the seed since qits-1547: every CI run is
                 // a lease on a qits-system target now, so qits-system boots from the seed stack
@@ -3779,20 +3739,20 @@ public class SeedPhases {
                 // are the deployer's own derivation from `resources: postgresql:db,
                 // postgresql:eventstream:qits_system_eventstream`, so the rows it registers on the
                 // first pipeline deployment are the rows this creates.
-                provision(ctx, on.apply("system"), "qits_system", system, false);
-                provision(ctx, on.apply("system"), "qits_system_eventstream",
+                provision(ctx, admin, "qits_system", system, false);
+                provision(ctx, admin, "qits_system_eventstream",
                         systemEventstream, false);
                 // THE SERVICE PHASE 1 GAINED IN qits-889, on the same terms: it boots from the
                 // seed stack before any deployer exists, and declares a domain store and the
                 // eventstream outbox (`postgresql:db, postgresql:eventstream:<app>_eventstream`)
                 // — so the rows the deployer registers at its first deployment are the rows this
                 // creates. The Go service's since qits-3354, under its own names.
-                provision(ctx, on.apply(PlatformModel.WORKSPACES), WORKSPACES_DATABASE,
+                provision(ctx, admin, WORKSPACES_DATABASE,
                         workspaces, false);
-                provision(ctx, on.apply(PlatformModel.WORKSPACES), WORKSPACES_EVENTSTREAM_DATABASE,
+                provision(ctx, admin, WORKSPACES_EVENTSTREAM_DATABASE,
                         workspacesEventstream, false);
             }
-            ctx.note(SEED_DATABASES.size() + " databases ready on " + pg + " and " + pgPrivate);
+            ctx.note(SEED_DATABASES.size() + " databases ready on " + pg);
         });
     }
 
@@ -3806,12 +3766,11 @@ public class SeedPhases {
      * volume, and a second server on it is two writers on one cluster.
      * <p>
      * <b>The volume is the deployer's derivation</b>, {@code <application>-data}: qits-database-oci
-     * declares {@code private:data} for both of its applications, so
-     * {@code qits-oci-postgresql-data} and {@code qits-oci-postgresql-private-data}. The server the
+     * declares {@code private:data}, so {@code qits-oci-postgresql-private-data}. The server the
      * deployer starts later opens the cluster this one initialised.
      * <p>
-     * <b>The same superuser on both</b>: the deployer initialises the private variant with its own
-     * admin password, which the seed sets to this value (qits-2175).
+     * <b>The same superuser</b>: the deployer starts the server with its own admin password, which
+     * the seed sets to this value (qits-2175).
      */
     private String startSeedPostgres(PhaseContext ctx, String server, String network,
                                      String superuser) {
@@ -3819,8 +3778,7 @@ public class SeedPhases {
         String volume = PlatformModel.application(server) + "-data";
         boot.docker.ensureVolume(volume, ctx::log);
         String alias = PlatformModel.wireAlias(server, env);
-        // The private server's deployed containers would match the public one's prefix too, so
-        // a container is asked by pdContainerOf rather than by prefix alone (qits-3210).
+        // A container is asked by pdContainerOf rather than by prefix alone (qits-3210).
         List<String> running = boot.docker.runningNames().stream()
                 .filter(name -> !name.startsWith("qits-pd-")
                         || PlatformModel.pdContainerOf(server, env, name))
@@ -3835,8 +3793,8 @@ public class SeedPhases {
         boot.docker.removeContainer(alias, null);
         Boot.must(boot.docker.run(Cmd.of(Docker.argv(
                         HostRunSpec.detached(alias, "qits/oci-postgresql:latest")
-                        // ONE network: qits-net for the public server, qits-private for the
-                        // private one (owner ruling 2026-11-13: no private server on qits-net).
+                        // ONE network: qits-private (owner ruling 2026-11-13: no private server
+                        // on qits-net).
                         // NO PUBLISHED PORT. Every consumer dials the alias on 5432 over its
                         // network, this CLI included — it runs in a container on both.
                         .network(network)
@@ -3849,59 +3807,6 @@ public class SeedPhases {
                         .build()))
                 .mask(superuser), ctx::log), "the seed " + alias + " did not start");
         return alias;
-    }
-
-    /**
-     * <b>Every seed database, by the application that owns it</b> (qits-3210) — the same set as
-     * {@link #SEED_DATABASES}, with the git host's two names read from its own deployments.yml.
-     * Grouped because an application's databases are placed together: one server per seed service,
-     * which is what its {@code PG_HOST_<APP>} token can say.
-     */
-    static Map<String, List<String>> seedDatabases(GithostDeclaration githost) {
-        Map<String, List<String>> byApp = new LinkedHashMap<>();
-        byApp.put(PlatformModel.DEPLOYMENTS,
-                List.of(DEPLOYMENTS_DATABASE, DEPLOYMENTS_EVENTSTREAM_DATABASE));
-        byApp.put("idp", List.of("qits_platform_idp", "qits_idp_eventstream"));
-        byApp.put(PlatformModel.EVENTS, List.of(EVENTS_DATABASE));
-        byApp.put(PlatformModel.ARTIFACTS,
-                List.of(ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE));
-        byApp.put(PlatformModel.GITHOST,
-                List.of(githost.database(), githost.eventstreamDatabase()));
-        byApp.put(PlatformModel.PROJECTS,
-                List.of(PROJECTS_DATABASE, PROJECTS_EVENTSTREAM_DATABASE));
-        byApp.put(PlatformModel.CERTIFICATES,
-                List.of(CERTIFICATES_DATABASE, CERTIFICATES_EVENTSTREAM_DATABASE));
-        byApp.put("system", List.of("qits_system", "qits_system_eventstream"));
-        byApp.put(PlatformModel.WORKSPACES,
-                List.of(WORKSPACES_DATABASE, WORKSPACES_EVENTSTREAM_DATABASE));
-        return byApp;
-    }
-
-    /**
-     * <b>Which server an application's seed databases go on</b> (qits-3210), given whether any of
-     * them already exists on each.
-     * <ul>
-     *   <li>A public application ({@code PlatformModel.postgresServer} says so): the public server.
-     *   <li>A private application with databases on the private server: there.
-     *   <li>A private application with databases on the public server and none on the private one:
-     *       the PUBLIC server. That is a cluster an earlier boot provisioned before the private
-     *       server existed, kept with its volume; the seed twin goes on dialling the data it has,
-     *       rather than an empty database beside it. Moving it is the deployer's: once it holds the
-     *       claim, the next deployment finds it on the wrong server and moves it, streamed.
-     *   <li>Otherwise — a bootstrap from nothing: the private server, where the deployer will
-     *       look for it. A seed deploy then finds no claim to move, provisions its claim on the
-     *       private server, and finds the role and database there already.
-     * </ul>
-     * Creating them on the public server and moving them is not an option: with no claim recorded
-     * (the seed writes none) the deployer moves nothing, and provisions an EMPTY database on the
-     * private server instead.
-     */
-    static String pgPlacement(String app, boolean onPublic, boolean onPrivate) {
-        String rule = PlatformModel.postgresServer(app);
-        if (!PlatformModel.PRIVATE_POSTGRES.equals(rule) || onPrivate) {
-            return rule;
-        }
-        return onPublic ? PlatformModel.PUBLIC_POSTGRES : PlatformModel.PRIVATE_POSTGRES;
     }
 
     /** One role and its database, logged by name. Which arm the role gets is the caller's call. */
@@ -4125,11 +4030,8 @@ public class SeedPhases {
      * invents no second source for either, because two sources are two clusters the day one moves.
      */
     private String deploymentsRegistryUrl() {
-        // On the server seed-postgres placed the deployer's databases on — the private one on a
-        // bootstrap from nothing (qits-3210), since the deployer is `exposure: private`.
         return "jdbc:postgresql://"
-                + PlatformModel.wireAlias(boot.state.pgServer(PlatformModel.DEPLOYMENTS),
-                        boot.config.envName())
+                + PlatformModel.wireAlias(PlatformModel.PRIVATE_POSTGRES, boot.config.envName())
                 + ":5432/qits_deployments";
     }
 
@@ -4572,10 +4474,6 @@ public class SeedPhases {
         // not follow it, and one that spelled QITS_ENVIRONMENT told a platform service it had a
         // tier.
         values.putAll(PlatformModel.modelTokens(env, boot.estate()));
-        // Where seed-postgres actually put each application's databases (qits-3210), over the
-        // rule modelTokens rendered.
-        boot.state.pgServers.forEach((app, server) -> values.put(
-                "PG_HOST_" + PlatformModel.clientKey(app), PlatformModel.wireAlias(server, env)));
         values.put("COMPOSE_FILE", boot.state.composeFile == null ? "docker-compose.qits.yml"
                 : boot.state.composeFile.getFileName().toString());
         values.put("PORT", String.valueOf(boot.config.port()));

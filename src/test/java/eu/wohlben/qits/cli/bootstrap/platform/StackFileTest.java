@@ -157,7 +157,7 @@ class StackFileTest {
      */
     @Test
     void postgresPublishesNothing() {
-        assertThat(block(stack(), alias("oci-postgresql"))).doesNotContain("ports:")
+        assertThat(block(stack(), alias(PlatformModel.PRIVATE_POSTGRES))).doesNotContain("ports:")
                 .doesNotContain("5433");
     }
 
@@ -200,18 +200,18 @@ class StackFileTest {
     @Test
     void onlyKeepsTheNamedServicesAndTheFileTheyNeed() {
         String subset = ComposeTemplate.only(stack(),
-                List.of(ENV + "-qits-idp", alias("system"), alias("oci-postgresql")));
+                List.of(ENV + "-qits-idp", alias("system"), alias(PlatformModel.PRIVATE_POSTGRES)));
 
         assertThat(subset).contains("  " + ENV + "-qits-idp:\n")
                 .contains("  " + alias("system") + ":\n")
-                .contains("  " + alias("oci-postgresql") + ":\n");
+                .contains("  " + alias(PlatformModel.PRIVATE_POSTGRES) + ":\n");
         assertThat(subset).doesNotContain("  " + alias("deployments") + ":\n")
                 .doesNotContain("  " + alias(PlatformModel.WORKSPACES) + ":\n")
                 .doesNotContain("qits/deployments:latest");
         // The file the kept services need is still whole: the header, the network and the volumes.
         assertThat(subset).contains("networks:").contains("    external: true")
                 .contains("    name: qits-net\n").contains("    name: qits-private\n")
-                .contains("  qits-oci-postgresql-data:").contains("A STACK FILE");
+                .contains("  qits-oci-postgresql-private-data:").contains("A STACK FILE");
     }
 
     /** A service's comment paragraph is read with the service, so it travels with it. */

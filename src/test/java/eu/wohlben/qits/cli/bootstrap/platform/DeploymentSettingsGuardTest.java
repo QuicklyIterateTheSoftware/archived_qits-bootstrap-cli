@@ -69,8 +69,7 @@ class DeploymentSettingsGuardTest {
                 "qits-release QITS_ARTIFACTS_CLI_PACKAGE",
                 "qits-release QITS_RELEASE_STEP_START_TIMEOUT",
                 // The key qits-release seals the Android signing key with (qits-2397).
-                "qits-release QITS_RELEASE_SEALING_KEY",
-                "qits-oci-postgresql POSTGRES_PASSWORD");
+                "qits-release QITS_RELEASE_SEALING_KEY");
     }
 
     @Test
@@ -86,8 +85,9 @@ class DeploymentSettingsGuardTest {
         // The admin password the deployer provisions with IS the superuser's postgres password.
         assertThat(value(settings, "qits-deployments-goservice",
                 "QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD"))
-                .isEqualTo(value(settings, "qits-oci-postgresql", "POSTGRES_PASSWORD"))
                 .isEqualTo("pg-superuser-secret");
+        // No row for the postgres server: the deployer injects its admin password (qits-4323).
+        assertThat(settings).noneMatch(setting -> setting.application().startsWith("qits-oci-postgresql"));
         // One push token, checked by the git host. The Go qits-projects presents none.
         assertThat(value(settings, "qits-githost-goservice", "QITS_REPOSITORIES_GIT_PUSH_TOKEN"))
                 .isEqualTo("push-token-secret");
@@ -118,8 +118,7 @@ class DeploymentSettingsGuardTest {
                         "qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                         "qits-egress-goservice QITS_EGRESS_SECRET_HETZNER_DNS",
                         "qits-githost-goservice QITS_REPOSITORIES_GIT_PUSH_TOKEN",
-                        "qits-release QITS_RELEASE_SEALING_KEY",
-                        "qits-oci-postgresql POSTGRES_PASSWORD");
+                        "qits-release QITS_RELEASE_SEALING_KEY");
         // A blank value names nothing to hide; the one blank, the event prefix, is no credential.
         for (DeploymentSettings.Setting setting : settings) {
             if (!setting.value().isBlank()) {

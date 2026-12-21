@@ -153,17 +153,12 @@ public class PipelinePhases {
             // Asking for the ALIAS is what makes this leave a deployed postgres alone: the deployer
             // names its own containers qits-pd-…, and a stack names its own <stack>_<service>.<n>.…
             // — so a container answering to the bare alias was started by hand and by this run.
-            //
-            // Both servers (qits-3210): seed-postgres hand-starts the private one beside the public
-            // one, and the stack declares both.
-            for (String server : List.of(PlatformModel.PUBLIC_POSTGRES,
-                    PlatformModel.PRIVATE_POSTGRES)) {
-                String postgres = PlatformModel.wireAlias(server, boot.config.envName());
-                if (boot.docker.allNames().contains(postgres)) {
-                    ctx.log("  handing the seed " + postgres
-                            + " over to the stack, from the same volume");
-                    boot.docker.removeContainer(postgres, ctx::log);
-                }
+            String postgres = PlatformModel.wireAlias(PlatformModel.PRIVATE_POSTGRES,
+                    boot.config.envName());
+            if (boot.docker.allNames().contains(postgres)) {
+                ctx.log("  handing the seed " + postgres
+                        + " over to the stack, from the same volume");
+                boot.docker.removeContainer(postgres, ctx::log);
             }
             SeedPlan plan = seedPlan(boot.docker.runningNames(), boot.docker.serviceNames(),
                     boot.config.envName());

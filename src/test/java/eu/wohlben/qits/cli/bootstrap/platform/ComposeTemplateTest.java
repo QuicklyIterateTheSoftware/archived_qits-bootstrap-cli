@@ -352,6 +352,7 @@ class ComposeTemplateTest {
             if (PlatformModel.SEED_DEPLOY_ONLY.contains(name)) {
                 continue;
             }
+            // oci-postgresql's application is the private server's (qits-4323).
             String alias = PlatformModel.wireAlias(name, ENV);
             String block = serviceBlock(compose, alias);
             assertThat(block.lines().map(String::strip).filter(l -> l.equals("- " + alias)).toList())
@@ -374,8 +375,7 @@ class ComposeTemplateTest {
      * not</b> (qits-2811). The deployer puts a private successor on qits-private alone, so from the
      * first seed deploy a twin on qits-net alone would lose it; on both, the twins still standing
      * and the successors already deployed reach each other through the seed window — the shape of
-     * {@code exposure: both} (qits-2819). The seed edge and the database are public, and stay on
-     * qits-net alone, where every twin still finds them.
+     * {@code exposure: both} (qits-2819). The one postgres server is on qits-private alone.
      */
     @Test
     void everyPrivateSeedServiceIsOnBothNetworksAndThePublicOnesOnQitsNetAlone() {
@@ -383,8 +383,8 @@ class ComposeTemplateTest {
 
         for (String name : PlatformModel.CORE) {
             // qits-certificates and qits-network-access have no block in this file at all
-            // (PlatformModel.SEED_DEPLOY_ONLY).
-            if (PlatformModel.SEED_DEPLOY_ONLY.contains(name)) {
+            // (PlatformModel.SEED_DEPLOY_ONLY), and oci-postgresql names no server (qits-4323).
+            if (PlatformModel.SEED_DEPLOY_ONLY.contains(name) || name.equals("oci-postgresql")) {
                 continue;
             }
             String block = serviceBlock(compose, PlatformModel.wireAlias(name, ENV));
@@ -401,8 +401,7 @@ class ComposeTemplateTest {
                     PlatformModel.privateExposure(name)
                             ? "networks: [qits-net, qits-private]" : "networks: [qits-net]");
         }
-        assertThat(serviceBlock(compose, ENV + "-qits-oci-postgresql"))
-                .contains("networks: [qits-net]").doesNotContain("qits-private]");
+        assertThat(serviceKeys(compose)).doesNotContain(ENV + "-qits-oci-postgresql");
         assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .contains("networks: [qits-net, qits-private]");
         // The private postgres (qits-3210) is on qits-private ALONE: no private server sits on
@@ -413,11 +412,11 @@ class ComposeTemplateTest {
     }
 
     /**
-     * <b>The private postgres is a seed stack service</b> (qits-3210): qits-database-oci's
-     * {@code variants: private} application, from the same image, with its own cluster on the
-     * volume the deployer derives for it and the same superuser as the public server. The deployer
-     * finds a server through the swarm service under its alias, so without this block the first
-     * private seed deploy has no server to provision on.
+     * <b>The private postgres is the seed stack's one postgres</b> (qits-3210, qits-4323):
+     * qits-database-oci's application, with its own cluster on the volume the deployer derives for
+     * it. The deployer finds a server through the swarm service under its alias, so without this
+     * block the first seed deploy has no server to provision on. No public server and no public
+     * volume is left.
      */
     @Test
     void thePrivatePostgresIsASeedServiceOnItsOwnVolume() {
@@ -431,16 +430,16 @@ class ComposeTemplateTest {
                 .doesNotContain("ports:")
                 .doesNotContain("- qits-oci-postgresql-data:");
         assertThat(compose).contains("  qits-oci-postgresql-private-data:\n"
-                + "    name: qits-oci-postgresql-private-data\n");
+                + "    name: qits-oci-postgresql-private-data\n")
+                .doesNotContain("qits-oci-postgresql-data");
     }
 
     /**
-     * <b>Every private seed service dials its databases on the private server, and the edge on
-     * the public one</b> (qits-3210) — the deployer's DatabaseServer.forExposure, so the seed deploy
-     * finds the database where the rule puts it and plans no move.
+     * <b>Every seed service dials its databases on the private server</b> (qits-4323): there is
+     * no other.
      */
     @Test
-    void everySeedDatabaseIsDialledOnTheServerItsApplicationBelongsOn() {
+    void everySeedDatabaseIsDialledOnThePrivateServer() {
         String compose = ComposeTemplate.compose(tokens());
 
         for (String name : PlatformModel.CORE) {
@@ -452,17 +451,12 @@ class ComposeTemplateTest {
                     .filter(line -> line.startsWith("QITS_RESOURCE_") && line.contains("_URL: jdbc:"))
                     .map(line -> line.substring(line.indexOf("//") + 2, line.lastIndexOf(':')))
                     .distinct().toList();
-            assertThat(hosts).as("the postgres %s dials", name).containsExactly(
-                    PlatformModel.privateExposure(name)
-                            ? ENV + "-qits-oci-postgresql-private" : ENV + "-qits-oci-postgresql");
+            if (!hosts.isEmpty()) {
+                assertThat(hosts).as("the postgres %s dials", name)
+                        .containsExactly(ENV + "-qits-oci-postgresql-private");
+            }
         }
-        // A placement seed-postgres decided otherwise — a database an earlier boot left on the
-        // public server — reaches the file through the same token.
-        Map<String, String> kept = new LinkedHashMap<>(tokens());
-        kept.put("PG_HOST_IDP", ENV + "-qits-oci-postgresql");
-        assertThat(serviceBlock(ComposeTemplate.compose(kept), ENV + "-qits-idp"))
-                .contains("jdbc:postgresql://" + ENV + "-qits-oci-postgresql:5432/qits_platform_idp")
-                .doesNotContain("-private:5432");
+        assertThat(compose).doesNotContain("-qits-oci-postgresql:5432");
     }
 
     @Test
@@ -883,8 +877,7 @@ class ComposeTemplateTest {
         // upstream postgres. A hand-picked pair would still pass while the next reader of the
         // domain silently got nothing.
         List<String> qitsServices = serviceKeys(domain).stream()
-                .filter(service -> !service.endsWith("-qits-oci-postgresql")
-                        && !service.endsWith("-qits-oci-postgresql-private"))
+                .filter(service -> !service.endsWith("-qits-oci-postgresql-private"))
                 .toList();
         assertThat(qitsServices).isNotEmpty();
         for (String service : qitsServices) {
@@ -900,7 +893,7 @@ class ComposeTemplateTest {
         assertThat(serviceBlock(domain, ENV + "-qits-certificates-goservice")).contains("QITS_DOMAIN: " + DOMAIN);
         assertThat(serviceBlock(domain, ENV + "-qits-idp")).contains("QITS_DOMAIN: " + DOMAIN);
         // And NOT the upstream postgres image, which is no qits application.
-        assertThat(serviceBlock(domain, ENV + "-qits-oci-postgresql"))
+        assertThat(serviceBlock(domain, ENV + "-qits-oci-postgresql-private"))
                 .doesNotContain("QITS_DOMAIN");
     }
 
@@ -1161,12 +1154,12 @@ class ComposeTemplateTest {
     @Test
     void postgresIsSeededAndDeployedWithItsVolumeAtTheOnePathThatKeepsTheData() {
         String compose = ComposeTemplate.compose(tokens());
-        String block = serviceBlock(compose, ENV + "-qits-oci-postgresql");
+        String block = serviceBlock(compose, ENV + "-qits-oci-postgresql-private");
 
         assertThat(compose).contains("image: qits/oci-postgresql:latest");
         // The mount, not the comment beside it, which names the wrong path on purpose.
-        assertThat(block).contains("- qits-oci-postgresql-data:/var/lib/postgresql\n")
-                .doesNotContain("- qits-oci-postgresql-data:/var/lib/postgresql/data");
+        assertThat(block).contains("- qits-oci-postgresql-private-data:/var/lib/postgresql\n")
+                .doesNotContain("- qits-oci-postgresql-private-data:/var/lib/postgresql/data");
         // It publishes nothing: every consumer dials the alias on 5432, this CLI included.
         assertThat(block).doesNotContain("ports:");
         assertThat(block).contains("POSTGRES_PASSWORD: \"0123456789abcdef\"");
@@ -1228,7 +1221,7 @@ class ComposeTemplateTest {
                 .contains("name: qits-workspaces-goservice-data")
                 .doesNotContain("qits-workspaces-data")
                 .contains("qits-stt-data:")
-                .contains("qits-oci-postgresql-data:");
+                .contains("qits-oci-postgresql-private-data:");
     }
 
     /**
@@ -1315,12 +1308,12 @@ class ComposeTemplateTest {
         String url = "http://prod-qits-observability:8080";
         String compose = ComposeTemplate.compose(tokens());
 
-        // qits-oci-postgresql is one exception, and it is not an omission: it is upstream
+        // The postgres server is one exception, and it is not an omission: it is upstream
         // postgres, which has no exporter to point anywhere.
+        assertThat(serviceBlock(compose, ENV + "-qits-oci-postgresql-private"))
+                .doesNotContain("QITS_OBSERVABILITY_URL");
         for (String name : PlatformModel.CORE) {
             if (name.equals("oci-postgresql")) {
-                assertThat(serviceBlock(compose, PlatformModel.wireAlias(name, ENV)))
-                        .doesNotContain("QITS_OBSERVABILITY_URL");
                 continue;
             }
             // PlatformModel.SEED_DEPLOY_ONLY are the others: no block in this file at all

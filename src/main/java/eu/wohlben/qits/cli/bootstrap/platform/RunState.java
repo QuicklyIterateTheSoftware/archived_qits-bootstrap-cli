@@ -67,18 +67,6 @@ public class RunState {
      * recorded value is the only way into a cluster that already exists.
      */
     public String pgSuperuserPassword;
-    /**
-     * <b>Which postgres server each seed application's databases are on</b> (qits-3210): model
-     * name to {@link PlatformModel#PUBLIC_POSTGRES} or {@link PlatformModel#PRIVATE_POSTGRES}, as
-     * {@code seed-postgres} decided it. Empty until that phase has run, and an application missing
-     * from it is on {@link PlatformModel#postgresServer}'s answer — the rule the phase starts from.
-     */
-    public final Map<String, String> pgServers = new LinkedHashMap<>();
-
-    /** The server {@link #pgServers} says the application's databases are on, else the rule's. */
-    public String pgServer(String app) {
-        return pgServers.getOrDefault(app, PlatformModel.postgresServer(app));
-    }
     /** The password of the deployer's own role, converged on every rerun. */
     public String pgDeploymentsPassword;
     /**
