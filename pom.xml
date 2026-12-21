@@ -62,7 +62,7 @@
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
              per repository and waits for maintenance to take in what it released. -->
-        <qits.release-golden-masters.version>2026.1220.201858</qits.release-golden-masters.version>
+        <qits.release-golden-masters.version>2026.1221.202218</qits.release-golden-masters.version>
         <qits.maintenance-golden-masters.version>2026.1221.162507</qits.maintenance-golden-masters.version>
         <qits.deployments-goservice-golden-masters.version>2026.1221.140713</qits.deployments-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
