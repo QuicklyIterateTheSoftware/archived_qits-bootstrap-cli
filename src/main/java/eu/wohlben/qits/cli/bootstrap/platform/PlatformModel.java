@@ -681,8 +681,9 @@ public final class PlatformModel {
      * <p>
      * <b>Keyed by the application name, because that is the one that never moves.</b> The published
      * coordinates the renamed repositories carry — {@code eu.wohlben.qits:qits-eventstream},
-     * {@code @qits/angular}, {@code qits/build-images/*}, {@code qits/workspace-base},
-     * {@code qits/qits-oci-postgresql} — are independent of both names and stay where they are.
+     * {@code @qits/angular}, {@code qits/build-images/*}, {@code qits/workspace-base} — are
+     * independent of both names and stay where they are. {@code qits/qits-oci-postgresql-private}
+     * follows the application name, because the release check requires it (qits-4323).
      * <p>
      * <b>{@code oci-postgresql} is the entry that shows why the two names cannot be one.</b> Its
      * name is in the seed image tag {@code qits/oci-postgresql:latest} the generated stack names;
@@ -948,7 +949,7 @@ public final class PlatformModel {
     /**
      * <b>The platform's one postgres server</b> (qits-2175, qits-3210, qits-4323),
      * {@code qits-oci-postgresql-private}: the application qits-database-oci declares, from the
-     * image {@code qits/qits-oci-postgresql}, on {@link #PRIVATE_NETWORK} alone, with its own
+     * image {@code qits/qits-oci-postgresql-private}, on {@link #PRIVATE_NETWORK} alone, with its own
      * {@code qits-oci-postgresql-private-data} volume. Every application keeps its data here; the
      * public server is gone (owner ruling 2026-12-21).
      * <p>

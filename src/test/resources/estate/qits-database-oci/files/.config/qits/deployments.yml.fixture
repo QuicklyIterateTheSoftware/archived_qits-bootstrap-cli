@@ -1,41 +1,29 @@
-# How qits-platform-deployments deploys this repo. It reads this file from the git host at
-# the built sha, so the answer travels with the commit.
+# How qits-deployments deploys this repository. It reads this file from the git host at the
+# released tag.
 #
-# CARRYING THE FILE AT ALL is the other thing it says. The release flow reads it to decide whether
-# this repository deploys — a repo without one is finalized on `main` the moment it releases, and a
-# library or an SPA carries none. What a deploy pulls is the VERSION COORDINATE the release
-# published. There is no promotion and no branch to promote onto: the entry branch
-# (`qits.workspaces.release.entry-branch`) and the `deploy_branches` that used to name it here, in
-# thirteen copies of one platform-wide answer, went with the release door.
+# ONE SERVER, PRIVATE. The public server qits-oci-postgresql is gone (qits-4323): every database is
+# on this one. It sits on qits-private only, with no bridge to qits-net.
 #
-# THE ONE POSTGRES SERVER (qits-4323): every database of the platform is on it, behind the one
-# ingress proxy. The public server `qits-oci-postgresql` is retired. The image keeps its name,
-# `qits/qits-oci-postgresql`, so `image:` names it; the data volume is `qits-oci-postgresql-private-data`.
+# The deployer never connects to it directly. It runs its work against this server (create a role
+# and a database, drop a kept copy) in a one-shot container of this image on qits-private.
 application: qits-oci-postgresql-private
 
-image: qits-oci-postgresql
+# No `image:` key. The deployer uses the application name, so the image is
+# qits/qits-oci-postgresql-private (see release.yml).
 
 exposure: private
 
-# NOT AN HTTP SERVICE, so the derived health path cannot work: the gate curls localhost:8080 inside
-# the container and nothing there answers. `health_cmd` replaces that gate with a command the
-# deployer runs in-container instead.
+# Not an HTTP service. The deployer runs this command in the container as the health gate.
 health_cmd: pg_isready -U postgres
 
-# STOP-FIRST, because this application is a single writer on one data volume. The deployer's
-# default is start-first: the successor boots while the predecessor still runs. Two postgres
-# processes on the same data directory do not exclude each other across containers — the pid file
-# is stale to each of them — so on 2026-09-05 both wrote WAL into the same segment, the
-# predecessor's shutdown checkpoint was overwritten, and the cluster could not start until the
-# control file was repaired by hand. Stopping first costs a few seconds of downtime, which every
-# consumer already holds through (DB patience); overlapping costs the database.
+# One writer per data volume. Two postgres processes on one data directory corrupt it (2026-09-05),
+# so the old task must stop before the new one starts.
 update_order: stop-first
 
-# THE PLATFORM DATABASE'S DATA, declared here rather than in deployment config (qits-1391). A
-# private volume's name is derived as `<application>-<name>`, so `private:data` under
-# `application: qits-oci-postgresql-private` above is exactly `qits-oci-postgresql-private-data` —
-# the volume the bootstrap creates. The name must not drift by a character:
-# docker answers an unknown volume name by creating an empty one, and an empty data directory is a
-# fresh cluster that passes `pg_isready`. The deployer drops the config mount of the same target,
-# and a live service already mounting this volume at this target is updated in place, not recreated.
+# The data volume. The live service mounts `qits-oci-postgresql-private-data` here. Do not change the
+# target: an existing mount at this target is kept on update, and a new name would start an empty
+# cluster that still passes `pg_isready`.
 volumes: private:data:/var/lib/postgresql
+
+# The admin password is not here. The deployer injects POSTGRES_PASSWORD into this application from
+# its `qits.deployments.postgres.admin-password`. initdb reads it once, on an empty volume.
