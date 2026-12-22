@@ -73,7 +73,7 @@
              because createTarget lost its ci reservation in that same release. qits-workspaces has
              no pin any more: the bootstrap calls none of its doors since the target replaced its
              runner. -->
-        <qits.system-golden-masters.version>2026.1222.50019</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1222.90719</qits.system-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
              as the providers' verifiers and every other consumer on the estate. -->
         <pact-jvm.version>4.6.21</pact-jvm.version>
