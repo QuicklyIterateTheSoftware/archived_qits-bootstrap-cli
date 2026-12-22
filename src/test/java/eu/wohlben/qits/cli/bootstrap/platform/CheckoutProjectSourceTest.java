@@ -74,9 +74,9 @@ class CheckoutProjectSourceTest {
     @Test
     void archivedSubmodulesAreExcludedFromProjectSourceAndEstate() {
         String gitmodules = """
-                [submodule "qits-toggles-service"]
-                	path = components/qits-toggles/qits-toggles-service
-                	url = ../qits-toggles-service.git
+                [submodule "qits-toggles-goservice"]
+                	path = components/qits-toggles/qits-toggles-goservice
+                	url = ../qits-toggles-goservice.git
                 [submodule "archived_qits-legacy-service"]
                 	path = components/qits-legacy/archived_qits-legacy-service
                 	url = ../archived_qits-legacy-service.git
@@ -91,7 +91,7 @@ class CheckoutProjectSourceTest {
                 	url = ../qits-coding-agents.git
                 """;
         Map<String, RepositoryFiles> emptyFiles = Map.of(
-                "qits-toggles-service", emptyRepositoryFiles(),
+                "qits-toggles-goservice", emptyRepositoryFiles(),
                 "qits-coding-agents", emptyRepositoryFiles());
         CheckoutProjectSource.Checkouts checkouts = new CheckoutProjectSource.Checkouts() {
             @Override
@@ -112,9 +112,9 @@ class CheckoutProjectSourceTest {
         CheckoutProjectSource source = CheckoutProjectSource.read(checkouts);
         Estate estate = Estate.derive(checkouts);
 
-        assertThat(source.repositories()).containsExactly("qits-coding-agents", "qits-toggles-service");
-        assertThat(estate.repos()).containsExactlyInAnyOrder("coding-agents", "toggles");
-        assertThat(estate.order().pushes()).containsExactlyInAnyOrder("coding-agents", "toggles");
+        assertThat(source.repositories()).containsExactly("qits-coding-agents", "qits-toggles-goservice");
+        assertThat(estate.repos()).containsExactlyInAnyOrder("coding-agents", "toggles-goservice");
+        assertThat(estate.order().pushes()).containsExactlyInAnyOrder("coding-agents", "toggles-goservice");
         assertThat(estate.order().deploys()).isEmpty();
         assertThat(estate.order().unnamed()).isEmpty();
     }

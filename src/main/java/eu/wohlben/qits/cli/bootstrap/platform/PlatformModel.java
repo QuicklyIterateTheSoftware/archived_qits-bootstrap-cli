@@ -144,6 +144,14 @@ public final class PlatformModel {
     public static final String DEPLOYMENTS = "deployments-goservice";
 
     /**
+     * <b>The feature toggles service's model name: {@code toggles-goservice}</b> (qits-4662). It is
+     * qits-toggles-goservice, the Go service that replaced the retired Java qits-toggles-service; it
+     * deploys as {@code qits-toggles-goservice} (wire alias {@code <env>-qits-toggles-goservice})
+     * and serves the host {@code toggles}.
+     */
+    public static final String TOGGLES = "toggles-goservice";
+
+    /**
      * The seed: hand-built for the FIRST boot only. On later runs any of these already replaced by
      * a qits-deployments deployment is skipped at compose-up, and the deploy loop hands the rest
      * over.
@@ -314,9 +322,9 @@ public final class PlatformModel {
             // writes the two records it needs (dns-records) and the seed qits-certificates orders
             // at Hetzner directly.
             "egress-goservice", "the outbound gateway — the train deploys it; until then the seed calls Hetzner directly",
-            // Feature toggles (qits-3320): its callers, qits-orchestrator and qits-landing-app, are
+            // Feature toggles (qits-3320, qits-4662): its callers, qits-orchestrator and qits-landing-app, are
             // deferred themselves.
-            "toggles", "feature toggles — its callers qits-orchestrator and qits-landing-app are deferred");
+            TOGGLES, "feature toggles — its callers qits-orchestrator and qits-landing-app are deferred");
 
     /**
      * <b>THE REPOSITORIES THE MODEL CLONES THAT ARE NOT DEFERRED WORK AT ALL, each with the
@@ -497,8 +505,12 @@ public final class PlatformModel {
      * decommissioned (qits-4265); until then a boot of that wrapper would otherwise derive it as a
      * deploy of the train. Remove the entry once the wrapper no longer declares it.
      * qits-containers-javalib, the docker driver this program embeds, is not retired.
+     * <p>
+     * qits-toggles-service is replaced by {@link #TOGGLES} (qits-4662). While the wrapper declares
+     * both, a boot would otherwise deploy both.
      */
-    public static final java.util.Set<String> RETIRED_REPOS = java.util.Set.of("qits-containers-service");
+    public static final java.util.Set<String> RETIRED_REPOS =
+            java.util.Set.of("qits-containers-service", "qits-toggles-service");
 
     /**
      * Whether a repository name (or the last segment of a submodule path) is in
@@ -735,12 +747,10 @@ public final class PlatformModel {
             Map.entry("dns", "qits-dns-service"),
             Map.entry("gateway", "qits-gateway-service"),
             Map.entry("public", "qits-public-service"),
-            // THE SAME FIX FOR ONE MORE (qits-3320). Its deployments.yml names the application
-            // without the role, so without an entry the train waited for qits-toggles-service,
-            // a row the deployer never writes.
             // THE OUTBOUND GATEWAY IS THE GO SERVICE (qits-3709): qits-egress-goservice, model
             // egress-goservice by the plain derivation.
-            Map.entry("toggles", "qits-toggles-service"),
+            // THE FEATURE TOGGLES ARE THE GO SERVICE (qits-4662): qits-toggles-goservice, model
+            // TOGGLES by the plain derivation. The Java qits-toggles-service is retired.
             // And one more (qits-3493): qits-release-service declares the application
             // qits-release, so without an entry the train waited for qits-release-service.
             Map.entry("release", "qits-release-service"),
@@ -1133,6 +1143,7 @@ public final class PlatformModel {
                     Map.entry(ORCHESTRATOR, "orchestrator"),
                     Map.entry(NETWORK_ACCESS, "network-access"),
                     Map.entry(DEPLOYMENTS, "deployments"),
+                    Map.entry(TOGGLES, "toggles"),
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     Map.entry("platform-access-monorepo", "mcp"));
 

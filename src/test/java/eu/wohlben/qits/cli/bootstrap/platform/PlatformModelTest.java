@@ -354,10 +354,10 @@ class PlatformModelTest {
         expected.put("runner", "qits-runner-javalib");
         // The boot-order library (qits-3): the default qits-<name> is already its repository.
         expected.put("bootstrap-javalib", "qits-bootstrap-javalib");
-        // Deployed by the train; toggles named by its application (qits-3320),
-        // egress-goservice (qits-3709) by the plain derivation.
+        // Deployed by the train; egress-goservice (qits-3709) and toggles-goservice (qits-4662) by
+        // the plain derivation.
         expected.put("egress-goservice", "qits-egress-goservice");
-        expected.put("toggles", "qits-toggles-service");
+        expected.put("toggles-goservice", "qits-toggles-goservice");
         // The MCP service's repository, hosted and deployed since qits-3494.
         expected.put("platform-access-monorepo", "qits-platform-access-monorepo");
         // The Go release flow, named by its application too (qits-3493).
@@ -478,7 +478,7 @@ class PlatformModelTest {
                 "githost-goservice", "docs",
                 "orchestrator-goservice", "maintenance-goservice", "system",
                 "deployments-goservice", "certificates-goservice", "network-access-goservice",
-                "dns", "gateway", "public", "egress-goservice", "toggles",
+                "dns", "gateway", "public", "egress-goservice", "toggles-goservice",
                 "platform-access-monorepo", "release");
         // The chain's three deploy as the application their deployments.yml names, never as the
         // repository: the train waits for that row (qits-3256, qits-3259, qits-3262).
@@ -820,6 +820,17 @@ class PlatformModelTest {
         assertThat(ESTATE.publishes("containers-driver")).containsExactly(
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-containers-driver"));
         assertThat(ESTATE.carriesVersionIdentity("containers-driver")).isTrue();
+    }
+
+    /**
+     * <b>The Java toggles service is retired (qits-4662)</b>: the boot skips it while the wrapper
+     * still declares it. The Go service publishes its golden masters.
+     */
+    @Test
+    void theRetiredJavaTogglesServiceIsNoPartOfTheBoot() {
+        assertThat(PlatformModel.isExcludedFromBuild("qits-toggles-service")).isTrue();
+        assertThat(PlatformModel.isExcludedFromBuild("qits-toggles-goservice")).isFalse();
+        assertThat(PlatformModel.contractProvider("toggles")).isEqualTo(PlatformModel.TOGGLES);
     }
 
     /**
@@ -1224,7 +1235,7 @@ class PlatformModelTest {
                 + "access-mcp-service,artifacts-goservice,certificates,certificates-goservice,deployments,deployments-goservice,dns,docs,edge,egress,egress-goservice,"
                 + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,network-access,network-access-goservice,"
                 + "observability,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
-                + "stt,system,toggles,workspaces,workspaces-goservice");
+                + "stt,system,toggles,toggles-goservice,workspaces,workspaces-goservice");
     }
 
     /**
@@ -1313,8 +1324,8 @@ class PlatformModelTest {
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet()).containsExactlyInAnyOrder(
                 "stt", "docs", "observability", "orchestrator-goservice", "landing-app",
                 "bootstrap-javalib", "public",
-                // qits-3320, qits-3709: deployed by the train, and nothing the boot brings up calls them.
-                "egress-goservice", "toggles");
+                // qits-3320, qits-3709, qits-4662: deployed by the train, and nothing the boot brings up calls them.
+                "egress-goservice", "toggles-goservice");
         // qits-maintenance and qits-release left it: the seed builds them (qits-4061).
         assertThat(PlatformModel.NOT_BUILT.keySet()).containsExactlyInAnyOrder(
                 "oci-workspace-editor");
@@ -1330,8 +1341,8 @@ class PlatformModelTest {
      * <b>The application the boot waits for is the one each repository's deployments.yml names</b>
      * (qits-3320). The train's {@code deploy-<name>} phase waits for the row of
      * {@code application(nameOf(repository))}; a repository whose file says otherwise is a wait for
-     * a row the deployer never writes. qits-egress-service and qits-toggles-service
-     * were two such waits until {@code REPOSITORIES} named them.
+     * a row the deployer never writes. The retired Java services qits-egress-service and
+     * qits-toggles-service were two such waits until {@code REPOSITORIES} named them.
      */
     @Test
     void everyDeclaredApplicationIsTheOneTheModelDerives() throws java.io.IOException {
@@ -1358,7 +1369,7 @@ class PlatformModelTest {
         assertThat(declared).as("the fixture's declared applications")
                 .containsEntry("qits-platform-access-monorepo", "qits-platform-access-mcp-service")
                 .containsEntry("qits-release-service", "qits-release")
-                .containsEntry("qits-toggles-service", "qits-toggles");
+                .containsEntry("qits-toggles-goservice", "qits-toggles-goservice");
         declared.forEach((repository, application) -> {
             // A retired repository the wrapper still declares is no part of the boot (qits-4264).
             if (readOnly.contains(repository) || PlatformModel.isRetiredRepository(repository)) {
@@ -1370,15 +1381,15 @@ class PlatformModelTest {
         });
     }
 
-    /** The train deploys qits-3320/qits-3709 named: toggles drops the role; Go egress keeps plain derivation. */
+    /** The two Go services deploy as the application their repository derives (qits-3709, qits-4662). */
     @Test
     void egressAndTogglesDeployAsTheApplicationTheirFilesName() {
         assertThat(PlatformModel.application("egress-goservice")).isEqualTo("qits-egress-goservice");
         assertThat(PlatformModel.repo("egress-goservice")).isEqualTo("qits-egress-goservice");
-        assertThat(PlatformModel.application("toggles")).isEqualTo("qits-toggles");
-        assertThat(PlatformModel.repo("toggles")).isEqualTo("qits-toggles-service");
-        assertThat(ESTATE.deploys()).contains("egress-goservice", "toggles")
-                .doesNotContain("egress", "egress-service", "toggles-service",
+        assertThat(PlatformModel.application(PlatformModel.TOGGLES)).isEqualTo("qits-toggles-goservice");
+        assertThat(PlatformModel.repo(PlatformModel.TOGGLES)).isEqualTo("qits-toggles-goservice");
+        assertThat(ESTATE.deploys()).contains("egress-goservice", "toggles-goservice")
+                .doesNotContain("egress", "egress-service", "toggles", "toggles-service",
                         "agents", "agents-service", "agents-daemon");
     }
 

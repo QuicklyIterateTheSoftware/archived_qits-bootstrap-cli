@@ -66,8 +66,8 @@ class BootOrderEstateTest {
                 // The direct-access chain's three, under their model names (qits-3256,
                 // qits-3259, qits-3262).
                 "dns", "gateway", "public",
-                // Under their model names too (qits-3320, qits-3709).
-                "egress-goservice", "toggles",
+                // Under their model names too (qits-3320, qits-3709, qits-4662).
+                "egress-goservice", "toggles-goservice",
                 // The MCP service, by the repository that releases it (qits-3494): no longer
                 // read-only, so the train deploys it.
                 "platform-access-monorepo",
@@ -77,6 +77,8 @@ class BootOrderEstateTest {
         // (qits-4264): nothing deploys or pushes it.
         assertThat(order.deploys()).doesNotContain("containers", "containers-service");
         assertThat(order.pushes()).doesNotContain("containers", "containers-service");
+        // The Go toggles service replaced the Java one (qits-4662).
+        assertThat(order.deploys()).doesNotContain("toggles", "toggles-service");
         // The retired edge left the estate (qits-3261): nothing deploys or pushes it.
         assertThat(order.deploys()).doesNotContain("edge");
         assertThat(order.pushes()).doesNotContain("edge");
