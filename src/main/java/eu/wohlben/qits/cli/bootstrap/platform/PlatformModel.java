@@ -18,8 +18,8 @@ import java.util.regex.Pattern;
  * {@code platform-idp} is the application {@code qits-platform-idp}. The 2026-08-08 rename moved
  * the plane INTO the repository names, so a name now says which plane its service is on and nothing
  * else has to. The byte-plane split moved three of them the other way on 2026-08-10:
- * {@code artifacts}, {@code docs} and {@code githost} are environment services and say so by
- * carrying no plane at all.
+ * {@code artifacts}, {@code docs} (retired, qits-4628) and {@code githost} are environment
+ * services and say so by carrying no plane at all.
  * <p>
  * <b>The repository is a SECOND name now, and {@link #REPOSITORIES} is where the two part
  * company.</b> A name here used to be both — the wire alias, the seed image tag and the deployer's
@@ -296,7 +296,8 @@ public final class PlatformModel {
      * {@link #NOT_BUILT}, and a test holds the three together. A frontend of a deferred service is
      * deferred with it: its bundle ships in that service's image.
      * <p>
-     * The brief's six are genuine satellites, each wanted later; {@code bootstrap-javalib} joined them
+     * The brief's six (five since qits-docs retired, qits-4628) are genuine satellites, each wanted
+     * later; {@code bootstrap-javalib} joined them
      * in qits-3 on the same terms — its only consumers are a deferred service and this CLI — and
      * qits-egress and qits-toggles in qits-3320, qits-release in qits-3493. {@link #NOT_BUILT} is the
      * other half of what that coverage test found: repositories the model clones that nothing
@@ -307,8 +308,6 @@ public final class PlatformModel {
             "stt", "speech-to-text — nothing calls it at runtime",
             // The one public host (qits-3262): no service the boot brings up claims a path on it.
             "public", "the public host — no service the boot brings up claims a path on it",
-            // The documentation reader: no service the boot brings up reads documentation.
-            "docs", "the documentation reader — nothing the boot brings up reads it",
             // Telemetry's sink: every service runs without it; its address only collects.
             "observability", "the telemetry sink — every service runs without it",
             // Technical processes (the deletion run); a caller of four peers nothing calls (qits-4212).
@@ -508,9 +507,12 @@ public final class PlatformModel {
      * <p>
      * qits-toggles-service is replaced by {@link #TOGGLES} (qits-4662). While the wrapper declares
      * both, a boot would otherwise deploy both.
+     * <p>
+     * qits-docs-service is retired (qits-4628): {@link #ARTIFACTS} serves the docs bundles itself.
      */
     public static final java.util.Set<String> RETIRED_REPOS =
-            java.util.Set.of("qits-containers-service", "qits-toggles-service");
+            java.util.Set.of("qits-containers-service", "qits-toggles-service",
+                    "qits-docs-service");
 
     /**
      * Whether a repository name (or the last segment of a submodule path) is in
@@ -727,7 +729,6 @@ public final class PlatformModel {
             // THE CERTIFICATES SERVICE IS THE GO SERVICE (qits-3708): qits-certificates-goservice,
             // model CERTIFICATES by the plain derivation. The Java qits-certificates-service is
             // retired and no part of the boot's model any more.
-            Map.entry("docs", "qits-docs-service"),
             // THE NETWORK-ACCESS SERVICE IS THE GO SERVICE (qits-4248):
             // qits-network-access-goservice, model NETWORK_ACCESS by the plain derivation. The Java
             // qits-network-access-service is retired and no part of the boot's model any more.
@@ -1213,7 +1214,7 @@ public final class PlatformModel {
      * see.
      * <p>
      * The environment name is dropped from the label set rather than repeated: a platform whose tier
-     * is called {@code docs} reserves {@code docs} once.
+     * is called {@code stt} reserves {@code stt} once.
      */
     public static String reservedSlugs(String envName, List<String> deploys) {
         return String.join(",", reservedSlugList(envName, deploys));

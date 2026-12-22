@@ -61,7 +61,7 @@ class BootOrderEstateTest {
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice",
-                "artifacts-goservice", "githost-goservice", "docs", "orchestrator-goservice", "maintenance-goservice",
+                "artifacts-goservice", "githost-goservice", "orchestrator-goservice", "maintenance-goservice",
                 "system", "deployments-goservice", "certificates-goservice", "network-access-goservice",
                 // The direct-access chain's three, under their model names (qits-3256,
                 // qits-3259, qits-3262).
@@ -79,6 +79,9 @@ class BootOrderEstateTest {
         assertThat(order.pushes()).doesNotContain("containers", "containers-service");
         // The Go toggles service replaced the Java one (qits-4662).
         assertThat(order.deploys()).doesNotContain("toggles", "toggles-service");
+        // qits-docs is retired (qits-4628): the registry serves the docs bundles.
+        assertThat(order.deploys()).doesNotContain("docs", "docs-service");
+        assertThat(order.pushes()).doesNotContain("docs", "docs-service");
         // The retired edge left the estate (qits-3261): nothing deploys or pushes it.
         assertThat(order.deploys()).doesNotContain("edge");
         assertThat(order.pushes()).doesNotContain("edge");
@@ -145,12 +148,11 @@ class BootOrderEstateTest {
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
             pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "artifacts-goservice"),
-            pair("idp", "githost-goservice"), pair("idp", "docs"),
+            pair("idp", "githost-goservice"),
             pair("idp", "orchestrator-goservice"), pair("idp", "maintenance-goservice"),
             pair("idp", "system"), pair("idp", "deployments-goservice"),
             pair("idp", "certificates-goservice"),
             pair("artifacts-goservice", "githost-goservice"),
-            pair("artifacts-goservice", "docs"),
             // artifacts, orchestrator
             pair("artifacts-goservice", "orchestrator-goservice"),
             // projects, artifacts, githost, maintenance — each before maintenance
@@ -165,9 +167,6 @@ class BootOrderEstateTest {
             "observability before *",
             "dropped: observability first quiets OTLP warnings — a"
                     + " preference, not a cutover hazard",
-            "observability before docs",
-            "dropped: docs' only call to observability is the OTLP export every service makes"
-                    + " (qits-docs-service OutboundCallsGuardTest), which is observability first again",
             "projects before mirror, artifacts, githost, ci",
             "dropped: incidental to the maintenance subsequence, whose reason is each before"
                     + " maintenance; qits-githost resolves names from its own index and calls no"
@@ -215,8 +214,6 @@ class BootOrderEstateTest {
         List<String> deploys = order.deploys();
         assertThat(deploys.getFirst()).as(DROPPED_DEPLOY_PAIRS.get("observability before *"))
                 .isNotEqualTo("observability");
-        assertThat(deploys.indexOf("docs")).as(DROPPED_DEPLOY_PAIRS.get("observability before docs"))
-                .isLessThan(deploys.indexOf("observability"));
         assertThat(deploys.indexOf("githost-goservice"))
                 .as(DROPPED_DEPLOY_PAIRS.get("projects before mirror, artifacts, githost, ci"))
                 .isLessThan(deploys.indexOf("projects-goservice"));

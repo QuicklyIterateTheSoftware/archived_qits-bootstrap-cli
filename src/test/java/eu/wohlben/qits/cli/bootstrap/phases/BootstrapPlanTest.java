@@ -933,8 +933,8 @@ class BootstrapPlanTest {
                     .as("%s is neither built in phase 1, deferred to phase 4, nor not built", name)
                     .isTrue();
         }
-        // The brief's six, each with its one-line reason.
-        assertThat(deferred).containsKeys("stt", "docs", "observability", "orchestrator-goservice",
+        // The brief's, each with its one-line reason.
+        assertThat(deferred).containsKeys("stt", "observability", "orchestrator-goservice",
                 "landing-app");
         // The train needs these two, so the seed builds them (qits-4061).
         assertThat(built).containsKeys("maintenance-goservice", "release");

@@ -797,7 +797,7 @@ images the platform starts workspaces and agents from — `qits/workspace-base`,
 `qits/projects-daemon`, `qits/project-agent`, and the `qits` binary and browser base they carry —
 are built here too (43–47), from their release tags, every platform-built base taken from this
 run's own build. What phase 1 deliberately leaves to phase 4 is `PlatformModel.DEFERRED_TO_PHASE_4`
-— qits-stt, qits-docs, qits-observability, qits-maintenance, qits-orchestrator and
+— qits-stt, qits-observability, qits-maintenance, qits-orchestrator and
 qits-landing-app — and `PlatformModel.NOT_BUILT` holds three more repositories no runtime path
 pulls any more, retired or unused rather than merely deferred; each entry of both carries its
 reason, and the closing report prints both under their own headings. (2) Bring the
@@ -1043,7 +1043,7 @@ passwd file". Those repositories stay on main in both modes.
 
 | plane | applications | wire alias | container |
 | --- | --- | --- | --- |
-| environment | projects, observability, workspaces, stt, artifacts, githost, docs, containers, oci-postgresql-private | `<env>-qits-<app>` | `qits-pd-<env>-qits-<app>-<id8>` |
+| environment | projects, observability, workspaces, stt, artifacts, githost, containers, oci-postgresql-private | `<env>-qits-<app>` | `qits-pd-<env>-qits-<app>-<id8>` |
 | platform | platform-edge, platform-idp, platform-mirror, deployments, events, platform-orchestrator, platform-maintenance, platform-system | `qits-<app>` | `qits-pd-qits-<app>-<id8>` |
 
 **qits-deployments and qits-events moved to the platform plane on 2026-08-17**, and their aliases
