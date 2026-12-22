@@ -912,8 +912,7 @@ class PipelinePhasesTest {
                 "qits-projects-goservice/prod/QITS_PROJECTS_DESKS_OWNED",
                 "qits-projects-goservice/prod/QITS_PROJECTS_DISPATCH_OWNED",
                 "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX",
-                // qits-release names the CLI package and waits for a step's start (qits-4061).
-                "qits-release/prod/QITS_ARTIFACTS_CLI_PACKAGE",
+                // qits-release waits for a step's start (qits-4061).
                 "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT",
                 // The sealing key, made on this first run and recorded (qits-2397).
                 "qits-release/prod/QITS_RELEASE_SEALING_KEY",
@@ -926,7 +925,7 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(15).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(14).allMatch(call -> call.startsWith("PUT " + base));
         BootstrapState recorded = new BootstrapState(temp.resolve(BootstrapState.FILE_NAME));
         recorded.read();
         String sealingKey = recorded.value(BootstrapState.RELEASE_SEALING_KEY).orElseThrow();
@@ -962,7 +961,7 @@ class PipelinePhasesTest {
                 .doesNotContain(boot.config.pushToken())
                 .doesNotContain(sealingKey)
                 .contains("qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("15 settings");
+        assertThat(ctx.note).isEqualTo("14 settings");
 
         // A rerun writes the same sealing key: a different one would leave the sealed signing
         // key unreadable.
