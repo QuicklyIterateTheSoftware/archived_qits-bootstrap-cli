@@ -2656,7 +2656,7 @@ public class SeedPhases {
         built.put("runner", "qits-runner-javalib into " + SEED_REPO_VOLUME);
         built.put(PlatformModel.WORKSPACE_DAEMON, "qits/workspace");
         built.put("oci-workspace", "qits/workspace-base");
-        built.put("platform-access-monorepo", "the qits binary, qits-platform-access-cli-binary, pacts");
+        built.put("platform-access-monorepo", "the qits binary, qits/qits-platform-access-mcp-service, pacts");
         // Contract sources only: their pacts at the pinned releases.
         for (String readOnly : PlatformModel.READ_ONLY_REPOS) {
             built.putIfAbsent(readOnly, "pacts into " + SEED_REPO_VOLUME);
@@ -2679,8 +2679,49 @@ public class SeedPhases {
     /** The file of the Go qits-projects that holds {@link #WORKSPACE_IMAGE_ARG}. */
     static final String PROJECTS_WORKSPACE_IMAGE_FILE = "docker/Dockerfile";
 
-    /** The pin qits-workspace-oci names the {@code qits} binary it bakes in by. */
+    /**
+     * How qits-workspace-oci pins the {@code qits} binary (qits-4393): the default of this build
+     * argument is the image {@link #CLI_IMAGE} at the CLI's version.
+     */
+    static final String CLI_IMAGE_ARG = "QITS_CLI_IMAGE";
+
+    /** The CLI's MCP service, which holds the {@code qits} binary at {@code /work/qits}. */
+    static final String CLI_IMAGE = "qits/qits-platform-access-mcp-service";
+
+    /**
+     * How releases of qits-workspace-oci before qits-4393 pin it: this property of the root pom.
+     * That CLI is a Java program. Remove it when no consumer's workspace image starts from such a
+     * release.
+     */
     static final String CLI_PIN = "qits.platform-access-cli-binary.version";
+
+    /**
+     * The {@code qits} binary one workspace base carries.
+     *
+     * @param image whether the base copies it from {@link #CLI_IMAGE}; else it has the old pom pin
+     */
+    record CliPin(String version, boolean image) {
+    }
+
+    /** The {@link CliPin} of a workspace base, from its Dockerfile or, for an old one, its pom. */
+    static CliPin cliPin(String dockerfile, String pom, String base) {
+        String reference = SeedDockerfile.argDefault(dockerfile, CLI_IMAGE_ARG);
+        if (reference != null) {
+            String version = SeedDockerfile.tagOf(reference);
+            if (version == null || !version.matches("[0-9][0-9.]*")
+                    || !reference.endsWith("/" + CLI_IMAGE + ":" + version)) {
+                throw new IllegalStateException(base + " pins `ARG " + CLI_IMAGE_ARG + "="
+                        + reference + "`, which names no released " + CLI_IMAGE);
+            }
+            return new CliPin(version, true);
+        }
+        if (pom == null) {
+            throw new IllegalStateException(base + " has neither `ARG " + CLI_IMAGE_ARG
+                    + "` in its Dockerfile nor a pom.xml, so this boot cannot tell which qits "
+                    + "binary it carries");
+        }
+        return new CliPin(protocolPin(pom, CLI_PIN, base), false);
+    }
 
     /**
      * The services that start a container from {@code qits/workspace} at the version they pin:
@@ -2752,14 +2793,16 @@ public class SeedPhases {
      *   <li>{@code qits/workspace-base} at every version those images' Dockerfiles name at their
      *       tags ({@code ARG WORKSPACE_BASE});
      *   <li>{@code qits/build-images/node-browser-base} and the {@code qits} binary at what each
-     *       base's tag names ({@code ARG BROWSER_BASE}, the {@link #CLI_PIN} of its pom).
+     *       base's tag names ({@code ARG BROWSER_BASE}, {@link #cliPin}).
      * </ul>
      * Lists keep first-seen order and hold each version once.
      *
+     * @param cli        every version of the {@code qits} binary
+     * @param cliImages  those of them that a base copies from {@link #CLI_IMAGE}
      * @param bases      workspace-base version → the browser-base version it starts from
      * @param workspaces workspace version → the workspace-base version it starts from
      */
-    record WorkspaceImages(List<String> cli, List<String> browserBases,
+    record WorkspaceImages(List<String> cli, List<String> cliImages, List<String> browserBases,
                            Map<String, String> bases, Map<String, String> workspaces) {
     }
 
@@ -2794,20 +2837,21 @@ public class SeedPhases {
         }
         java.util.LinkedHashMap<String, String> bases = new java.util.LinkedHashMap<>();
         java.util.LinkedHashSet<String> cli = new java.util.LinkedHashSet<>();
+        java.util.LinkedHashSet<String> cliImages = new java.util.LinkedHashSet<>();
         workspaces.values().forEach(base -> {
             if (bases.containsKey(base)) {
                 return;
             }
             bases.put(base, baseOf(files, "oci-workspace", base, "Dockerfile", "BROWSER_BASE"));
-            String pom = files.at("oci-workspace", base, PinnedVersions.ROOT_POM);
-            if (pom == null) {
-                throw new IllegalStateException(PlatformModel.repo("oci-workspace") + " has no "
-                        + "pom.xml at " + base + ", so this boot cannot tell which qits binary "
-                        + WORKSPACE_BASE_IMAGE + ":" + base + " carries");
+            CliPin pin = cliPin(files.at("oci-workspace", base, "Dockerfile"),
+                    files.at("oci-workspace", base, PinnedVersions.ROOT_POM),
+                    PlatformModel.repo("oci-workspace") + "@" + base);
+            cli.add(pin.version());
+            if (pin.image()) {
+                cliImages.add(pin.version());
             }
-            cli.add(protocolPin(pom, CLI_PIN, PlatformModel.repo("oci-workspace") + "@" + base));
         });
-        return new WorkspaceImages(List.copyOf(cli),
+        return new WorkspaceImages(List.copyOf(cli), List.copyOf(cliImages),
                 bases.values().stream().distinct().toList(), Map.copyOf(bases),
                 Map.copyOf(workspaces));
     }
@@ -2892,13 +2936,15 @@ public class SeedPhases {
 
     /**
      * <b>Every image the workspace-side phases build, as the store is asked for it</b> — the
-     * browser bases, the workspace bases and the workspace images, each at its version.
+     * CLI's images, the browser bases, the workspace bases and the workspace images, each at its
+     * version.
      * {@code images-publish} pushes them beside the step images: a release build in phase 4 starts
      * {@code FROM} the bases through the registry, and a target pulls the started images from it.
      */
     List<PipelinePhases.StoreImage> workspaceStoreImages() throws IOException {
         WorkspaceImages closure = workspaceImages();
         List<PipelinePhases.StoreImage> images = new ArrayList<>();
+        closure.cliImages().forEach(v -> images.add(new PipelinePhases.StoreImage(CLI_IMAGE, v)));
         closure.browserBases().forEach(v -> images.add(new PipelinePhases.StoreImage(BROWSER_BASE_IMAGE, v)));
         closure.bases().keySet().stream().sorted()
                 .forEach(v -> images.add(new PipelinePhases.StoreImage(WORKSPACE_BASE_IMAGE, v)));
@@ -2958,70 +3004,77 @@ public class SeedPhases {
 
     /**
      * <b>The {@code qits} binary at every version a workspace base bakes in, built from its release
-     * tag</b> — qits-platform-access-monorepo's own {@code docker/Dockerfile}, stage {@code binary}: the
-     * musl toolchain on GraalVM CE and a static native compile, the runner's shape.
-     * <p>
-     * The base's release downloads it from {@code registry.qits.<domain>/artifacts/daemons/
-     * qits-platform-access-cli/<version>}; a bootstrap from nothing has no such store, so it is
-     * built here, from the {@code qits-maven-seed} volume and upstream only. The two toolchain
-     * tarballs are the ones {@code seed-toolchain} downloaded and verified against
-     * qits-system-runner-daemon's pins — the same two coordinates, which this phase checks rather
-     * than assumes.
-     * {@code daemon-publish} puts each binary in the store after the idp, for phase 4's release
-     * builds of the bases.
+     * tag</b> with qits-platform-access-monorepo's own {@code docker/Dockerfile}. A bootstrap from
+     * nothing has no registry to take it from, so everything comes from the
+     * {@code qits-maven-seed} volume and from upstream.
+     * <ul>
+     *   <li>Stage {@code binary}, always: {@code daemon-publish} puts the file in the store.
+     *   <li>Stage {@code service}, for a base that pins {@link #CLI_IMAGE}: exported to
+     *       {@link Docker#OCI_SEED_VOLUME} for the base's build, and pushed by
+     *       {@code images-publish} for the release builds of phase 4.
+     * </ul>
+     * The CLI an old pom pin names is a Java program: a static musl native build on the two
+     * tarballs that {@code seed-toolchain} downloaded.
      */
     public Phase qitsCliSeed() {
         return new Phase("seed-qits-cli", "build the qits binary the workspace bases carry", ctx -> {
             WorkspaceImages closure = workspaceImages();
             List<String> built = new ArrayList<>();
             for (String version : closure.cli()) {
+                boolean image = closure.cliImages().contains(version);
                 Path out = cliBinary(version);
-                if (Files.isRegularFile(out)) {
+                if (image && baseHeld(CLI_IMAGE, version)) {
+                    tag(ctx, image(CLI_IMAGE, version), List.of(publicName(CLI_IMAGE, version)));
+                }
+                if (Files.isRegularFile(out) && (!image || baseHeld(CLI_IMAGE, version))) {
                     ctx.log("  qits " + version + " — " + out + ": held");
                     continue;
                 }
                 String origin = PlatformModel.repo("platform-access-monorepo") + "@" + version
                         + "/docker/Dockerfile";
-                String committed = boot.git.fileAt(boot.state.repoDir("platform-access-monorepo"),
-                        version, "docker/Dockerfile");
+                Path repo = boot.state.repoDir("platform-access-monorepo");
+                String committed = boot.git.fileAt(repo, version, "docker/Dockerfile");
                 if (committed == null) {
                     throw new IllegalStateException("a workspace base pins the qits binary at "
                             + version + " and the " + PlatformModel.repo("platform-access-monorepo")
                             + " checkout has no docker/Dockerfile at that tag. Fetch its tags "
                             + "(git fetch --tags) and rerun");
                 }
-                List<MuslToolchain.Tarball> tarballs = MuslToolchain.references(committed);
-                List<String> held = fileRegistryProbe(tarballs.stream()
-                        .map(MuslToolchain.Tarball::storePath).toList());
-                List<String> missing = tarballs.stream().map(MuslToolchain.Tarball::storePath)
-                        .filter(path -> !held.contains(path)).toList();
-                if (!missing.isEmpty()) {
-                    throw new IllegalStateException(origin + " ADDs " + String.join(", ", missing)
-                            + ", which the " + SEED_REPO_VOLUME + " volume does not hold. "
-                            + "seed-toolchain seeds what qits-system-runner-daemon's builder pins; the two "
-                            + "repositories name different toolchains now — teach seed-toolchain "
-                            + "the second pin");
+                if (!image) {
+                    requireToolchain(committed, origin);
                 }
-                String goMod = boot.git.fileAt(boot.state.repoDir("platform-access-monorepo"),
-                        version, "go.mod");
+                String goMod = boot.git.fileAt(repo, version, "go.mod");
                 List<GoSeed.Module> modules = goMod == null ? List.of() : GoSeed.modules(goMod);
-                String dockerfile = qitsCliDockerfile(committed, origin, modules);
+                String dockerfile = image ? qitsGoCliDockerfile(committed, origin, modules)
+                        : qitsCliDockerfile(committed, origin, modules);
                 Path tree = exportTree(ctx, "platform-access-monorepo", version);
                 String tag = image("qits-seed/qits-cli", version);
+                // The file has no default for QITS_DOMAIN. A Go CLI says QITS_VERSION as its own.
+                List<String> args = List.of("QITS_DOMAIN=" + boot.config.requiredDomain(),
+                        "QITS_VERSION=" + version);
+                Map<String, String> volumes = Map.of(SeedDockerfile.SEED_M2_CONTEXT,
+                        SEED_REPO_VOLUME);
                 try {
                     if (!modules.isEmpty()) {
                         ctx.status("copying the qits CLI's platform Go modules into "
                                 + SEED_REPO_VOLUME);
                         goSources(ctx, modules);
                     }
-                    mavenPreflight(ctx, "platform-access-monorepo@" + version, tree);
-                    ctx.status("cold musl native build of the qits binary " + version);
-                    // The file has no default for QITS_DOMAIN and its RUNs refuse an empty one.
-                    Boot.must(boot.docker.buildSeedImage(tag, dockerfile, tree,
-                                    List.of("QITS_DOMAIN=" + boot.config.requiredDomain()),
-                                    Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
+                    if (!image) {
+                        mavenPreflight(ctx, "platform-access-monorepo@" + version, tree);
+                    }
+                    ctx.status("building the qits binary " + version);
+                    Boot.must(boot.docker.buildSeedImage(tag, dockerfile, tree, args, volumes,
                                     List.of(), null, "binary", ctx::log),
                             "the build of the qits binary " + version + " failed");
+                    if (image) {
+                        ctx.status("building " + image(CLI_IMAGE, version));
+                        Boot.must(boot.docker.buildSeedImage(image(CLI_IMAGE, version), dockerfile,
+                                        tree, args, volumes, List.of(), layout(CLI_IMAGE, version),
+                                        "service", ctx::log),
+                                "the build of " + image(CLI_IMAGE, version) + " failed");
+                        tag(ctx, image(CLI_IMAGE, version), List.of(publicName(CLI_IMAGE, version)));
+                    }
                 } finally {
                     removeTree("platform-access-monorepo", tree);
                 }
@@ -3048,14 +3101,52 @@ public class SeedPhases {
         });
     }
 
+    /** The musl tarballs the Java CLI's Dockerfile ADDs are in the volume, or the phase stops. */
+    private void requireToolchain(String committed, String origin) {
+        List<String> tarballs = MuslToolchain.references(committed).stream()
+                .map(MuslToolchain.Tarball::storePath).toList();
+        List<String> held = fileRegistryProbe(tarballs);
+        List<String> missing = tarballs.stream().filter(path -> !held.contains(path)).toList();
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(origin + " ADDs " + String.join(", ", missing)
+                    + ", which the " + SEED_REPO_VOLUME + " volume does not hold. "
+                    + "seed-toolchain seeds what qits-system-runner-daemon's builder pins; the two "
+                    + "repositories name different toolchains now — teach seed-toolchain "
+                    + "the second pin");
+        }
+    }
+
     /**
-     * The CLI's Dockerfile as {@link #qitsCliSeed} builds it: jars, tarballs and platform Go modules
-     * out of the volume. A CLI from before qits-4482 has no Go stage and no modules.
+     * The Java CLI's Dockerfile as {@link #qitsCliSeed} builds it: jars, tarballs and platform Go
+     * modules out of the volume.
      */
     static String qitsCliDockerfile(String committed, String origin, List<GoSeed.Module> modules) {
         return SeedDockerfile.refusePlatformBases(SeedDockerfile.localToolchain(
                 SeedDockerfile.localMaven(SeedDockerfile.rewrite(committed), origin, modules),
                 origin, MuslToolchain.references(committed)), origin);
+    }
+
+    /** The Go CLI's Dockerfile as {@link #qitsCliSeed} builds it. */
+    static String qitsGoCliDockerfile(String committed, String origin,
+                                      List<GoSeed.Module> modules) {
+        return SeedDockerfile.refusePlatformBases(SeedDockerfile.localGo(
+                SeedDockerfile.rewrite(committed), origin, modules), origin);
+    }
+
+    /**
+     * qits-workspace-oci's Dockerfile as {@link #workspaceBaseSeed} builds it: on this run's own
+     * browser base, with this run's own {@code qits} binary.
+     */
+    static String workspaceBaseDockerfile(String committed, String origin, String browserBase,
+                                          CliPin cli) {
+        String local = SeedDockerfile.localBase(SeedDockerfile.rewrite(committed), origin,
+                "BROWSER_BASE", browserBase);
+        local = cli.image()
+                ? SeedDockerfile.localBase(local, origin, CLI_IMAGE_ARG,
+                        image(CLI_IMAGE, cli.version()))
+                : SeedDockerfile.localCli(local, origin, cli.version());
+        return SeedDockerfile.refusePlatformBases(SeedDockerfile.refuseServers(local, origin),
+                origin);
     }
 
     /**
@@ -3109,9 +3200,9 @@ public class SeedPhases {
 
     /**
      * <b>{@code qits/workspace-base} at every version an image the platform starts is built on</b>,
-     * from qits-workspace-oci's tag: {@code FROM} the browser base this run exported, and the
-     * {@code qits} binary {@link #qitsCliSeed} built put in the context, where the release's own
-     * recipe puts the one it downloads. Exported to {@link Docker#OCI_SEED_VOLUME} too, for the
+     * from qits-workspace-oci's tag: {@code FROM} the browser base this run exported, with the
+     * {@code qits} binary {@link #qitsCliSeed} built. That comes from the exported
+     * {@link #CLI_IMAGE}, or, for a base with the old pom pin, from the build context. Exported to {@link Docker#OCI_SEED_VOLUME} too, for the
      * workspace and agent images.
      */
     public Phase workspaceBaseSeed() {
@@ -3131,30 +3222,33 @@ public class SeedPhases {
                 String origin = PlatformModel.repo("oci-workspace") + "@" + version + "/Dockerfile";
                 String committed = boot.git.fileAt(boot.state.repoDir("oci-workspace"), version,
                         "Dockerfile");
-                String cliVersion = protocolPin(boot.git.fileAt(boot.state.repoDir("oci-workspace"),
-                        version, PinnedVersions.ROOT_POM), CLI_PIN, origin);
-                Path cli = cliBinary(cliVersion);
-                if (!Files.isRegularFile(cli)) {
+                CliPin cli = cliPin(committed, boot.git.fileAt(boot.state.repoDir("oci-workspace"),
+                        version, PinnedVersions.ROOT_POM), origin);
+                List<Docker.LocalBase> bases = new ArrayList<>();
+                bases.add(localBase(BROWSER_BASE_IMAGE, entry.getValue(),
+                        "seed-node-browser-base"));
+                Path binary = cliBinary(cli.version());
+                if (cli.image()) {
+                    bases.add(localBase(CLI_IMAGE, cli.version(), "seed-qits-cli"));
+                } else if (!Files.isRegularFile(binary)) {
                     throw new IllegalStateException(origin + " carries the qits binary "
-                            + cliVersion + ", which is not at " + cli + ". seed-qits-cli builds "
-                            + "it — it did not run, or did not finish");
+                            + cli.version() + ", which is not at " + binary + ". seed-qits-cli "
+                            + "builds it — it did not run, or did not finish");
                 }
-                Docker.LocalBase base = localBase(BROWSER_BASE_IMAGE, entry.getValue(),
-                        "seed-node-browser-base");
-                String dockerfile = SeedDockerfile.refusePlatformBases(SeedDockerfile.refuseServers(
-                        SeedDockerfile.localBase(SeedDockerfile.rewrite(committed), origin,
-                                "BROWSER_BASE", base.reference()), origin), origin);
+                String dockerfile = workspaceBaseDockerfile(committed, origin,
+                        bases.getFirst().reference(), cli);
                 Path tree = exportTree(ctx, "oci-workspace", version);
                 try {
-                    // Where the release's recipe puts the binary it downloads: `COPY qits …`.
-                    Path into = tree.resolve("qits");
-                    Files.copy(cli, into, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    into.toFile().setExecutable(true, false);
+                    if (!cli.image()) {
+                        Path into = tree.resolve("qits");
+                        Files.copy(binary, into, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        into.toFile().setExecutable(true, false);
+                    }
                     ctx.status("building " + image(WORKSPACE_BASE_IMAGE, version) + " (qits "
-                            + cliVersion + ")");
+                            + cli.version() + ")");
                     Boot.must(boot.docker.buildSeedImage(image(WORKSPACE_BASE_IMAGE, version),
-                                    dockerfile, tree, List.of("QITS_CLI_VERSION=" + cliVersion),
-                                    Map.of(), List.of(base), layout(WORKSPACE_BASE_IMAGE, version),
+                                    dockerfile, tree, List.of("QITS_CLI_VERSION=" + cli.version()),
+                                    Map.of(), bases, layout(WORKSPACE_BASE_IMAGE, version),
                                     null, ctx::log),
                             "the build of " + image(WORKSPACE_BASE_IMAGE, version) + " failed");
                 } finally {

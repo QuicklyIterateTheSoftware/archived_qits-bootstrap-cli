@@ -789,8 +789,9 @@ public class PipelinePhases {
      * <b>So do the workspace-side images phase 1 built (qits-889, qits-4214)</b>, and they are
      * addressed the runner's way — {@code qits/<image>:<release version>}: {@code qits/workspace}
      * at the versions qits-workspaces, qits-projects and qits-system pin, which a target on another
-     * host pulls; and the two bases, {@code qits/workspace-base} and
-     * {@code qits/build-images/node-browser-base}, which phase 4's release builds of those images
+     * host pulls; and what they are built on, {@code qits/workspace-base},
+     * {@code qits/build-images/node-browser-base} and the CLI's
+     * {@code qits/qits-platform-access-mcp-service}, which phase 4's release builds of those images
      * start {@code FROM} through the registry.
      * <p>
      * <b>Pushed by the HOST's daemon, through the edge</b>, to {@code registry.qits.<domain>} — the
@@ -1019,9 +1020,10 @@ public class PipelinePhases {
     }
 
     /**
-     * THE qits BINARIES phase 1 built for the workspace bases (qits-889), where a base's release
-     * build downloads its own: {@code artifacts/daemons/qits-platform-access-cli/<version>}. HEAD
-     * before PUT; a version the store holds is left alone.
+     * THE qits BINARIES phase 1 built for the workspace bases (qits-889), at
+     * {@code artifacts/daemons/qits-platform-access-cli/<version>}. A workstation installs from
+     * there, and the release build of a base with the old pom pin downloads its own. HEAD before
+     * PUT; a version the store holds is left alone.
      *
      * @return how many were published
      */

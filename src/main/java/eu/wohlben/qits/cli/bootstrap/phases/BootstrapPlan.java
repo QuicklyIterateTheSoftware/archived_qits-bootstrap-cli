@@ -171,8 +171,7 @@ public final class BootstrapPlan {
             phases.add(seed.systemRunnerImage());
             // THE IMAGES THE PLATFORM STARTS WORKSPACES AND AGENTS FROM (qits-889), at the
             // versions qits-workspaces, qits-projects and qits-system pin, each producer before its
-            // consumer. The qits binary first — a static musl native build on the toolchain
-            // seed-toolchain filled — because qits/workspace-base carries it; then the browser
+            // consumer. The qits binary first, because qits/workspace-base carries it; then the browser
             // base, then the workspace bases on it; then qits/workspace on those
             // (qits-workspace-godaemon, qits-4214). qits-buildkitd cannot see the host's image
             // store, so every platform-built base is exported to the qits-oci-seed volume and read

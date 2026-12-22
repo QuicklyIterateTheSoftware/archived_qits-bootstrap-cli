@@ -772,4 +772,16 @@ class SeedDockerfileTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("mirror.qits.");
     }
+
+    /** A name under the reserved domain example is no server; every other one is refused. */
+    @Test
+    void onlyAnExampleHostMayStayInABuildStep() {
+        String example = "RUN test x = https://registry.qits.t.example/artifacts\n";
+        assertThat(SeedDockerfile.refuseServers(example, "f")).isEqualTo(example);
+        for (String host : java.util.List.of("registry.qits.${QITS_DOMAIN}", "mirror.qits.wohlben.eu",
+                "registry.qits.example.com", "registry.qits.t.example registry.qits.wohlben.eu")) {
+            assertThatThrownBy(() -> SeedDockerfile.refuseServers("RUN curl " + host + "\n", "f"))
+                    .as(host).isInstanceOf(IllegalStateException.class);
+        }
+    }
 }

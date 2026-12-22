@@ -446,8 +446,7 @@ public final class PlatformModel {
      *       the pinned release is the only source of those jars;
      * </ul>
      * {@code qits-platform-access-monorepo} was the third until qits-3494. It is still a pact
-     * consumer and the producer of {@code qits-platform-access-cli-binary}, the {@code qits}
-     * binary qits-workspace-oci pins, and phase 1 still seeds both from their pinned releases. But
+     * consumer and the producer of the {@code qits} binary qits-workspace-oci pins, and phase 1 still seeds both from their pinned releases. But
      * it also deploys an application —
      * qits-platform-access-mcp-service, from its {@code deployments.yml} — and a read-only
      * repository derives no deploy, so a cold boot left the MCP service down. A train deploy

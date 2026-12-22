@@ -167,6 +167,13 @@ public final class SeedDockerfile {
     private static final Pattern CENTRAL_URL = Pattern.compile(
             "https?://(?:registry\\.qits\\.\\$\\{?QITS_DOMAIN\\}?/artifacts/maven/central|mirror\\.qits\\.\\$\\{?QITS_DOMAIN\\}?/mirror/maven/central)");
 
+    /**
+     * A platform host under the reserved domain {@code .example}, which never resolves:
+     * qits-workspace-oci's Dockerfile tests its own scripts with such names.
+     */
+    private static final Pattern EXAMPLE_HOST =
+            Pattern.compile("(?:registry|mirror)\\.qits\\.(?:[a-z0-9-]+\\.)*example\\b(?![.-])");
+
     /** What may not survive in a {@code RUN} or {@code ADD} of a seed build. */
     private static final List<String> PLATFORM_HOSTS = List.of("registry.qits.", "mirror.qits.");
 
@@ -385,7 +392,8 @@ public final class SeedDockerfile {
      * The last word on both rewrites, and the whole check for a seed image that resolves no jars:
      * no {@code RUN} and no {@code ADD} of a seed build names a platform host. Comments,
      * {@code ARG} defaults and {@code FROM} lines are not fetched from by the build and are not
-     * asked about — the {@code FROM} lines are {@link #rewrite}'s.
+     * asked about — the {@code FROM} lines are {@link #rewrite}'s. A name under {@code .example}
+     * passes.
      *
      * @return the Dockerfile, unchanged
      */
@@ -398,8 +406,9 @@ public final class SeedDockerfile {
                 if (line.strip().startsWith("#")) {
                     continue;
                 }
+                String real = EXAMPLE_HOST.matcher(line).replaceAll("");
                 for (String host : PLATFORM_HOSTS) {
-                    if (line.contains(host)) {
+                    if (real.contains(host)) {
                         throw new IllegalStateException(origin + " still reaches " + host
                                 + "… in a build step after the seed rewrite: `" + line.strip()
                                 + "`. A seed build resolves from the qits-maven-seed volume and "
@@ -463,6 +472,39 @@ public final class SeedDockerfile {
                     + "than let the build pull its base from a registry");
         }
         return matcher.replaceAll(Matcher.quoteReplacement(matcher.group(1) + "=" + localRef));
+    }
+
+    /** The path of the store's {@code qits} binaries, which only a download of one names. */
+    private static final String CLI_DOWNLOAD = "/artifacts/daemons/qits-platform-access-cli/";
+
+    /**
+     * <b>The {@code qits} binary of a qits-workspace-oci release before qits-4393, from the build
+     * context.</b> Its {@code RUN} downloads the binary from the registry, at the version in the
+     * pom. A seed build has no registry, so a copy of {@code qits} takes the place of that
+     * {@code RUN}. Releases before qits-3748 copy {@code qits} themselves and stay as they are.
+     */
+    public static String localCli(String dockerfile, String origin, String version) {
+        List<String> out = new ArrayList<>();
+        boolean copied = false;
+        for (String instruction : instructions(dockerfile)) {
+            if (isInstruction(instruction, "RUN") && instruction.contains(CLI_DOWNLOAD)) {
+                out.add(instruction.substring(0, keywordAt(instruction))
+                        + "COPY --chmod=0755 qits /usr/local/bin/qits\n"
+                        + "RUN qits --help >/dev/null && echo \"qits=" + version
+                        + "\" > /etc/qits-cli-version\n");
+                copied = true;
+            } else {
+                out.add(instruction);
+                copied |= isInstruction(instruction, "COPY")
+                        && instruction.contains("qits /usr/local/bin/qits");
+            }
+        }
+        if (!copied) {
+            throw new IllegalStateException(origin + " neither downloads nor copies the qits "
+                    + "binary in a way this boot knows. The Dockerfile changed shape: teach "
+                    + "SeedDockerfile.localCli the new one");
+        }
+        return String.join("", out);
     }
 
     /**

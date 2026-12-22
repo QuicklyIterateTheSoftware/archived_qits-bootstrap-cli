@@ -271,8 +271,10 @@ forced. Add to that list rather than deviating quietly.
   (`seed-qits-cli` … `seed-project-agent`). Their versions are READ, never chosen:
   `SeedPhases.workspaceImages` starts from the consumers' `qits.workspace-daemon-protocol.version`
   / `qits.projects-daemon-protocol.version` pins (the jar's version IS the image tag) and closes
-  over the `ARG WORKSPACE_BASE`/`ARG BASE`/`ARG BROWSER_BASE` and `qits.platform-access-cli-binary`
-  pins each release tag names. What phase 1 leaves to phase 4 is
+  over the `ARG WORKSPACE_BASE`/`ARG BASE`/`ARG BROWSER_BASE`/`ARG QITS_CLI_IMAGE` pins each release
+  tag names. A workspace base from before qits-4393 pins the CLI in its pom instead
+  (`qits.platform-access-cli-binary.version`): `SeedPhases.cliPin` reads both, and only such a CLI is
+  built with Maven. What phase 1 leaves to phase 4 is
   `PlatformModel.DEFERRED_TO_PHASE_4` — satellites phase 4 still wants built — and what it leaves
   built nowhere at all is `PlatformModel.NOT_BUILT` — retired or unused model entries; each entry
   of either carries its reason, and the summary prints both under their own headings.

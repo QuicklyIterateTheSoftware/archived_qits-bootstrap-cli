@@ -1507,7 +1507,8 @@ class SeedPhasesTest {
      * Whole copies of files of qits-platform-access-monorepo, docker/Dockerfile and go.mod:
      * {@code qits-platform-access-monorepo.Dockerfile} is release 2026.1222.95213 (main, 79d0df65);
      * {@code .one-file.*} is c5780d6e of external/qits-4482-one-file, where a Go program carries
-     * the Java CLI. A build here cannot read that repository: copy them again when it changes them.
+     * the Java CLI; {@code .go.*} is 9b0013f5 of external/qits-4482-java-frozen, which is only Go.
+     * A build here cannot read that repository: copy them again when it changes them.
      */
     private static String cliFile(String name) throws IOException {
         return Files.readString(Path.of("src/test/resources/seed-dockerfiles/"
@@ -1558,6 +1559,87 @@ class SeedPhasesTest {
                 .contains(edit + "; \\\n    GOPROXY=https://proxy.golang.org,off go mod download\n")
                 .contains(edit + " && \\\n    set -eu; \\\n    export GOPROXY=off;")
                 .doesNotContain("qits-netrc");
+    }
+
+    /** The CLI without Java: no Maven and no tarball, only Go and the platform's module. */
+    @Test
+    void theGoCliIsBuiltWithoutMaven() throws IOException {
+        List<GoSeed.Module> modules = GoSeed.modules(cliFile("go.go.mod.fixture"));
+        String seed = SeedPhases.qitsGoCliDockerfile(cliFile("go.Dockerfile"), "cli", modules);
+        String edit = "go mod edit -replace=qits.wohlben.eu/qits-integrations-golib="
+                + "/qits-m2/go/qits-integrations-golib@2026.1222.131132";
+
+        assertThat(cliBuildLines(seed)).noneMatch(line -> line.contains("registry.qits.")
+                || line.contains("mirror.qits.") || line.contains("mvnw"));
+        assertThat(seed)
+                .contains("FROM docker.io/library/golang:")
+                .contains("FROM registry.access.redhat.com/ubi9/ubi-minimal:")
+                .contains("AS service\n").contains("FROM scratch AS binary\n")
+                .contains("ARG QITS_VERSION\n")
+                .contains(edit + "; \\\n    GOPROXY=https://proxy.golang.org,off go mod download\n")
+                .contains(edit + " && \\\n    set -eu; \\\n    version=");
+    }
+
+    // --- the qits CLI in the workspace base (qits-4393) ------------------------------------------
+
+    /**
+     * Whole copies of files of qits-workspace-oci: {@code .pom-pin.*} is release 2026.1222.135321,
+     * which downloads the CLI at its pom's version; {@code .image-pin.Dockerfile} is
+     * external/qits-4393-go-cli, which copies the CLI out of an image.
+     */
+    private static String workspaceBaseFile(String name) throws IOException {
+        return Files.readString(Path.of("src/test/resources/seed-dockerfiles/"
+                + "qits-workspace-oci." + name), StandardCharsets.UTF_8);
+    }
+
+    /** A base whose pom pins the CLI takes the binary out of the build context. */
+    @Test
+    void aWorkspaceBaseWithThePomPinIsBuiltWithTheSeedsBinary() throws IOException {
+        String committed = workspaceBaseFile("pom-pin.Dockerfile");
+        SeedPhases.CliPin pin = SeedPhases.cliPin(committed,
+                workspaceBaseFile("pom-pin.pom.xml.fixture"), "base");
+        String seed = SeedPhases.workspaceBaseDockerfile(committed, "base", "browser:1", pin);
+
+        assertThat(pin).isEqualTo(new SeedPhases.CliPin("2026.1222.95213", false));
+        assertThat(seed)
+                .contains("ARG BROWSER_BASE=browser:1\n")
+                .contains("COPY --chmod=0755 qits /usr/local/bin/qits\nRUN qits --help >/dev/null "
+                        + "&& echo \"qits=2026.1222.95213\" > /etc/qits-cli-version\n")
+                .doesNotContain("qits-cli-pin/pom.xml");
+    }
+
+    /** A base that pins the CLI's image takes it from this run's own build of that image. */
+    @Test
+    void aWorkspaceBaseWithTheImagePinIsBuiltOnTheSeedsImage() throws IOException {
+        String committed = workspaceBaseFile("image-pin.Dockerfile");
+        SeedPhases.CliPin pin = SeedPhases.cliPin(committed, null, "base");
+        String seed = SeedPhases.workspaceBaseDockerfile(committed, "base", "browser:1", pin);
+
+        assertThat(pin).isEqualTo(new SeedPhases.CliPin("2026.1222.95213", true));
+        assertThat(seed)
+                .contains("ARG BROWSER_BASE=browser:1\n")
+                .contains("ARG QITS_CLI_IMAGE=" + SeedPhases.CLI_IMAGE + ":2026.1222.95213\n")
+                .contains("COPY --from=qits-cli ");
+    }
+
+    /** No pin, another image, no release: the boot stops and names the base. */
+    @Test
+    void aWorkspaceBaseWithoutAReadableCliPinStopsTheBoot() {
+        assertThatThrownBy(() -> SeedPhases.cliPin("FROM scratch\n", null, "the base"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("the base has neither");
+        for (String image : List.of("qits/other:1", SeedPhases.CLI_IMAGE + ":${V}",
+                SeedPhases.CLI_IMAGE)) {
+            assertThatThrownBy(() -> SeedPhases.cliPin("ARG QITS_CLI_IMAGE=registry.qits.x/" + image
+                    + "\n", "<project/>", "the base"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("the base pins `ARG QITS_CLI_IMAGE=");
+        }
+        assertThatThrownBy(() -> SeedPhases.workspaceBaseDockerfile(
+                "ARG BROWSER_BASE=x:1\nFROM ${BROWSER_BASE}\n", "the base", "browser:1",
+                new SeedPhases.CliPin("1", false)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("the base neither downloads nor copies");
     }
 
     // --- the toolchain the ci-daemon builder image is made of ------------------------------------
@@ -2134,7 +2216,7 @@ class SeedPhasesTest {
      * <b>Every version of every workspace-side image, closed over its bases</b>: qits/workspace at
      * each consumer's pin and at the version qits-projects' Dockerfile pins (qits-4214), the
      * workspace bases its Dockerfile names at those tags, and the browser base and qits binary
-     * each base names.
+     * each base names, the binary by either pin.
      */
     @Test
     void theWorkspaceImagesAreClosedOverTheirBases() {
@@ -2150,11 +2232,12 @@ class SeedPhasesTest {
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:2\n");
         files.put("workspace-godaemon@20:docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:1\n");
-        for (String base : List.of("1", "2")) {
-            files.put("oci-workspace@" + base + ":Dockerfile", "ARG BROWSER_BASE=registry.qits."
-                    + "${QITS_DOMAIN}/qits/build-images/node-browser-base:99\n");
-            files.put("oci-workspace@" + base + ":pom.xml", pom(SeedPhases.CLI_PIN, "c" + base));
-        }
+        String browser = "ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/"
+                + "node-browser-base:99\n";
+        files.put("oci-workspace@1:Dockerfile", browser);
+        files.put("oci-workspace@1:pom.xml", pom(SeedPhases.CLI_PIN, "7"));
+        files.put("oci-workspace@2:Dockerfile", browser + "ARG QITS_CLI_IMAGE=registry.qits."
+                + "${QITS_DOMAIN}/" + SeedPhases.CLI_IMAGE + ":8\n");
 
         SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(poms, projectsPin,
                 releases(files));
@@ -2164,7 +2247,8 @@ class SeedPhasesTest {
         assertThat(closure.bases()).containsExactlyInAnyOrderEntriesOf(
                 Map.of("1", "99", "2", "99"));
         assertThat(closure.browserBases()).containsExactly("99");
-        assertThat(closure.cli()).containsExactly("c1", "c2");
+        assertThat(closure.cli()).containsExactly("7", "8");
+        assertThat(closure.cliImages()).containsExactly("8");
     }
 
     /**
