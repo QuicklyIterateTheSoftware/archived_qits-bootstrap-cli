@@ -5,6 +5,7 @@ import eu.wohlben.qits.cli.bootstrap.ingress.BootstrapIngressLifecycle;
 import eu.wohlben.qits.cli.bootstrap.ingress.BootstrapIngressMode;
 import eu.wohlben.qits.cli.bootstrap.engine.PhaseContext;
 import eu.wohlben.qits.cli.bootstrap.engine.PhaseSkipped;
+import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.MuslToolchain;
 import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
@@ -1498,6 +1499,65 @@ class SeedPhasesTest {
 
         assertThat(run.waitFor()).isZero();
         assertThat(out).contains(SeedPhases.STORE_SEED_EMPTY);
+    }
+
+    // --- the qits CLI (qits-4726) ----------------------------------------------------------------
+
+    /**
+     * Whole copies of files of qits-platform-access-monorepo, docker/Dockerfile and go.mod:
+     * {@code qits-platform-access-monorepo.Dockerfile} is release 2026.1222.95213 (main, 79d0df65);
+     * {@code .one-file.*} is c5780d6e of external/qits-4482-one-file, where a Go program carries
+     * the Java CLI. A build here cannot read that repository: copy them again when it changes them.
+     */
+    private static String cliFile(String name) throws IOException {
+        return Files.readString(Path.of("src/test/resources/seed-dockerfiles/"
+                + "qits-platform-access-monorepo." + name), StandardCharsets.UTF_8);
+    }
+
+    private static List<String> cliBuildLines(String dockerfile) {
+        return dockerfile.lines().filter(line -> !line.strip().startsWith("#")
+                && !line.startsWith("ARG ")).toList();
+    }
+
+    private static void assertCliSeedAsksNoPlatformHost(String seed) {
+        assertThat(seed)
+                .contains("COPY --from=qits-m2 /eu/wohlben/qits/toolchain/x86_64-linux-musl-native/"
+                        + "11.2.1/x86_64-linux-musl-native-11.2.1.tgz /musl.tgz\n")
+                .contains("COPY --from=qits-m2 /eu/wohlben/qits/toolchain/zlib/1.3.1/"
+                        + "zlib-1.3.1.tar.gz /zlib.tar.gz\n")
+                .contains("QITS_MAVEN_REPOSITORY_URL:-file:///qits-m2}")
+                .contains("ARG TOOLCHAIN_BASE=quay.io/quarkus/");
+        assertThat(cliBuildLines(seed)).noneMatch(line -> line.contains("registry.qits.")
+                || line.contains("mirror.qits."));
+    }
+
+    /** The released CLI: tarball ARGs that name another ARG, and no Go stage. */
+    @Test
+    void theCliOfTodayIsBuiltFromTheVolume() throws IOException {
+        String seed = SeedPhases.qitsCliDockerfile(cliFile("Dockerfile"), "cli", List.of());
+
+        assertCliSeedAsksNoPlatformHost(seed);
+        assertThat(seed).doesNotContain("go mod");
+    }
+
+    /** The CLI of qits-4482: its Go stages take the platform's module from the volume too. */
+    @Test
+    void theOneFileCliTakesItsGoModuleFromTheVolume() throws IOException {
+        List<GoSeed.Module> modules = GoSeed.modules(cliFile("one-file.go.mod.fixture"));
+        String seed = SeedPhases.qitsCliDockerfile(cliFile("one-file.Dockerfile"), "cli", modules);
+        String edit = "go mod edit -replace=qits.wohlben.eu/qits-integrations-golib="
+                + "/qits-m2/go/qits-integrations-golib@2026.1222.115353";
+
+        assertThat(modules).extracting(GoSeed.Module::repository)
+                .containsExactly("qits-integrations-golib");
+        assertThat(ESTATE.sourceRepos()).as("the boot clones the module's repository")
+                .contains(PlatformModel.sourceNameOf("qits-integrations-golib"));
+        assertCliSeedAsksNoPlatformHost(seed);
+        assertThat(seed)
+                .contains("FROM docker.io/library/golang:")
+                .contains(edit + "; \\\n    GOPROXY=https://proxy.golang.org,off go mod download\n")
+                .contains(edit + " && \\\n    set -eu; \\\n    export GOPROXY=off;")
+                .doesNotContain("qits-netrc");
     }
 
     // --- the toolchain the ci-daemon builder image is made of ------------------------------------

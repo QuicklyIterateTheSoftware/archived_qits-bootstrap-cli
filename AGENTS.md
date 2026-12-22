@@ -221,7 +221,9 @@ forced. Add to that list rather than deviating quietly.
   `file:///qits-m2` and `https://repo.maven.apache.org/maven2`, and `SeedDockerfile.localToolchain`
   turns each `ADD $<NAME>_URL <dest>` into `COPY --from=qits-m2 /<maven path> <dest>`. A Go stage
   beside a Maven build (qits-network-access's helpers) has its `go mod download` replaced by
-  per-directory downloads from proxy.golang.org (`SeedDockerfile.localGo`). **Both
+  per-directory downloads from proxy.golang.org (`SeedDockerfile.localGo`). The `qits` CLI's Go
+  stage (qits-4482) pins platform modules: `qitsCliSeed` copies their sources into the volume before
+  the build, as a Go seed image does, and passes `QITS_DOMAIN`, which that Dockerfile requires. **Both
   refuse rather than guess**: a Dockerfile with no line they match, or with `registry.qits.` or
   `mirror.qits.` left in a `RUN` or `ADD` afterwards, stops the phase naming the file and the line.
   Teach the rewrite the new shape; never let a seed build fall back to a server. A seed build

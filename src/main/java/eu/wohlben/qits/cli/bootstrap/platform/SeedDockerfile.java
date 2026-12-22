@@ -185,14 +185,16 @@ public final class SeedDockerfile {
      * <b>A Go stage beside the Maven build gets the Go rewrite too</b> (qits-2830): qits-network-access
      * builds its node and companion helpers in a {@code golang} stage of the same Dockerfile, whose
      * download {@code RUN} fetches through the two platform hosts. It pins no platform Go module, so
-     * that {@code RUN} is replaced by downloads from proxy.golang.org alone ({@link #localGo} with no
-     * modules).
+     * that {@code RUN} is replaced by downloads from proxy.golang.org alone. The {@code qits} CLI's Go
+     * stage pins some (qits-4726): {@link #localGo} points them at the volume.
      *
+     * @param modules the platform Go modules of the repository's {@code go.mod}; none without one
      * @param origin what to name in a refusal — the Dockerfile's path
      * @throws IllegalStateException when no {@code RUN} names the hosted Maven, or when one still
      *                               names a platform host after the rewrite
      */
-    public static String localMaven(String dockerfile, String origin) {
+    public static String localMaven(String dockerfile, String origin,
+                                    List<GoSeed.Module> modules) {
         List<String> out = new ArrayList<>();
         int rewritten = 0;
         for (String instruction : instructions(dockerfile)) {
@@ -220,10 +222,15 @@ public final class SeedDockerfile {
         String result = String.join("", out);
         if (instructions(result).stream().anyMatch(instruction ->
                 isInstruction(instruction, "RUN") && instruction.contains("go mod download"))) {
-            return localGo(result, origin, List.of());
+            return localGo(result, origin, modules);
         }
         refuseServers(result, origin);
         return result;
+    }
+
+    /** {@link #localMaven(String, String, List)} for a repository that pins no platform Go module. */
+    public static String localMaven(String dockerfile, String origin) {
+        return localMaven(dockerfile, origin, List.of());
     }
 
     /**

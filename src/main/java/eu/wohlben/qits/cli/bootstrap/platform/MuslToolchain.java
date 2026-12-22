@@ -1,7 +1,9 @@
 package eu.wohlben.qits.cli.bootstrap.platform;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,9 +43,13 @@ public final class MuslToolchain {
     /** Where the store's Maven repository begins in an artifact URL. */
     private static final String MAVEN_ROOT = "/artifacts/maven/maven/";
 
-    /** {@code ARG MUSL_URL=<default>}: real Dockerfile syntax, and the coordinate's home. */
+    /** {@code ARG <name>=<default>}: real Dockerfile syntax, and the coordinate's home. */
     private static final Pattern ARG =
-            Pattern.compile("(?m)^ARG\\s+([A-Z0-9_]+_URL)=(\\S+)\\s*$");
+            Pattern.compile("(?m)^ARG[ \\t]+([A-Za-z0-9_]+)=(\\S*)[ \\t]*$");
+
+    /** {@code $NAME}, {@code ${NAME}} or {@code ${NAME:-default}}, the innermost first. */
+    private static final Pattern REFERENCE = Pattern.compile(
+            "\\$\\{([A-Za-z0-9_]+)(?::-([^{}]*))?\\}|\\$([A-Za-z0-9_]+)");
 
     /** The override example in the comment, which is where the upstream address is written. */
     private static final Pattern UPSTREAM_OF =
@@ -102,12 +108,14 @@ public final class MuslToolchain {
 
     private static List<Tarball> read(String dockerfile, boolean pinned) {
         List<Tarball> tarballs = new ArrayList<>();
+        Map<String, String> args = new HashMap<>();
         Matcher arg = ARG.matcher(dockerfile);
         while (arg.find()) {
             String name = arg.group(1);
-            String url = arg.group(2);
+            String url = expand(arg.group(2), args);
+            args.putIfAbsent(name, url);
             int root = url.indexOf(MAVEN_ROOT);
-            if (root < 0) {
+            if (root < 0 || !name.endsWith("_URL")) {
                 continue;
             }
             String[] segments = url.substring(root + MAVEN_ROOT.length()).split("/");
@@ -139,6 +147,25 @@ public final class MuslToolchain {
                     + "and the builder image would fetch from wherever the ARG now points");
         }
         return List.copyOf(tarballs);
+    }
+
+    /**
+     * A default with the ARGs declared above it filled in, as the builder does. The CLI's
+     * Dockerfile writes {@code ${TOOLCHAIN_MAVEN_ROOT}/eu/wohlben/...} (qits-3883, qits-4726). An
+     * ARG without a value is empty: only the path below the Maven root is read here.
+     */
+    private static String expand(String value, Map<String, String> args) {
+        String result = value;
+        for (Matcher found = REFERENCE.matcher(result); found.find();
+                found = REFERENCE.matcher(result)) {
+            String name = found.group(1) != null ? found.group(1) : found.group(3);
+            String set = args.getOrDefault(name, "");
+            if (set.isEmpty() && found.group(2) != null) {
+                set = found.group(2);
+            }
+            result = result.substring(0, found.start()) + set + result.substring(found.end());
+        }
+        return result;
     }
 
     private static String upstream(String dockerfile, String arg) {

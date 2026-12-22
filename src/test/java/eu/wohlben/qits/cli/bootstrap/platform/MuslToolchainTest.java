@@ -181,4 +181,24 @@ class MuslToolchainTest {
         assertThatThrownBy(() -> MuslToolchain.read(consumer))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    /**
+     * <b>A URL that starts with another ARG</b> (qits-3883, qits-4726): the root ARG takes the
+     * injected address, else the public one, and neither changes the path below it.
+     */
+    @Test
+    void aUrlThatNamesAnotherArgIsRead() {
+        String consumer = """
+                ARG QITS_DOMAIN
+                ARG QITS_MAVEN_REPOSITORY_URL=
+                ARG TOOLCHAIN_MAVEN_ROOT=${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.${QITS_DOMAIN}/artifacts/maven/maven}
+                ARG MUSL_URL=${TOOLCHAIN_MAVEN_ROOT}/eu/wohlben/qits/toolchain/musl/1/musl-1.tgz
+                ARG ZLIB_URL=$TOOLCHAIN_MAVEN_ROOT/eu/wohlben/qits/toolchain/zlib/2/zlib-2.tar.gz
+                FROM scratch AS tarballs
+                """;
+
+        assertThat(MuslToolchain.references(consumer)).extracting(MuslToolchain.Tarball::storePath)
+                .containsExactly("eu/wohlben/qits/toolchain/musl/1/musl-1.tgz",
+                        "eu/wohlben/qits/toolchain/zlib/2/zlib-2.tar.gz");
+    }
 }

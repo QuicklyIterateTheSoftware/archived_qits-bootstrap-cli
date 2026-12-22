@@ -3002,15 +3002,23 @@ public class SeedPhases {
                             + "repositories name different toolchains now — teach seed-toolchain "
                             + "the second pin");
                 }
-                String dockerfile = SeedDockerfile.refusePlatformBases(SeedDockerfile.localToolchain(
-                        SeedDockerfile.localMaven(SeedDockerfile.rewrite(committed), origin), origin,
-                        tarballs), origin);
+                String goMod = boot.git.fileAt(boot.state.repoDir("platform-access-monorepo"),
+                        version, "go.mod");
+                List<GoSeed.Module> modules = goMod == null ? List.of() : GoSeed.modules(goMod);
+                String dockerfile = qitsCliDockerfile(committed, origin, modules);
                 Path tree = exportTree(ctx, "platform-access-monorepo", version);
                 String tag = image("qits-seed/qits-cli", version);
                 try {
+                    if (!modules.isEmpty()) {
+                        ctx.status("copying the qits CLI's platform Go modules into "
+                                + SEED_REPO_VOLUME);
+                        goSources(ctx, modules);
+                    }
                     mavenPreflight(ctx, "platform-access-monorepo@" + version, tree);
                     ctx.status("cold musl native build of the qits binary " + version);
-                    Boot.must(boot.docker.buildSeedImage(tag, dockerfile, tree, List.of(),
+                    // The file has no default for QITS_DOMAIN and its RUNs refuse an empty one.
+                    Boot.must(boot.docker.buildSeedImage(tag, dockerfile, tree,
+                                    List.of("QITS_DOMAIN=" + boot.config.requiredDomain()),
                                     Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
                                     List.of(), null, "binary", ctx::log),
                             "the build of the qits binary " + version + " failed");
@@ -3038,6 +3046,16 @@ public class SeedPhases {
             }
             ctx.note(String.join(", ", built));
         });
+    }
+
+    /**
+     * The CLI's Dockerfile as {@link #qitsCliSeed} builds it: jars, tarballs and platform Go modules
+     * out of the volume. A CLI from before qits-4482 has no Go stage and no modules.
+     */
+    static String qitsCliDockerfile(String committed, String origin, List<GoSeed.Module> modules) {
+        return SeedDockerfile.refusePlatformBases(SeedDockerfile.localToolchain(
+                SeedDockerfile.localMaven(SeedDockerfile.rewrite(committed), origin, modules),
+                origin, MuslToolchain.references(committed)), origin);
     }
 
     /**
