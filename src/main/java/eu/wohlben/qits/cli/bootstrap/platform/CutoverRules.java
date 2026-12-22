@@ -48,11 +48,6 @@ import java.util.Set;
  *       too, until qits-ci was retired (qits-3382, qits-4058). "artifacts" here is
  *       the registry, the Go qits-artifacts-goservice since qits-3560; the Java service it
  *       replaced is bound by no rule.
- *   <li><b>qits-docs after qits-artifacts, because it reads from it.</b> It used to be forced:
- *       qits-configuration rendered its {@code QITS_DOCS_ARTIFACTS_URL} from the target's recorded
- *       plane and refused the deployment before qits-artifacts had one (the wohlben.eu bootstrap of
- *       2026-09-10). That store is retired, so the order is now the general rule — an application
- *       that addresses another deploys after it. After qits-githost.
  *   <li><b>qits-orchestrator after every service it calls.</b> It runs technical processes —
  *       multi-step jobs that only send requests to peers — so it is a caller and nothing calls it.
  *       Its first process is the unified deletion run, which drives qits-artifacts and the
@@ -96,10 +91,6 @@ public final class CutoverRules {
             new Rule(PlatformModel.ARTIFACTS, PlatformModel.GITHOST,
                     "The byte plane's three sit together, and their order inside it is forced."
                             + " qits-githost comes after qits-artifacts"),
-            new Rule(PlatformModel.GITHOST, "docs",
-                    "It goes after qits-githost rather than between the byte plane's three"),
-            new Rule(PlatformModel.ARTIFACTS, "docs",
-                    "qits-docs comes AFTER qits-artifacts, because it reads from it."),
             orchestrator(PlatformModel.ARTIFACTS),
             maintenance(PlatformModel.PROJECTS),
             maintenance(PlatformModel.ARTIFACTS),

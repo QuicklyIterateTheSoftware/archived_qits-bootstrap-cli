@@ -30,7 +30,6 @@ class PlatformModelTest {
         // The byte plane's own, each in the directory its ROLE puts it in: one library and two
         // services, whatever plane the services are on.
         assertThat(PlatformModel.repoPath(PlatformModel.GITHOST)).isEqualTo("services/qits-githost-goservice");
-        assertThat(PlatformModel.repoPath("docs")).isEqualTo("services/qits-docs-service");
         // A service: services/ and docker/Dockerfile, and its wire alias carries the tier.
         assertThat(PlatformModel.repoPath("system"))
                 .isEqualTo("services/qits-system-service");
@@ -302,7 +301,6 @@ class PlatformModelTest {
         Map<String, String> expected = new LinkedHashMap<>();
         // The environment tier's services.
         expected.put("certificates-goservice", "qits-certificates-goservice");
-        expected.put("docs", "qits-docs-service");
         // Seed-deployed since qits-2830; the Go service since qits-4248.
         expected.put("network-access-goservice", "qits-network-access-goservice");
         // The direct-access chain's three (qits-3256, qits-3259, qits-3262): their application
@@ -450,7 +448,6 @@ class PlatformModelTest {
         // tier on the machine.
         assertThat(PlatformModel.wireAlias("artifacts", "prod")).isEqualTo("prod-qits-artifacts");
         assertThat(PlatformModel.wireAlias(PlatformModel.GITHOST, "prod")).isEqualTo("prod-qits-githost-goservice");
-        assertThat(PlatformModel.wireAlias("docs", "prod")).isEqualTo("prod-qits-docs");
         assertThat(PlatformModel.wireAlias("mirror", "prod"))
                 .isEqualTo("prod-qits-mirror");
         // It follows the environment name, which is the whole reason it is derived and not spelled.
@@ -475,7 +472,7 @@ class PlatformModelTest {
         assertThat(ESTATE.deploys()).containsExactlyInAnyOrder(
                 "observability", "idp", "stt", "projects-goservice",
                 "workspaces-goservice", "events-goservice", "artifacts-goservice",
-                "githost-goservice", "docs",
+                "githost-goservice",
                 "orchestrator-goservice", "maintenance-goservice", "system",
                 "deployments-goservice", "certificates-goservice", "network-access-goservice",
                 "dns", "gateway", "public", "egress-goservice", "toggles-goservice",
@@ -834,6 +831,18 @@ class PlatformModelTest {
     }
 
     /**
+     * <b>qits-docs-service is retired (qits-4628)</b>: the boot skips it while the wrapper still
+     * declares it, and reserves no {@code docs} name for it.
+     */
+    @Test
+    void theRetiredDocsServiceIsNoPartOfTheBoot() {
+        assertThat(PlatformModel.isExcludedFromBuild("qits-docs-service")).isTrue();
+        assertThat(ESTATE.repos()).doesNotContain("docs", "docs-service");
+        assertThat(PlatformModel.DEFERRED_TO_PHASE_4).doesNotContainKey("docs");
+        assertThat(CutoverRules.RULES).noneMatch(rule -> rule.after().equals("docs"));
+    }
+
+    /**
      * <b>qits-containers-service is retired (qits-4264), and the boot skips it while the wrapper
      * still declares it</b>: not cloned, hosted, replayed or deployed, exactly as an archived
      * entry. Nothing on the platform calls it any more.
@@ -891,10 +900,6 @@ class PlatformModelTest {
         ESTATE.deploys().stream().filter(app -> !app.equals("idp") && !app.equals("observability"))
                 .forEach(app -> deploysBefore("idp", app, "idp:client"));
         deploysBefore(PlatformModel.ARTIFACTS, PlatformModel.GITHOST, "the byte plane's build path");
-        // docs reads from qits-artifacts. (It also exports telemetry to qits-observability, as
-        // every service does; that was observability first again, and is no rule.)
-        deploysBefore(PlatformModel.ARTIFACTS, "docs", "docs reads from the registry");
-        deploysBefore(PlatformModel.GITHOST, "docs", "docs goes after githost");
         // No adjacency is asserted: the byte plane's three are ordered, never required to sit
         // side by side.
     }
@@ -1232,7 +1237,7 @@ class PlatformModelTest {
     @Test
     void theReservedSlugsAreTheEnvironmentAndEveryServiceLabel() {
         assertThat(PlatformModel.reservedSlugs("dev", ESTATE.deploys())).isEqualTo("dev,"
-                + "access-mcp-service,artifacts-goservice,certificates,certificates-goservice,deployments,deployments-goservice,dns,docs,edge,egress,egress-goservice,"
+                + "access-mcp-service,artifacts-goservice,certificates,certificates-goservice,deployments,deployments-goservice,dns,edge,egress,egress-goservice,"
                 + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,network-access,network-access-goservice,"
                 + "observability,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
                 + "stt,system,toggles,toggles-goservice,workspaces,workspaces-goservice");
@@ -1246,10 +1251,10 @@ class PlatformModelTest {
      */
     @Test
     void anEnvironmentNamedAfterAServiceIsReservedOnce() {
-        List<String> slugs = PlatformModel.reservedSlugList("docs", ESTATE.deploys());
+        List<String> slugs = PlatformModel.reservedSlugList("stt", ESTATE.deploys());
 
-        assertThat(slugs).startsWith("docs").containsOnlyOnce("docs");
-        assertThat(slugs).isEqualTo(PlatformModel.reservedSlugList("docs", ESTATE.deploys()));
+        assertThat(slugs).startsWith("stt").containsOnlyOnce("stt");
+        assertThat(slugs).isEqualTo(PlatformModel.reservedSlugList("stt", ESTATE.deploys()));
     }
 
     /**
@@ -1314,15 +1319,15 @@ class PlatformModelTest {
     }
 
     /**
-     * <b>{@link PlatformModel#DEFERRED_TO_PHASE_4} holds exactly the brief's six satellites, the boot-order library (qits-3) and qits-3320's remaining two, and
+     * <b>{@link PlatformModel#DEFERRED_TO_PHASE_4} holds exactly the brief's five remaining satellites, the boot-order library (qits-3) and qits-3320's remaining two, and
      * {@link PlatformModel#NOT_BUILT} the unused entry beside them</b>
      * (qits-889). The two used to be one list; splitting them keeps "phase 4 still wants this"
      * apart from "nobody wants this any more", and neither list may claim an entry of the other.
      */
     @Test
-    void deferredToPhaseFourIsExactlyTheSixSatellitesAndNotBuiltTheThreeRetiredEntries() {
+    void deferredToPhaseFourIsExactlyTheSatellitesAndNotBuiltTheThreeRetiredEntries() {
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet()).containsExactlyInAnyOrder(
-                "stt", "docs", "observability", "orchestrator-goservice", "landing-app",
+                "stt", "observability", "orchestrator-goservice", "landing-app",
                 "bootstrap-javalib", "public",
                 // qits-3320, qits-3709, qits-4662: deployed by the train, and nothing the boot brings up calls them.
                 "egress-goservice", "toggles-goservice");

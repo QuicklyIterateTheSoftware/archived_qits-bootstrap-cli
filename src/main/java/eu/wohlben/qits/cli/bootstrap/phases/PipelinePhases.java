@@ -4054,7 +4054,7 @@ public class PipelinePhases {
             report.add("apps:      EVERY SERVICE HAS A HOST OF ITS OWN: " + appHost + "/ serves");
             report.add("           that service's UI at / and its wire routes beside it — idp, "
                     + "ci, projects,");
-            report.add("           workspaces, docs, artifacts, events, "
+            report.add("           workspaces, artifacts, events, "
                     + "deployments, system, and the");
             report.add("           three above.");
             report.add("           EVERY NAME CARRIES ITS PROJECT: <app>." + apex + " and "

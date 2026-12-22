@@ -41,7 +41,7 @@ class RunStateTest {
         assertThat(state.wrapperCheckout("spa-idp"))
                 .isEqualTo(temp.resolve("components/qits-idp/qits-idp-frontend"));
         assertThat(state.wrapperDeclares("toggles-goservice")).isTrue();
-        assertThat(state.wrapperDeclares("docs")).isFalse();
+        assertThat(state.wrapperDeclares("stt")).isFalse();
     }
 
     /**
@@ -72,6 +72,24 @@ class RunStateTest {
         RunState none = new RunState();
         none.wrapperDir = temp.resolve("no-wrapper-yet");
         assertThat(none.platformRepos()).as("a cold start before the wrapper phase").isEmpty();
+    }
+
+    /** A retired repository the wrapper still declares is skipped (qits-4264, qits-4662, qits-4628). */
+    @Test
+    void retiredRepositoriesAreExcludedFromBuildList() throws IOException {
+        RunState state = wrapperDeclaring("""
+                [submodule "qits-docs-service"]
+                	path = components/qits-docs/qits-docs-service
+                	url = ../qits-docs-service.git
+                [submodule "qits-toggles-service"]
+                	path = components/qits-toggles/qits-toggles-service
+                	url = ../qits-toggles-service.git
+                [submodule "qits-toggles-goservice"]
+                	path = components/qits-toggles/qits-toggles-goservice
+                	url = ../qits-toggles-goservice.git
+                """);
+
+        assertThat(state.platformRepos()).containsExactly("toggles-goservice");
     }
 
     /** The old layout is read the same way, because it is read rather than derived. */
@@ -138,9 +156,9 @@ class RunStateTest {
                 [submodule "archived_qits-old-service"]
                 	path = components/qits-old/archived_qits-old-service
                 	url = ../archived_qits-old-service.git
-                [submodule "qits-docs-service"]
-                	path = components/qits-docs/qits-docs-service
-                	url = ../archived_qits-docs-service.git
+                [submodule "qits-observability-service"]
+                	path = components/qits-observability/qits-observability-service
+                	url = ../archived_qits-observability-service.git
                 [submodule "archived_qits-stt-service"]
                 	path = components/qits-stt/qits-stt-service
                 	url = ../qits-stt-service.git

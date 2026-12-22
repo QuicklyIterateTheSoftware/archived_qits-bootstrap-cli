@@ -119,7 +119,7 @@ docker service update --env-rm QITS_WORKSPACES_RELEASE_ENTRY_BRANCH dev-qits-wor
 ## Step 3 — prove a release deploys, before anything is deleted
 
 Cut one release request through qits-projects and watch it all the way to an ACTIVE deployment.
-Pick something cheap — qits-docs or qits-stt, never the deployer or the edge:
+Pick something cheap — qits-stt, never the deployer or the edge:
 
 ```sh
 curl -fsS -X POST -H 'Content-Type: application/json' \

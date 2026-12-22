@@ -80,9 +80,9 @@ class CheckoutProjectSourceTest {
                 [submodule "archived_qits-legacy-service"]
                 	path = components/qits-legacy/archived_qits-legacy-service
                 	url = ../archived_qits-legacy-service.git
-                [submodule "qits-docs-service"]
-                	path = components/qits-docs/qits-docs-service
-                	url = ../archived_qits-docs-service.git
+                [submodule "qits-observability-service"]
+                	path = components/qits-observability/qits-observability-service
+                	url = ../archived_qits-observability-service.git
                 [submodule "archived_qits-stt-service"]
                 	path = components/qits-stt/qits-stt-service
                 	url = ../qits-stt-service.git
