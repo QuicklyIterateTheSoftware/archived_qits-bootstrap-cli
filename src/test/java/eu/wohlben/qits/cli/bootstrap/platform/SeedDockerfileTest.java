@@ -252,8 +252,10 @@ class SeedDockerfileTest {
                 "qits-idp-golden-masters", "qits-integrations-golib",
                 "qits-projects-golden-masters", "qits-system-golden-masters", "qits-system-golib",
                 "qits-workspace-daemon-golden-masters");
-        assertThat(buildLines(seed)).noneMatch(line -> line.contains("registry.qits.")
-                || line.contains("mirror.qits."));
+        // The workspace pin names the registry and is no build input (qits-3931).
+        assertThat(buildLines(seed)).filteredOn(line -> !line.startsWith("ARG WORKSPACE_IMAGE="))
+                .noneMatch(line -> line.contains("registry.qits.")
+                        || line.contains("mirror.qits."));
         assertThat(count(seed, "--mount=type=bind,from=qits-m2,target=/qits-m2")).isEqualTo(2);
         for (GoSeed.Module module : modules) {
             assertThat(count(seed, "-replace=" + module.path() + "=" + module.seen("/qits-m2")))
@@ -579,7 +581,7 @@ class SeedDockerfileTest {
     void theInstructionsAreTheWholeFile() {
         for (String name : List.of("qits-network-access-service.Dockerfile",
                 "qits-containers-service.Dockerfile",
-                "qits-system-runner-daemon.Dockerfile.musl-builder")) {
+                "qits-system-runner-daemon.Dockerfile")) {
             String dockerfile = fixture(name);
             assertThat(String.join("", SeedDockerfile.instructions(dockerfile)))
                     .as(name).isEqualTo(dockerfile);
@@ -650,6 +652,59 @@ class SeedDockerfileTest {
                 .isEqualTo(dockerfile);
     }
 
+    private static final String RUNNER = "qits-system-runner-daemon/docker/Dockerfile";
+
+    /** The toolchain stages of the runner's Dockerfile, as the musl builder phase cuts them. */
+    private static String toolchainStages() {
+        return SeedDockerfile.stages(fixture("qits-system-runner-daemon.Dockerfile"), RUNNER,
+                List.of("tarballs", "toolchain"));
+    }
+
+    /**
+     * <b>The named stages and the global ARGs, and nothing of the others</b> (qits-3883): the
+     * runner's compile stage resolves from the platform's registry, which no seed build may name.
+     */
+    @Test
+    void theNamedStagesAreCutOutOfTheFile() {
+        String cut = toolchainStages();
+
+        assertThat(buildLines(cut).stream().filter(line -> line.startsWith("FROM ")).toList())
+                .containsExactly("FROM scratch AS tarballs", "FROM ${TOOLCHAIN_BASE} AS toolchain");
+        assertThat(cut).contains("\nARG TOOLCHAIN_BASE=").contains("\nARG MUSL_URL=")
+                .contains("make install").endsWith("USER 1001\n");
+        assertThat(buildLines(cut)).noneMatch(line -> line.contains("mvnw"));
+        // The order is the caller's: the last stage is what a build exports.
+        assertThat(SeedDockerfile.stages("FROM a AS one\nFROM b AS two\n", "f",
+                List.of("two", "one"))).isEqualTo("FROM b AS two\nFROM a AS one\n");
+    }
+
+    /** A stage that is gone, or that reads one nobody named, is a refusal that names the file. */
+    @Test
+    void aFileWithoutTheNamedStagesStopsTheBuild() {
+        assertThatThrownBy(() -> SeedDockerfile.stages("FROM a AS tarballs\nFROM b\n", RUNNER,
+                List.of("tarballs", "toolchain")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(RUNNER + " has no `FROM … AS toolchain` stage");
+        for (String read : List.of("FROM extra AS toolchain\n",
+                "FROM b AS toolchain\nCOPY --from=extra /x /x\n",
+                "FROM b AS toolchain\nRUN --mount=type=bind,from=extra,target=/x true\n")) {
+            assertThatThrownBy(() -> SeedDockerfile.stages("FROM a AS extra\n" + read, RUNNER,
+                    List.of("toolchain")))
+                    .as(read).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(RUNNER + "'s stage toolchain reads the stage extra");
+        }
+    }
+
+    /** A stage a build exports by name has to be there. */
+    @Test
+    void aMissingExportStageStopsTheBuild() {
+        assertThat(SeedDockerfile.requireStage("FROM a as Binary\n", "f", "binary"))
+                .isEqualTo("FROM a as Binary\n");
+        assertThatThrownBy(() -> SeedDockerfile.requireStage("FROM a AS b\n", "x/Dockerfile", "c"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("x/Dockerfile has no `FROM … AS c` stage");
+    }
+
     /**
      * <b>The musl builder: each {@code ADD $<NAME>_URL} becomes a copy out of the volume</b>, at
      * the Maven path {@code seed-toolchain} deployed the tarball under. The ARG defaults stay and
@@ -657,11 +712,11 @@ class SeedDockerfileTest {
      */
     @Test
     void theMuslBuilderCopiesItsTarballsOutOfTheLocalRepository() {
-        String committed = fixture("qits-system-runner-daemon.Dockerfile.musl-builder");
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed);
+        String committed = toolchainStages();
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed, RUNNER);
 
         String rewritten = SeedDockerfile.localToolchain(SeedDockerfile.rewrite(committed),
-                "qits-system-runner-daemon/docker/Dockerfile.musl-builder", tarballs);
+                RUNNER, tarballs);
 
         assertThat(rewritten)
                 .contains("\nCOPY --from=qits-m2 /eu/wohlben/qits/toolchain/x86_64-linux-musl-native/"
@@ -669,26 +724,28 @@ class SeedDockerfileTest {
                 .contains("\nCOPY --from=qits-m2 /eu/wohlben/qits/toolchain/zlib/1.3.1/"
                         + "zlib-1.3.1.tar.gz /zlib.tar.gz\n");
         assertThat(buildLines(rewritten)).noneMatch(line -> line.startsWith("ADD "));
-        assertThat(buildLines(rewritten)).noneMatch(line -> line.startsWith("FROM mirror.qits."));
+        // The base is quay.io's, through the ARG the FROM reads.
+        assertThat(rewritten).contains("\nARG TOOLCHAIN_BASE=quay.io/quarkus/");
+        assertThat(SeedDockerfile.refusePlatformBases(rewritten, RUNNER)).isEqualTo(rewritten);
     }
 
     /** A tarball whose ADD is gone, or an ADD of a URL the rewrite does not know, is a refusal. */
     @Test
     void aMuslBuilderTheRewriteCannotMatchStopsTheBuild() {
-        String committed = fixture("qits-system-runner-daemon.Dockerfile.musl-builder");
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed);
+        String committed = toolchainStages();
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed, RUNNER);
 
         String noZlibAdd = committed.replace("ADD $ZLIB_URL /zlib.tar.gz\n", "");
         assertThatThrownBy(() -> SeedDockerfile.localToolchain(noZlibAdd,
-                "qits-system-runner-daemon/docker/Dockerfile.musl-builder", tarballs))
+                RUNNER, tarballs))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-system-runner-daemon/docker/Dockerfile.musl-builder")
+                .hasMessageContaining(RUNNER)
                 .hasMessageContaining("ADD $ZLIB_URL");
 
         String extraAdd = committed.replace("ADD $ZLIB_URL /zlib.tar.gz\n",
                 "ADD $ZLIB_URL /zlib.tar.gz\nADD ${LIBFFI_URL} /libffi.tar.gz\n");
         assertThatThrownBy(() -> SeedDockerfile.localToolchain(extraAdd,
-                "qits-system-runner-daemon/docker/Dockerfile.musl-builder", tarballs))
+                RUNNER, tarballs))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("LIBFFI_URL");
     }

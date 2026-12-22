@@ -783,6 +783,19 @@ its row fails `BootstrapCallGuardTest`, which runs every public method of the AP
 probes and the rest are named exclusions there. `-Dgolden.update=true` rewrites the pact files
 after a deliberate change.
 
+**`SeedSiblingsTest` reads the siblings' real files** (qits-4728). The tests above read copies under
+`src/test/resources`, so a file that moves in its own repository breaks the next bootstrap and none
+of them. This one hands the real files to the phases' own methods, one test per seed, and a failure
+names the seed, the repository and the file. It needs a wrapper checkout with its submodules and
+their tags, and is skipped without one:
+
+    ./mvnw test -Dtest=SeedSiblingsTest -Dseed.siblings=<wrapper checkout>
+
+`.config/qits/release-steps.yml` runs it in this repository's release gate on every sibling's main.
+A repository the model names and the wrapper no longer declares is in the test's `GAPS`, with the
+ticket that ports it; the test fails when that entry is no longer needed. When a seed reads a new
+file of a sibling, put the reading in a static method and add a case that calls it.
+
 The phases that shell docker are deliberately not unit-tested — a fake docker daemon would prove
 that the fake works. **A real bootstrap is their test**, and it is the gate a change to them has to
 pass. `unwrap` then `bootstrap` on a machine whose volumes stayed is the cheap form of it: the

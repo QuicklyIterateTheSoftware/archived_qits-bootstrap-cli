@@ -9,10 +9,11 @@ import java.util.regex.Pattern;
 
 /**
  * <b>The two tarballs the musl builder image is made of, read out of the Dockerfile that consumes
- * them</b> — qits-system-runner-daemon's since qits-ci left the seed (qits-4058).
+ * them</b> — qits-system-runner-daemon's {@code docker/Dockerfile} since qits-ci left the seed
+ * (qits-4058) and the runner folded its builder Dockerfile into that file (qits-3883).
  * <p>
- * qits-ci-daemon's {@code docker/Dockerfile.musl-builder}, which the runner's copies, stopped fetching its GraalVM musl
- * toolchain and its zlib source from the internet on 2026-09-05: a community host that is slow on a
+ * qits-ci-daemon's builder Dockerfile, which the runner's came from, stopped fetching its GraalVM
+ * musl toolchain and its zlib source from the internet on 2026-09-05: a community host that is slow on a
  * good day was down on a bad one, and a QA run reddened on it the first time the docker layer cache
  * had been collected out from under the repository. Both tarballs are uploaded once, unmodified,
  * under {@code eu.wohlben.qits.toolchain} in the platform's own Maven store, and the Dockerfile's
@@ -51,9 +52,13 @@ public final class MuslToolchain {
     private static final Pattern REFERENCE = Pattern.compile(
             "\\$\\{([A-Za-z0-9_]+)(?::-([^{}]*))?\\}|\\$([A-Za-z0-9_]+)");
 
-    /** The override example in the comment, which is where the upstream address is written. */
+    /**
+     * The override example in the comment, which is where the upstream address is written. The
+     * address ends at the first blank or backslash: more of the example may follow it on the line,
+     * as the build context {@code .} does since qits-3883.
+     */
     private static final Pattern UPSTREAM_OF =
-            Pattern.compile("--build-arg\\s+%s=(https://\\S+?)\\s*\\\\?\\s*$");
+            Pattern.compile("--build-arg\\s+%s=(https://[^\\s\\\\]+)");
 
     /** {@code <n> B  sha256 <hex>} on the line that names the tarball. */
     private static final Pattern PIN =
@@ -89,9 +94,11 @@ public final class MuslToolchain {
      * Every store-hosted tarball the Dockerfile declares. An {@code ARG *_URL} whose default does
      * not point into the store is ignored — a dev machine's override lives in a comment, not in a
      * default — and one that does but carries no pin stops the caller.
+     *
+     * @param origin what to name in a refusal — the Dockerfile's repository and path
      */
-    public static List<Tarball> read(String dockerfile) {
-        return read(dockerfile, true);
+    public static List<Tarball> read(String dockerfile, String origin) {
+        return read(dockerfile, origin, true);
     }
 
     /**
@@ -99,14 +106,14 @@ public final class MuslToolchain {
      * upstream, size or checksum — for a Dockerfile that CONSUMES the toolchain without being the
      * one that pins it. qits-platform-access-monorepo's binary Dockerfile {@code ADD}s the two tarballs
      * the musl builder pins and records no pin of its own (qits-889), so the seed copies what
-     * {@code seed-toolchain} downloaded and verified against qits-system-runner-daemon's builder,
+     * {@code seed-toolchain} downloaded and verified against qits-system-runner-daemon's file,
      * and asks the volume whether it holds them.
      */
-    public static List<Tarball> references(String dockerfile) {
-        return read(dockerfile, false);
+    public static List<Tarball> references(String dockerfile, String origin) {
+        return read(dockerfile, origin, false);
     }
 
-    private static List<Tarball> read(String dockerfile, boolean pinned) {
+    private static List<Tarball> read(String dockerfile, String origin, boolean pinned) {
         List<Tarball> tarballs = new ArrayList<>();
         Map<String, String> args = new HashMap<>();
         Matcher arg = ARG.matcher(dockerfile);
@@ -121,7 +128,7 @@ public final class MuslToolchain {
             String[] segments = url.substring(root + MAVEN_ROOT.length()).split("/");
             if (segments.length < 4) {
                 throw new IllegalStateException("the " + name + " default in "
-                        + "docker/Dockerfile.musl-builder is not a maven coordinate: " + url);
+                        + origin + " is not a maven coordinate: " + url);
             }
             String fileName = segments[segments.length - 1];
             String version = segments[segments.length - 2];
@@ -131,18 +138,20 @@ public final class MuslToolchain {
             String prefix = artifactId + "-" + version + ".";
             if (!fileName.startsWith(prefix)) {
                 throw new IllegalStateException("the " + name + " default in "
-                        + "docker/Dockerfile.musl-builder names " + fileName + ", which is not "
+                        + origin + " names " + fileName + ", which is not "
                         + prefix + "<extension>");
             }
             tarballs.add(pinned
                     ? new Tarball(name, groupPath, artifactId, version, fileName,
-                            fileName.substring(prefix.length()), upstream(dockerfile, name),
-                            pin(dockerfile, name, artifactId), bytes(dockerfile, name, artifactId))
+                            fileName.substring(prefix.length()),
+                            upstream(dockerfile, origin, name),
+                            pin(dockerfile, origin, name, artifactId),
+                            bytes(dockerfile, origin, name, artifactId))
                     : new Tarball(name, groupPath, artifactId, version, fileName,
                             fileName.substring(prefix.length()), "", "", 0));
         }
         if (tarballs.isEmpty()) {
-            throw new IllegalStateException("docker/Dockerfile.musl-builder declares no ARG "
+            throw new IllegalStateException(origin + " declares no ARG "
                     + "pointing into " + MAVEN_ROOT + " — the toolchain seed has nothing to seed, "
                     + "and the builder image would fetch from wherever the ARG now points");
         }
@@ -168,11 +177,11 @@ public final class MuslToolchain {
         return result;
     }
 
-    private static String upstream(String dockerfile, String arg) {
-        Matcher matcher = Pattern.compile(UPSTREAM_OF.pattern().formatted(Pattern.quote(arg)),
-                Pattern.MULTILINE).matcher(dockerfile);
+    private static String upstream(String dockerfile, String origin, String arg) {
+        Matcher matcher = Pattern.compile(UPSTREAM_OF.pattern().formatted(Pattern.quote(arg)))
+                .matcher(dockerfile);
         if (!matcher.find()) {
-            throw new IllegalStateException("docker/Dockerfile.musl-builder records no upstream "
+            throw new IllegalStateException(origin + " records no upstream "
                     + "address for " + arg + ". It is the `--build-arg " + arg + "=https://…` in "
                     + "that file's own override example, and the seed needs it to fill an empty "
                     + "store");
@@ -180,12 +189,12 @@ public final class MuslToolchain {
         return matcher.group(1);
     }
 
-    private static String pin(String dockerfile, String arg, String artifactId) {
-        return pinLine(dockerfile, arg, artifactId).group(2);
+    private static String pin(String dockerfile, String origin, String arg, String artifactId) {
+        return pinLine(dockerfile, origin, arg, artifactId).group(2);
     }
 
-    private static long bytes(String dockerfile, String arg, String artifactId) {
-        return Long.parseLong(pinLine(dockerfile, arg, artifactId).group(1));
+    private static long bytes(String dockerfile, String origin, String arg, String artifactId) {
+        return Long.parseLong(pinLine(dockerfile, origin, arg, artifactId).group(1));
     }
 
     /**
@@ -194,7 +203,8 @@ public final class MuslToolchain {
      * ({@code x86_64-linux-musl-native.tgz}) and the store names the versioned one
      * ({@code x86_64-linux-musl-native-11.2.1.tgz}), and the artifact id is the half both spell.
      */
-    private static Matcher pinLine(String dockerfile, String arg, String artifactId) {
+    private static Matcher pinLine(String dockerfile, String origin, String arg,
+                                   String artifactId) {
         for (String line : dockerfile.split("\n")) {
             if (!line.startsWith("#") || !line.contains(artifactId)) {
                 continue;
@@ -204,7 +214,7 @@ public final class MuslToolchain {
                 return pin;
             }
         }
-        throw new IllegalStateException("docker/Dockerfile.musl-builder records no `<size> B "
+        throw new IllegalStateException(origin + " records no `<size> B "
                 + "sha256 <hash>` for " + artifactId + " (" + arg + "). The pin belongs to that "
                 + "repository, and the seed refuses to upload bytes it cannot check");
     }

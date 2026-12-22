@@ -8,11 +8,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The two tarballs read out of qits-ci-daemon's builder Dockerfile. What this decides is what a
+ * The two tarballs read out of qits-system-runner-daemon's Dockerfile. What this decides is what a
  * bootstrap uploads into an empty store and what it checks the bytes against, so a parse that
  * quietly found nothing would be a boot that dies in an {@code ADD} thirty-seven phases in.
  */
 class MuslToolchainTest {
+
+    private static final String ORIGIN = "qits-system-runner-daemon/docker/Dockerfile";
 
     /** The shape the real file has, trimmed to the lines this reads. */
     private static final String DOCKERFILE = """
@@ -26,7 +28,7 @@ class MuslToolchainTest {
             #
             #   docker build --build-arg MUSL_URL=https://more.musl.cc/11.2.1/x86_64-linux-musl/x86_64-linux-musl-native.tgz \\
             #                --build-arg ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \\
-            #                -t qits/graalvmce-musl-builder:jdk-25 -f docker/Dockerfile.musl-builder docker/
+            #                -t qits/graalvmce-musl-builder:jdk-25 -f docker/Dockerfile .
             ARG MUSL_URL=http://registry.dev.localhost:8080/artifacts/maven/maven/eu/wohlben/qits/toolchain/x86_64-linux-musl-native/11.2.1/x86_64-linux-musl-native-11.2.1.tgz
             ARG ZLIB_URL=http://registry.dev.localhost:8080/artifacts/maven/maven/eu/wohlben/qits/toolchain/zlib/1.3.1/zlib-1.3.1.tar.gz
 
@@ -44,7 +46,7 @@ class MuslToolchainTest {
      */
     @Test
     void theStoreCoordinateIsTheOneTheArgDefaultNames() {
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(DOCKERFILE);
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(DOCKERFILE, ORIGIN);
 
         assertThat(tarballs).hasSize(2);
         MuslToolchain.Tarball musl = tarballs.get(0);
@@ -75,12 +77,12 @@ class MuslToolchainTest {
                 .replace("http://registry.dev.localhost:8080/", "https://registry.qits.${QITS_DOMAIN}/");
         assertThat(edge).contains("ARG ZLIB_URL=https://registry.qits.${QITS_DOMAIN}/artifacts/maven/maven/");
 
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(edge);
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(edge, ORIGIN);
 
         assertThat(tarballs).extracting(MuslToolchain.Tarball::arg)
                 .containsExactly("MUSL_URL", "ZLIB_URL");
         assertThat(tarballs).extracting(MuslToolchain.Tarball::storePath).containsExactlyElementsOf(
-                MuslToolchain.read(DOCKERFILE).stream().map(MuslToolchain.Tarball::storePath).toList());
+                MuslToolchain.read(DOCKERFILE, ORIGIN).stream().map(MuslToolchain.Tarball::storePath).toList());
         assertThat(tarballs.get(0).storePath()).isEqualTo("eu/wohlben/qits/toolchain/"
                 + "x86_64-linux-musl-native/11.2.1/x86_64-linux-musl-native-11.2.1.tgz");
         assertThat(tarballs.get(1).groupId()).isEqualTo("eu.wohlben.qits.toolchain");
@@ -95,7 +97,7 @@ class MuslToolchainTest {
      */
     @Test
     void theSizeAndHashComeFromTheDockerfilesOwnRecord() {
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(DOCKERFILE);
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(DOCKERFILE, ORIGIN);
 
         assertThat(tarballs.get(0).sha256())
                 .isEqualTo("eb1db6f0f3c2bdbdbfb993d7ef7e2eeef82ac1259f6a6e1757c33a97dbcef3ad");
@@ -111,7 +113,7 @@ class MuslToolchainTest {
      */
     @Test
     void theUpstreamAddressIsTheOverrideExampleInTheSameFile() {
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(DOCKERFILE);
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(DOCKERFILE, ORIGIN);
 
         assertThat(tarballs.get(0).upstream()).isEqualTo(
                 "https://more.musl.cc/11.2.1/x86_64-linux-musl/x86_64-linux-musl-native.tgz");
@@ -123,9 +125,9 @@ class MuslToolchainTest {
     @Test
     void anArgThatDoesNotPointIntoTheStoreIsNotSeeded() {
         assertThatThrownBy(() -> MuslToolchain.read(
-                "ARG MUSL_URL=https://more.musl.cc/11.2.1/x86_64-linux-musl-native.tgz\n"))
+                "ARG MUSL_URL=https://more.musl.cc/11.2.1/x86_64-linux-musl-native.tgz\n", ORIGIN))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("declares no ARG");
+                .hasMessageContaining(ORIGIN + " declares no ARG");
     }
 
     /**
@@ -137,10 +139,10 @@ class MuslToolchainTest {
     void aMissingPinIsLoudRatherThanAnUncheckedUpload() {
         String withoutPins = DOCKERFILE.replaceAll("(?m)^#   x86_64.*$", "#   the musl toolchain");
 
-        assertThatThrownBy(() -> MuslToolchain.read(withoutPins))
+        assertThatThrownBy(() -> MuslToolchain.read(withoutPins, ORIGIN))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("x86_64-linux-musl-native")
-                .hasMessageContaining("Dockerfile.musl-builder");
+                .hasMessageContaining(ORIGIN + " records no");
     }
 
     @Test
@@ -148,9 +150,35 @@ class MuslToolchainTest {
         String withoutUpstream = DOCKERFILE.replaceAll("(?m)^#   docker build --build-arg MUSL_URL.*$",
                 "#   docker build \\\\");
 
-        assertThatThrownBy(() -> MuslToolchain.read(withoutUpstream))
+        assertThatThrownBy(() -> MuslToolchain.read(withoutUpstream, ORIGIN))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("no upstream address for MUSL_URL");
+                .hasMessageContaining(ORIGIN + " records no upstream address for MUSL_URL");
+    }
+
+    /**
+     * <b>The runner's own file</b> (qits-3883): the example's last line has the build context after
+     * the address, and the URLs start with another ARG. Both tarballs are read whole.
+     */
+    @Test
+    void theRunnersOwnFileIsRead() throws java.io.IOException {
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/test/resources/seed-dockerfiles/"
+                        + "qits-system-runner-daemon.Dockerfile")), ORIGIN);
+
+        assertThat(tarballs).isEqualTo(MuslToolchain.read(DOCKERFILE, ORIGIN));
+    }
+
+    /** The address ends where the example goes on: a blank, a backslash, or the end of the line. */
+    @Test
+    void theUpstreamAddressEndsWhereTheExampleGoesOn() {
+        String address = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz";
+        for (String rest : List.of("", " .", " \\", "\\", " -t x .")) {
+            String dockerfile = DOCKERFILE.replaceAll("(?m)(ZLIB_URL=https://github\\S+).*$",
+                    "$1" + java.util.regex.Matcher.quoteReplacement(rest));
+
+            assertThat(MuslToolchain.read(dockerfile, ORIGIN).get(1).upstream()).as(rest)
+                    .isEqualTo(address);
+        }
     }
 
     /**
@@ -168,7 +196,7 @@ class MuslToolchainTest {
                 ADD $MUSL_URL /musl.tgz
                 """;
 
-        List<MuslToolchain.Tarball> tarballs = MuslToolchain.references(consumer);
+        List<MuslToolchain.Tarball> tarballs = MuslToolchain.references(consumer, ORIGIN);
 
         assertThat(tarballs).extracting(MuslToolchain.Tarball::arg)
                 .containsExactly("MUSL_URL", "ZLIB_URL");
@@ -178,7 +206,7 @@ class MuslToolchainTest {
                 "eu/wohlben/qits/toolchain/zlib/1.3.1/zlib-1.3.1.tar.gz");
         assertThat(tarballs).allSatisfy(tarball -> assertThat(tarball.sha256()).isEmpty());
         // The pinning read refuses the same file: it records no upstream and no checksum.
-        assertThatThrownBy(() -> MuslToolchain.read(consumer))
+        assertThatThrownBy(() -> MuslToolchain.read(consumer, ORIGIN))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -197,7 +225,7 @@ class MuslToolchainTest {
                 FROM scratch AS tarballs
                 """;
 
-        assertThat(MuslToolchain.references(consumer)).extracting(MuslToolchain.Tarball::storePath)
+        assertThat(MuslToolchain.references(consumer, ORIGIN)).extracting(MuslToolchain.Tarball::storePath)
                 .containsExactly("eu/wohlben/qits/toolchain/musl/1/musl-1.tgz",
                         "eu/wohlben/qits/toolchain/zlib/2/zlib-2.tar.gz");
     }

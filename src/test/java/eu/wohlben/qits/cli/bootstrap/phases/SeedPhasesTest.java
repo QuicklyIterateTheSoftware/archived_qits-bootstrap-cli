@@ -1642,7 +1642,31 @@ class SeedPhasesTest {
                 .hasMessageContaining("the base neither downloads nor copies");
     }
 
-    // --- the toolchain the ci-daemon builder image is made of ------------------------------------
+    // --- the toolchain the musl builder image is made of -----------------------------------------
+
+    /**
+     * <b>The musl builder image is the toolchain stages of the runner's own Dockerfile</b>
+     * (qits-3883), on quay.io's base and with the tarballs out of the volume. The compile stage
+     * names the platform's registry in a RUN; it is cut away, not excused.
+     */
+    @Test
+    void theMuslBuilderIsBuiltFromTheToolchainStagesOfTheRunnersDockerfile() throws IOException {
+        String committed = Files.readString(Path.of("src/test/resources/seed-dockerfiles/"
+                + "qits-system-runner-daemon.Dockerfile"));
+
+        String dockerfile = SeedPhases.muslBuilderDockerfile(committed);
+
+        assertThat(dockerfile.lines().filter(line -> line.startsWith("FROM "))).containsExactly(
+                "FROM scratch AS tarballs", "FROM ${TOOLCHAIN_BASE} AS toolchain");
+        assertThat(dockerfile).contains("\nARG TOOLCHAIN_BASE=quay.io/quarkus/")
+                .contains("\nCOPY --from=qits-m2 /eu/wohlben/qits/toolchain/zlib/1.3.1/")
+                .doesNotContain("\nADD ").doesNotContain("package -Dnative -DskipTests");
+        assertThatThrownBy(() -> SeedPhases.muslBuilderDockerfile(
+                committed.replace(" AS toolchain\n", " AS tools\n")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("qits-system-runner-daemon/docker/Dockerfile has no")
+                .hasMessageContaining("AS toolchain");
+    }
 
     private static final String MUSL_DOCKERFILE = """
             #   x86_64-linux-musl-native.tgz  89080066 B  sha256 eb1db6f0f3c2bdbdbfb993d7ef7e2eeef82ac1259f6a6e1757c33a97dbcef3ad
@@ -1654,7 +1678,7 @@ class SeedPhasesTest {
             """;
 
     private static List<MuslToolchain.Tarball> bothTarballs() {
-        return MuslToolchain.read(MUSL_DOCKERFILE);
+        return MuslToolchain.read(MUSL_DOCKERFILE, SeedPhases.MUSL_BUILDER_ORIGIN);
     }
 
     /**
@@ -2201,10 +2225,10 @@ class SeedPhasesTest {
                 + "></properties></project>";
     }
 
-    /** The Go workspaces service's pin file, as its internal/config/lifecycle.go spells it. */
+    /** The line a Go service's docker/Dockerfile pins the workspace image in. */
     private static String goPin(String version) {
-        return "package config\n\n// WorkspaceImageVersion is the workspace image a lease runs.\n"
-                + "const WorkspaceImageVersion = \"" + version + "\"\n";
+        return "ARG QITS_DOMAIN=wohlben.eu\nARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/"
+                + "qits/workspace:" + version + "\n";
     }
 
     /** A checkout that answers the release files the closure reads, and nothing else. */
@@ -2267,7 +2291,7 @@ class SeedPhasesTest {
                 "ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:${V}\n"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-projects-goservice")
-                .hasMessageContaining(SeedPhases.PROJECTS_WORKSPACE_IMAGE_FILE);
+                .hasMessageContaining(SeedPhases.GO_WORKSPACE_IMAGE_FILE);
         assertThat(SeedPhases.projectsWorkspaceImagePin(Files.readString(Path.of(
                 "src/test/resources/estate/qits-projects-goservice/files/docker/"
                         + "Dockerfile.fixture"))))
@@ -2294,17 +2318,17 @@ class SeedPhasesTest {
     }
 
     /**
-     * <b>The Go workspaces service pins the workspace image in Go</b> (qits-3354), in the constant
-     * its lifecycle config starts leases with. A pom-style pin under its name means nothing; a Go
-     * file without the constant stops the boot rather than build a guess. Read from the estate's own
+     * <b>The Go workspaces service pins the workspace image in its Dockerfile</b> (qits-3931), the
+     * line its code reads the version from. A pom-style pin under its name means nothing; a file
+     * without the argument stops the boot rather than build a guess. Read from the estate's own
      * consumers list, so the Go service is one of them.
      */
     @Test
-    void theGoWorkspacesServicePinsTheWorkspaceImageInGo() {
+    void theGoWorkspacesServicePinsTheWorkspaceImageInItsDockerfile() {
         assertThat(SeedPhases.WORKSPACE_IMAGE_CONSUMERS)
                 .containsExactly(PlatformModel.WORKSPACES, "system");
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
-                "package config\n\nconst WorkspaceImageVersion = \"2026.1206.233553\"\n"))
+                goPin("2026.1206.233553")))
                 .isEqualTo("2026.1206.233553");
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES, null)).isNull();
         assertThat(SeedPhases.workspaceImagePin("system",
@@ -2317,14 +2341,32 @@ class SeedPhasesTest {
                 .hasMessageContaining(SeedPhases.GO_WORKSPACE_IMAGE_FILE);
     }
 
-    /**
-     * The real file the boot reads, at the checkout the estate fixture was taken from: the shape
-     * {@link SeedPhases#workspaceImagePin} parses is the one the Go service ships.
-     */
+    /** A default that names another image, or no release, is refused for both Go services. */
     @Test
-    void theGoWorkspacesServicesLifecycleFileCarriesThePin() throws Exception {
+    void aWorkspacePinOfAnotherImageStopsTheBoot() {
+        for (String reference : List.of("registry.qits.${QITS_DOMAIN}/qits/workspace-base:7",
+                "registry.qits.${QITS_DOMAIN}/other/qits/workspace:7",
+                "registry.qits.${QITS_DOMAIN}/qits/workspace",
+                "registry.qits.${QITS_DOMAIN}/qits/workspace:latest",
+                "registry.qits.${QITS_DOMAIN}/qits/workspace:${V}")) {
+            String dockerfile = "ARG WORKSPACE_IMAGE=" + reference + "\n";
+            assertThatThrownBy(() -> SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
+                    dockerfile)).as(reference).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("qits-workspaces-goservice's docker/Dockerfile")
+                    .hasMessageContaining("names no released qits/workspace");
+            assertThatThrownBy(() -> SeedPhases.projectsWorkspaceImagePin(dockerfile))
+                    .as(reference).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("qits-projects-goservice's docker/Dockerfile");
+        }
+        assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
+                "ARG WORKSPACE_IMAGE=qits/workspace:7\n")).isEqualTo("7");
+    }
+
+    /** A copy of the Go service's own file: the shape {@link SeedPhases#workspaceImagePin} reads. */
+    @Test
+    void theGoWorkspacesServicesDockerfileCarriesThePin() throws Exception {
         java.nio.file.Path file = java.nio.file.Path.of(
-                "src/test/resources/go-pins/qits-workspaces-goservice.lifecycle.go.fixture");
+                "src/test/resources/seed-dockerfiles/qits-workspaces-goservice.Dockerfile");
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
                 java.nio.file.Files.readString(file))).matches("[0-9]{4}\\.[0-9]+\\.[0-9]+");
     }
@@ -2387,5 +2429,17 @@ class SeedPhasesTest {
                 .isEqualTo("node-browser-base@9");
         assertThat(SeedPhases.layout("qits/workspace-base", "1")).isEqualTo("workspace-base@1");
         assertThat(SeedPhases.image("qits/workspace", "1")).isEqualTo("qits/workspace:1");
+    }
+
+    @Test
+    void goldenMastersOfADeletedReleaseComeFromTheOldestLaterOne() {
+        List<String> tags = List.of("2026.1222.110540", "2026.1222.53627", "2026.1220.23645",
+                "not-a-release", "2026.1210.191756");
+
+        assertThat(SeedPhases.nextRelease(tags, "2026.1212.95021")).isEqualTo("2026.1220.23645");
+        // By number, not by text: 53627 is before 110540.
+        assertThat(SeedPhases.nextRelease(tags, "2026.1222.60000")).isEqualTo("2026.1222.110540");
+        assertThat(SeedPhases.nextRelease(tags, "2026.1222.110540")).isNull();
+        assertThat(SeedPhases.nextRelease(List.of(), "2026.1212.95021")).isNull();
     }
 }

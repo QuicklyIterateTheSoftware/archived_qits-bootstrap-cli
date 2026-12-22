@@ -420,6 +420,78 @@ public final class SeedDockerfile {
         return dockerfile;
     }
 
+    // --- a file of several stages, of which a seed build takes some ------------------------------
+
+    private static final Pattern STAGE_NAME = Pattern.compile("(?is)^FROM\\s+.*\\sAS\\s+(\\S+)\\s*$");
+
+    /** A stage or image another stage is built on or copies from: {@code FROM x}, {@code from=x}. */
+    private static final Pattern STAGE_READ =
+            Pattern.compile("(?i)(?:^FROM\\s+(?:--\\S+\\s+)*|\\bfrom=)([^\\s,]+)");
+
+    /**
+     * <b>The global {@code ARG}s and the named stages of a Dockerfile, and nothing else of it</b>, in
+     * the order they are named, so the last one is what a build of the result exports. For a
+     * repository whose one Dockerfile builds more than the seed needs: the other stages are never
+     * looked at, neither by the build nor by {@link #refuseServers}.
+     *
+     * @param origin what to name in a refusal — the Dockerfile's repository and path
+     * @throws IllegalStateException when a named stage is not there, or reads a stage that is not
+     *                               named: BuildKit would take that name for an image of Docker Hub
+     */
+    public static String stages(String dockerfile, String origin, List<String> names) {
+        StringBuilder global = new StringBuilder();
+        java.util.Map<String, StringBuilder> all = new java.util.LinkedHashMap<>();
+        StringBuilder current = global;
+        for (String instruction : instructions(dockerfile)) {
+            if (isInstruction(instruction, "FROM")) {
+                current = new StringBuilder();
+                Matcher name = STAGE_NAME.matcher(instruction.substring(keywordAt(instruction)));
+                if (name.matches()) {
+                    all.put(name.group(1).toLowerCase(java.util.Locale.ROOT), current);
+                }
+            }
+            current.append(instruction);
+        }
+        StringBuilder cut = new StringBuilder(global);
+        for (String name : names) {
+            StringBuilder stage = all.get(name);
+            if (stage == null) {
+                throw new IllegalStateException(origin + " has no `FROM … AS " + name + "` stage. "
+                        + "The seed builds from its stages " + String.join(", ", names)
+                        + " and cannot guess at others: the Dockerfile changed shape");
+            }
+            for (String instruction : instructions(stage.toString())) {
+                Matcher read = STAGE_READ.matcher(instruction.substring(
+                        Math.max(0, keywordAt(instruction))));
+                while (read.find()) {
+                    String other = read.group(1).toLowerCase(java.util.Locale.ROOT);
+                    if (all.containsKey(other) && !names.contains(other)) {
+                        throw new IllegalStateException(origin + "'s stage " + name + " reads the "
+                                + "stage " + other + ", which the seed does not take: it builds from "
+                                + String.join(", ", names) + ". The Dockerfile changed shape: name "
+                                + other + " where the seed names those");
+                    }
+                }
+            }
+            cut.append(stage);
+        }
+        return cut.toString();
+    }
+
+    /** Stops on a Dockerfile without this stage, which a seed build exports by name. */
+    public static String requireStage(String dockerfile, String origin, String name) {
+        for (String instruction : instructions(dockerfile)) {
+            if (isInstruction(instruction, "FROM")) {
+                Matcher stage = STAGE_NAME.matcher(instruction.substring(keywordAt(instruction)));
+                if (stage.matches() && stage.group(1).equalsIgnoreCase(name)) {
+                    return dockerfile;
+                }
+            }
+        }
+        throw new IllegalStateException(origin + " has no `FROM … AS " + name + "` stage, which the "
+                + "seed build exports. The Dockerfile changed shape");
+    }
+
     // --- platform-built bases, from this run's own builds (qits-889) ------------------------------
 
     private static final Pattern GLOBAL_ARG = Pattern.compile("(?m)^ARG[ \\t]+([A-Za-z0-9_]+)=(\\S*)[ \\t]*$");

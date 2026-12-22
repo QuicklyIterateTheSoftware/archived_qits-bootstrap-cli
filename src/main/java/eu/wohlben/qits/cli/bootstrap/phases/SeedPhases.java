@@ -861,22 +861,14 @@ public class SeedPhases {
                 seedClient(ctx, name, repo);
             }
 
-            Path dockerfilePath = repo.resolve(PlatformModel.dockerfilePath(name));
-            String origin = PlatformModel.repo(name) + "/" + PlatformModel.dockerfilePath(name);
             if (PlatformModel.goSeedImage(name)) {
-                goSeedImage(ctx, name, repo, dockerfilePath, origin);
+                goSeedImage(ctx, name, repo);
                 return;
             }
             // An image repository (qits-oci-postgresql) is its Dockerfile and nothing else; every
             // other seed image is a Quarkus service whose build RUN resolves the platform's jars.
             boolean imageRepository = "Dockerfile".equals(PlatformModel.dockerfilePath(name));
-            // THE JARS COME OUT OF THE qits-maven-seed VOLUME, never off a server. The committed
-            // build RUN derives https://registry.qits.$QITS_DOMAIN — the live platform, during a
-            // bootstrap — and the rewrite points it at the volume, mounted as a named context, and
-            // refuses to build a Dockerfile it cannot point there.
-            String dockerfile = imageRepository
-                    ? SeedDockerfile.refuseServers(SeedDockerfile.read(dockerfilePath), origin)
-                    : SeedDockerfile.localMaven(SeedDockerfile.read(dockerfilePath), origin);
+            String dockerfile = seedImageDockerfile(name, repo);
             Map<String, String> contexts = imageRepository
                     ? Map.of() : Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME);
             if (!imageRepository) {
@@ -898,25 +890,50 @@ public class SeedPhases {
     }
 
     /**
+     * <b>The Dockerfile {@code seed-image-<name>} builds</b>: the checkout's own, with everything of
+     * the platform's servers taken out, or a refusal that names the file. An image repository is
+     * only checked for them, a Go service gets {@link SeedDockerfile#localGo}, a Quarkus service
+     * {@link SeedDockerfile#localMaven}.
+     * <p>
+     * THE JARS COME OUT OF THE qits-maven-seed VOLUME, never off a server. The committed
+     * build RUN derives https://registry.qits.$QITS_DOMAIN — the live platform, during a
+     * bootstrap — and the rewrite points it at the volume, mounted as a named context, and
+     * refuses to build a Dockerfile it cannot point there.
+     */
+    static String seedImageDockerfile(String name, Path repo) throws IOException {
+        String path = PlatformModel.dockerfilePath(name);
+        String origin = PlatformModel.repo(name) + "/" + path;
+        String dockerfile = SeedDockerfile.read(repo.resolve(path));
+        if (PlatformModel.goSeedImage(name)) {
+            return SeedDockerfile.localGo(dockerfile, origin, goSeedModules(repo));
+        }
+        return "Dockerfile".equals(path) ? SeedDockerfile.refuseServers(dockerfile, origin)
+                : SeedDockerfile.localMaven(dockerfile, origin);
+    }
+
+    /** The platform Go modules a Go checkout's {@code go.mod} pins. */
+    static List<GoSeed.Module> goSeedModules(Path repo) throws IOException {
+        return GoSeed.modules(Files.readString(repo.resolve("go.mod"), StandardCharsets.UTF_8));
+    }
+
+    /**
      * <b>A Go seed image</b> (qits-3155): the platform's Go modules out of the qits-maven-seed
      * volume, at the releases the service's {@code go.mod} pins, and everything else from
      * proxy.golang.org. See {@link GoSeed} and {@link SeedDockerfile#localGo}.
      * <p>
      * Each module's source is its repository's tree at that release — the tag, or its
-     * {@code release(<version>):} commit where the tag is gone — copied into
-     * {@code go/<repository>@<release>} of the volume. A pin this boot cannot find stops the phase,
+     * {@code release(<version>):} commit where the tag is gone, or for golden masters
+     * {@link #nextRelease} where both are — copied into
+     * {@code go/<repository>@<release>} of the volume. Any other pin this boot cannot find stops the phase,
      * by name, before the build: a build against another version would not be the release's
      * binary.
      */
-    private void goSeedImage(PhaseContext ctx, String name, Path repo, Path dockerfilePath,
-                             String origin) throws IOException {
+    private void goSeedImage(PhaseContext ctx, String name, Path repo) throws IOException {
         if (PlatformModel.GITHOST.equals(name)) {
             githostDeclaration().requireSeedApplication();
         }
-        List<GoSeed.Module> modules = GoSeed.modules(
-                Files.readString(repo.resolve("go.mod"), StandardCharsets.UTF_8));
-        String dockerfile = SeedDockerfile.localGo(SeedDockerfile.read(dockerfilePath), origin,
-                modules);
+        List<GoSeed.Module> modules = goSeedModules(repo);
+        String dockerfile = seedImageDockerfile(name, repo);
         if (!modules.isEmpty()) {
             ctx.status("copying qits-" + name + "'s platform Go modules into " + SEED_REPO_VOLUME);
             goSources(ctx, modules);
@@ -932,6 +949,69 @@ public class SeedPhases {
         Boot.must(result, "build of qits/" + name + " failed");
     }
 
+    /** Where one platform Go module's source is: a repository this boot clones, and a ref of it. */
+    record GoSource(String repository, String ref) {
+    }
+
+    /** The {@link GoSource} of one module, or a refusal that names the module and the repository. */
+    GoSource goSource(GoSeed.Module module) {
+        // A golden-masters module is packed from its PROVIDER's release (qits-3256): it is no
+        // repository of its own.
+        String provider = GoSeed.goldenMastersProvider(module);
+        // A Go service that took a Java one's place publishes the golden masters under the
+        // host it serves (qits-workspaces-golden-masters from qits-workspaces-goservice), and
+        // the Java repository is no longer cloned (qits-3560).
+        if (provider != null && !boot.state.sourceRepos().contains(provider)) {
+            provider = PlatformModel.contractProvider(provider);
+        }
+        String source = provider != null ? provider
+                : PlatformModel.sourceNameOf(module.repository());
+        if (source == null || !boot.state.sourceRepos().contains(source)) {
+            throw new IllegalStateException(module.path() + " " + module.version()
+                    + " is released from " + (provider != null ? PlatformModel.repo(provider)
+                            : module.repository()) + ", which this boot does not clone");
+        }
+        String ref = boot.git.releaseRef(boot.state.repoDir(source), module.release());
+        if (ref == null && provider != null) {
+            ref = nextRelease(boot.git.tagsNewestFirst(boot.state.repoDir(source), "HEAD"),
+                    module.release());
+        }
+        if (ref == null) {
+            throw new IllegalStateException(module.path() + " " + module.version() + " — "
+                    + PlatformModel.repo(source) + " has neither the tag " + module.release()
+                    + " nor a release(" + module.release() + ") commit");
+        }
+        return new GoSource(source, ref);
+    }
+
+    /**
+     * <b>The oldest release after one whose tag is gone</b>, or null when there is none — for
+     * golden masters only (qits-4728). The git host deletes old release tags, and a provider
+     * publishes its golden masters only when they change, so a pin stays at a release long after its
+     * tag went. The next release that is left holds the same files unless they changed in between.
+     * Only tests read them, so no seed binary differs either way. Any other module is compiled in,
+     * and a boot stops without its exact release.
+     */
+    static String nextRelease(List<String> tagsNewestFirst, String release) {
+        String next = null;
+        for (String tag : tagsNewestFirst) {
+            if (!tag.matches("\\d{4}\\.\\d{3,4}\\.\\d{1,6}")) {
+                continue;
+            }
+            if (compareReleases(tag, release) <= 0) {
+                break;
+            }
+            next = tag;
+        }
+        return next;
+    }
+
+    private static int compareReleases(String a, String b) {
+        return java.util.Arrays.compare(
+                java.util.Arrays.stream(a.split("\\.")).mapToInt(Integer::parseInt).toArray(),
+                java.util.Arrays.stream(b.split("\\.")).mapToInt(Integer::parseInt).toArray());
+    }
+
     /** Every module's release tree into {@link GoSeed#VOLUME_DIR} of the seed volume. */
     private void goSources(PhaseContext ctx, List<GoSeed.Module> modules) {
         Map<GoSeed.Module, String> refs = new LinkedHashMap<>();
@@ -940,31 +1020,15 @@ public class SeedPhases {
         java.util.Set<String> trees = new java.util.LinkedHashSet<>();
         Map<GoSeed.Module, String> sources = new LinkedHashMap<>();
         for (GoSeed.Module module : modules) {
-            // A golden-masters module is packed from its PROVIDER's release (qits-3256): it is no
-            // repository of its own.
-            String provider = GoSeed.goldenMastersProvider(module);
-            // A Go service that took a Java one's place publishes the golden masters under the
-            // host it serves (qits-workspaces-golden-masters from qits-workspaces-goservice), and
-            // the Java repository is no longer cloned (qits-3560).
-            if (provider != null && !boot.state.sourceRepos().contains(provider)) {
-                provider = PlatformModel.contractProvider(provider);
-            }
-            String source = provider != null ? provider
-                    : PlatformModel.sourceNameOf(module.repository());
-            if (source == null || !boot.state.sourceRepos().contains(source)) {
-                throw new IllegalStateException(module.path() + " " + module.version()
-                        + " is released from " + (provider != null ? PlatformModel.repo(provider)
-                                : module.repository()) + ", which this boot does not clone");
-            }
-            String ref = boot.git.releaseRef(boot.state.repoDir(source), module.release());
-            if (ref == null) {
-                throw new IllegalStateException(module.path() + " " + module.version() + " — "
-                        + PlatformModel.repo(source) + " has neither the tag " + module.release()
-                        + " nor a release(" + module.release() + ") commit");
-            }
+            GoSource source = goSource(module);
             if (trees.add(module.tree())) {
-                refs.put(module, ref);
-                sources.put(module, source);
+                refs.put(module, source.ref());
+                sources.put(module, source.repository());
+                if (!source.ref().equals(module.release())) {
+                    ctx.log("  " + module.path() + " " + module.version() + ": the tag is gone, "
+                            + "taken from " + PlatformModel.repo(source.repository()) + " at "
+                            + source.ref());
+                }
                 script.append(GoSeed.installScript(module, "/" + module.tree().replace('/', '-')));
             }
         }
@@ -1399,15 +1463,7 @@ public class SeedPhases {
     public Phase releaseToolsImage() {
         return new Phase("step-image-release-tools", "build " + RELEASE_TOOLS_IMAGE + ":latest", ctx -> {
             Path oci = boot.state.repoDir("oci");
-            Path file = oci.resolve(RELEASE_TOOLS_DOCKERFILE);
-            String origin = PlatformModel.repo("oci") + "/" + RELEASE_TOOLS_DOCKERFILE;
-            if (!Files.isRegularFile(file)) {
-                throw new IllegalStateException(origin + " is missing, so the image every "
-                        + "qits-release step runs in cannot be built");
-            }
-            String ciSlot = image("qits/build-images/ci-slot", "latest");
-            String dockerfile = releaseToolsDockerfile(SeedDockerfile.read(file), origin,
-                    RELEASE_SEED_IMAGE, ciSlot);
+            String dockerfile = releaseToolsDockerfile(oci);
             List<Docker.LocalBase> bases = List.of(
                     localBase("qits/" + PlatformModel.RELEASE, "latest",
                             "seed-image-" + PlatformModel.RELEASE),
@@ -1421,12 +1477,42 @@ public class SeedPhases {
         });
     }
 
+    /** The Dockerfile {@link #releaseToolsImage} builds, from the qits-build-images-oci checkout. */
+    static String releaseToolsDockerfile(Path oci) throws IOException {
+        Path file = oci.resolve(RELEASE_TOOLS_DOCKERFILE);
+        String origin = PlatformModel.repo("oci") + "/" + RELEASE_TOOLS_DOCKERFILE;
+        if (!Files.isRegularFile(file)) {
+            throw new IllegalStateException(origin + " is missing, so the image every "
+                    + "qits-release step runs in cannot be built");
+        }
+        return releaseToolsDockerfile(SeedDockerfile.read(file), origin, RELEASE_SEED_IMAGE,
+                image("qits/build-images/ci-slot", "latest"));
+    }
+
     /** release-tools.Dockerfile with both bases pointed at this run's builds. */
     static String releaseToolsDockerfile(String dockerfile, String origin, String release,
                                          String ciSlot) {
         String local = SeedDockerfile.localBase(dockerfile, origin, "QITS_RELEASE_IMAGE", release);
         local = SeedDockerfile.localBaseUnset(local, origin, "CI_SLOT_IMAGE", ciSlot);
         return SeedDockerfile.refusePlatformBases(local, origin);
+    }
+
+    /**
+     * The file a step image is built from, or a refusal when it is gone or lost the stage
+     * {@link #stepImageTarget} exports.
+     */
+    static Path stepImageDockerfile(Path oci, String name) throws IOException {
+        Path file = oci.resolve(name).resolve("Dockerfile");
+        String origin = PlatformModel.repo("oci") + "/" + name + "/Dockerfile";
+        if (!Files.isRegularFile(file)) {
+            throw new IllegalStateException(origin + " is missing, so qits/build-images/" + name
+                    + " cannot be built");
+        }
+        if (stepImageTarget(name) != null) {
+            SeedDockerfile.requireStage(Files.readString(file, StandardCharsets.UTF_8), origin,
+                    stepImageTarget(name));
+        }
+        return file;
     }
 
     /**
@@ -1440,7 +1526,7 @@ public class SeedPhases {
             // memory: no mirror prefix of a committed FROM has to change for a step image.
             ProcessResult result = boot.docker.buildWithFile(
                     "qits/build-images/" + name + ":latest",
-                    oci.resolve(name).resolve("Dockerfile"), oci, List.of(),
+                    stepImageDockerfile(oci, name), oci, List.of(),
                     stepImageTarget(name), stepImageLayout(name), ctx::log);
             Boot.must(result, "build of qits/build-images/" + name + " failed");
             // A step's unqualified qits/* image is resolved against the registry host, so a run
@@ -1763,14 +1849,25 @@ public class SeedPhases {
     // --- the musl toolchain ----------------------------------------------------------------------
 
     /**
-     * The repository whose builder Dockerfile pins the two toolchain tarballs:
+     * The repository whose Dockerfile pins the two toolchain tarballs:
      * qits-system-runner-daemon. It was qits-ci-daemon until qits-ci left the seed (qits-4058); the
-     * runner's file is a copy of that one and pins the same two.
+     * runner took its toolchain from that one and pins the same two.
      */
     static final String TOOLCHAIN_REPO = "system-runner-daemon";
 
-    /** Where {@link #TOOLCHAIN_REPO} keeps the Dockerfile whose two tarballs this run has to seed. */
-    static final String MUSL_BUILDER_DOCKERFILE = "docker/Dockerfile.musl-builder";
+    /**
+     * Where {@link #TOOLCHAIN_REPO} keeps the Dockerfile whose two tarballs this run has to seed.
+     * It was a file of its own, {@code docker/Dockerfile.musl-builder}, until qits-3883 made it the
+     * {@link #MUSL_BUILDER_STAGES} of the runner's one Dockerfile.
+     */
+    static final String MUSL_BUILDER_DOCKERFILE = "docker/Dockerfile";
+
+    /** The stages of that file that make the builder image, the image itself last. */
+    static final List<String> MUSL_BUILDER_STAGES = List.of("tarballs", "toolchain");
+
+    /** What a refusal calls that file. */
+    static final String MUSL_BUILDER_ORIGIN =
+            PlatformModel.repo(TOOLCHAIN_REPO) + "/" + MUSL_BUILDER_DOCKERFILE;
 
     /** The builder image {@link #muslBuilder} builds and the runner's native compile runs in. */
     static final String MUSL_BUILDER_IMAGE = "qits/graalvmce-musl-builder:jdk-25";
@@ -1804,7 +1901,7 @@ public class SeedPhases {
                     Path repo = boot.state.repoDir(TOOLCHAIN_REPO);
                     List<MuslToolchain.Tarball> declared = MuslToolchain.read(
                             Files.readString(repo.resolve(MUSL_BUILDER_DOCKERFILE),
-                                    StandardCharsets.UTF_8));
+                                    StandardCharsets.UTF_8), MUSL_BUILDER_ORIGIN);
                     boot.docker.ensureVolume(SEED_REPO_VOLUME, ctx::log);
                     boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
                     List<String> inFileRegistry = fileRegistryHolds(declared.stream()
@@ -1879,11 +1976,16 @@ public class SeedPhases {
 
     /**
      * <b>The musl builder image, {@code qits/graalvmce-musl-builder:jdk-25}</b>, from
-     * qits-system-runner-daemon's own {@code docker/Dockerfile.musl-builder}. The
-     * {@code system-runner-image} phase compiles the runner inside it.
+     * the {@link #MUSL_BUILDER_STAGES} of qits-system-runner-daemon's own {@code docker/Dockerfile}.
+     * The {@code system-runner-image} phase compiles the runner inside it.
      * <p>
      * The qits-ci-daemon build made this image until qits-ci left the seed (qits-4058); the runner's
-     * builder Dockerfile pins the same two tarballs, so the image is the same.
+     * Dockerfile pins the same two tarballs, so the image is the same.
+     * <p>
+     * <b>Only those stages</b> ({@link #muslBuilderDockerfile}). The rest of the file compiles the
+     * runner through the platform's registry, which the {@code system-runner-image} phase does in a
+     * container of this image instead. The context is the repository's root, as the file's own
+     * build has it.
      * <p>
      * <b>The tarballs are the ones seed-toolchain put in the qits-maven-seed volume</b>, never the
      * Dockerfile's ARG default. That default names registry.qits.${QITS_DOMAIN}, which during a
@@ -1896,20 +1998,31 @@ public class SeedPhases {
             Path repo = boot.state.repoDir(TOOLCHAIN_REPO);
             String committed = Files.readString(repo.resolve(MUSL_BUILDER_DOCKERFILE),
                     StandardCharsets.UTF_8);
-            List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(committed);
-            for (MuslToolchain.Tarball tarball : tarballs) {
+            for (MuslToolchain.Tarball tarball : MuslToolchain.read(committed,
+                    MUSL_BUILDER_ORIGIN)) {
                 ctx.log("  " + tarball.arg() + " -> " + SEED_REPO_VOLUME + ":/"
                         + tarball.storePath());
             }
-            String dockerfile = SeedDockerfile.localToolchain(SeedDockerfile.rewrite(committed),
-                    PlatformModel.repo(TOOLCHAIN_REPO) + "/" + MUSL_BUILDER_DOCKERFILE, tarballs);
+            String dockerfile = muslBuilderDockerfile(committed);
             ctx.status("building the musl builder image");
             Boot.must(boot.docker.buildFromStdin(MUSL_BUILDER_IMAGE, dockerfile,
-                            repo.resolve("docker"), List.of(),
+                            repo, List.of(),
                             Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME), ctx::log),
                     "the musl builder image failed to build");
             ctx.note(MUSL_BUILDER_IMAGE);
         });
+    }
+
+    /**
+     * The Dockerfile {@link #muslBuilder} builds: the toolchain stages of the runner's, cut out of
+     * it, with the tarballs from the volume. Cut first, so that {@link SeedDockerfile#refuseServers}
+     * judges what is built and not the stages that are not.
+     */
+    static String muslBuilderDockerfile(String committed) {
+        String stages = SeedDockerfile.stages(committed, MUSL_BUILDER_ORIGIN, MUSL_BUILDER_STAGES);
+        return SeedDockerfile.refusePlatformBases(SeedDockerfile.localToolchain(
+                SeedDockerfile.rewrite(stages), MUSL_BUILDER_ORIGIN,
+                MuslToolchain.read(committed, MUSL_BUILDER_ORIGIN)), MUSL_BUILDER_ORIGIN);
     }
 
     // --- the runner library, and the golden masters the seed's builds resolve ---------------------
@@ -2537,7 +2650,7 @@ public class SeedPhases {
      * target, so the first release replay of a bootstrap runs on this host's target or nowhere —
      * and a cold platform has no registry to pull the target's runner from and no CI to build it
      * with. So this program builds the first one, straight after {@code musl-builder} and in the
-     * image that phase just made from the runner's own builder Dockerfile. It replaced the
+     * image that phase just made from the runner's own Dockerfile. It replaced the
      * qits-ci-runner image this phase built until the CI runner retired.
      * <p>
      * <b>From the TAG, and the tag is qits-system's pin</b> — see {@link #systemRunnerVersion}.
@@ -2632,6 +2745,24 @@ public class SeedPhases {
      * the three against {@link Estate#sourceRepos}.
      */
     static java.util.SortedMap<String, String> phaseOneBuilds(Estate estate) {
+        java.util.SortedMap<String, String> built = new java.util.TreeMap<>(namedBuilds());
+        NpmSeed.jslibs(estate).forEach(pkg -> built.putIfAbsent(NpmSeed.producer(pkg, estate),
+                "@qits packages into " + NpmSeed.VOLUME));
+        // The Go libraries' sources, at the releases a Go seed image pins (qits-3155).
+        for (String name : estate.repos()) {
+            if (name.endsWith("-golib")) {
+                built.putIfAbsent(name, "Go module sources into " + SEED_REPO_VOLUME);
+            }
+        }
+        return built;
+    }
+
+    /**
+     * The part of {@link #phaseOneBuilds} this program names itself, whatever the wrapper declares.
+     * Every one of these has to be a submodule of the wrapper; {@code SeedSiblingsTest} checks it
+     * against the real one.
+     */
+    static java.util.SortedMap<String, String> namedBuilds() {
         java.util.SortedMap<String, String> built = new java.util.TreeMap<>();
         for (String name : PlatformModel.CORE) {
             built.put(name, "seed image qits/" + name + ":latest");
@@ -2641,14 +2772,6 @@ public class SeedPhases {
         }
         for (String library : SEED_LIBRARIES) {
             built.merge(library, "libraries into " + SEED_REPO_VOLUME, (a, b) -> a + "; " + b);
-        }
-        NpmSeed.jslibs(estate).forEach(pkg ->
-                built.put(NpmSeed.producer(pkg, estate), "@qits packages into " + NpmSeed.VOLUME));
-        // The Go libraries' sources, at the releases a Go seed image pins (qits-3155).
-        for (String name : estate.repos()) {
-            if (name.endsWith("-golib")) {
-                built.put(name, "Go module sources into " + SEED_REPO_VOLUME);
-            }
         }
         built.put("oci", "the step images and qits/build-images/node-browser-base");
         built.put("system-runner-daemon",
@@ -2670,14 +2793,20 @@ public class SeedPhases {
     static final String WORKSPACE_IMAGE_PIN = "qits.workspace-daemon-protocol.version";
 
     /**
-     * <b>Where qits-projects pins {@code qits/workspace}</b> (qits-4214): the default of this
-     * build argument in the Go service's {@link #PROJECTS_WORKSPACE_IMAGE_FILE}, a registry
-     * reference ending in {@code qits/workspace:<version>}.
+     * <b>Where the Go services pin {@code qits/workspace}</b> — qits-projects (qits-4214) and
+     * qits-workspaces (qits-3931): the default of this build argument in their
+     * {@link #GO_WORKSPACE_IMAGE_FILE}, a registry reference ending in
+     * {@code qits/workspace:<version>}. The service embeds the file and starts that version, unless
+     * {@code QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE} says otherwise, and the seed sets no override,
+     * so the seed builds that version.
      */
     static final String WORKSPACE_IMAGE_ARG = "WORKSPACE_IMAGE";
 
-    /** The file of the Go qits-projects that holds {@link #WORKSPACE_IMAGE_ARG}. */
-    static final String PROJECTS_WORKSPACE_IMAGE_FILE = "docker/Dockerfile";
+    /**
+     * The file of a Go service that holds {@link #WORKSPACE_IMAGE_ARG}. qits-workspaces held a Go
+     * constant in {@code internal/config/lifecycle.go} until qits-3931.
+     */
+    static final String GO_WORKSPACE_IMAGE_FILE = "docker/Dockerfile";
 
     /**
      * How qits-workspace-oci pins the {@code qits} binary (qits-4393): the default of this build
@@ -2727,30 +2856,20 @@ public class SeedPhases {
      * The services that start a container from {@code qits/workspace} at the version they pin:
      * qits-workspaces-goservice its workspaces, qits-system the login probe of a target's workspace
      * slot. Each lags independently. qits-system pins it in its root pom
-     * ({@link #WORKSPACE_IMAGE_PIN}); the Go workspaces service has no pom and pins it in Go
-     * ({@link #GO_WORKSPACE_IMAGE_FILE}, qits-3354). The Java qits-projects pinned it for its
+     * ({@link #WORKSPACE_IMAGE_PIN}); the Go workspaces service has no pom and pins it in its
+     * Dockerfile ({@link #GO_WORKSPACE_IMAGE_FILE}, qits-3931). The Java qits-projects pinned it for its
      * refinement rooms; the Go one (qits-3398) pins none in its build, so it left this list.
      */
     static final List<String> WORKSPACE_IMAGE_CONSUMERS =
             List.of(PlatformModel.WORKSPACES, "system");
 
     /**
-     * <b>Where the Go workspaces service pins the workspace image</b> (qits-3354): the constant
-     * {@link #GO_WORKSPACE_IMAGE_CONST} in this file. The service starts {@code qits/workspace} at
-     * that version unless {@code QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE} says otherwise, and the
-     * seed sets no override, so the seed builds that version.
-     */
-    static final String GO_WORKSPACE_IMAGE_FILE = "internal/config/lifecycle.go";
-
-    /** The Go constant that holds the workspace image version. */
-    static final String GO_WORKSPACE_IMAGE_CONST = "WorkspaceImageVersion";
-
-    /**
      * The workspace image version one consumer pins, or null when it pins none (no file, or a pom
      * without the property). {@code pinFile} is the root pom of a Java consumer and
      * {@link #GO_WORKSPACE_IMAGE_FILE} of a Go one.
      *
-     * @throws IllegalStateException for a Go file without the constant, or a pin that is no release
+     * @throws IllegalStateException for a Go service's file without the argument, or a pin that
+     *                               is no release of {@code qits/workspace}
      */
     static String workspaceImagePin(String consumer, String pinFile) {
         if (pinFile == null) {
@@ -2761,14 +2880,33 @@ public class SeedPhases {
                     ? protocolPin(pinFile, WORKSPACE_IMAGE_PIN, PlatformModel.application(consumer))
                     : null;
         }
-        java.util.regex.Matcher pin = java.util.regex.Pattern.compile(
-                "(?m)^\\s*const\\s+" + GO_WORKSPACE_IMAGE_CONST
-                        + "\\s*=\\s*\"([0-9][0-9.]*)\"").matcher(pinFile);
-        if (!pin.find()) {
+        String version = workspaceImageArg(pinFile, consumer);
+        if (version == null) {
             throw new IllegalStateException(PlatformModel.repo(consumer) + "'s "
-                    + GO_WORKSPACE_IMAGE_FILE + " has no `const " + GO_WORKSPACE_IMAGE_CONST
-                    + " = \"<release>\"`, so this boot cannot tell which qits/workspace it starts."
-                    + " The file changed shape: teach SeedPhases.workspaceImagePin the new one");
+                    + GO_WORKSPACE_IMAGE_FILE + " declares no `ARG " + WORKSPACE_IMAGE_ARG
+                    + "=…/qits/workspace:<release>`, so this boot cannot tell which qits/workspace "
+                    + "it starts. The pin moved: teach SeedPhases.workspaceImagePin the new place");
+        }
+        return version;
+    }
+
+    /**
+     * The {@code qits/workspace} version a Go service's Dockerfile pins in
+     * {@link #WORKSPACE_IMAGE_ARG}, or null when it declares none.
+     *
+     * @throws IllegalStateException for a default that names no released {@code qits/workspace}
+     */
+    private static String workspaceImageArg(String dockerfile, String consumer) {
+        String reference = SeedDockerfile.argDefault(dockerfile, WORKSPACE_IMAGE_ARG);
+        if (reference == null) {
+            return null;
+        }
+        java.util.regex.Matcher pin = WORKSPACE_IMAGE_REFERENCE.matcher(reference);
+        if (!pin.matches()) {
+            throw new IllegalStateException(PlatformModel.repo(consumer) + "'s "
+                    + GO_WORKSPACE_IMAGE_FILE + " pins `ARG " + WORKSPACE_IMAGE_ARG + "="
+                    + reference + "`, which names no released qits/workspace. Release the image,"
+                    + " bump the pin and rerun");
         }
         return pin.group(1);
     }
@@ -2782,6 +2920,11 @@ public class SeedPhases {
     static final String BROWSER_BASE_IMAGE = "qits/build-images/node-browser-base";
     static final String WORKSPACE_BASE_IMAGE = "qits/workspace-base";
     static final String WORKSPACE_IMAGE = "qits/workspace";
+
+    /** {@code [<registry>/]qits/workspace:<release>}. A registry has a dot or a port in its name. */
+    private static final java.util.regex.Pattern WORKSPACE_IMAGE_REFERENCE =
+            java.util.regex.Pattern.compile(
+                    "(?:[^/]*[.:][^/]*/)?" + WORKSPACE_IMAGE + ":([0-9][0-9.]*)");
 
     /**
      * <b>EVERY VERSION OF EVERY WORKSPACE-SIDE IMAGE THE PLATFORM NEEDS, closed over their bases</b>
@@ -2863,21 +3006,7 @@ public class SeedPhases {
      * @throws IllegalStateException for a pin that names no released version
      */
     static String projectsWorkspaceImagePin(String dockerfile) {
-        if (dockerfile == null) {
-            return null;
-        }
-        String reference = SeedDockerfile.argDefault(dockerfile, WORKSPACE_IMAGE_ARG);
-        if (reference == null) {
-            return null;
-        }
-        String version = SeedDockerfile.tagOf(reference);
-        if (version == null || !version.matches("[0-9][0-9.]*")) {
-            throw new IllegalStateException(PlatformModel.repo(PlatformModel.PROJECTS) + "'s "
-                    + PROJECTS_WORKSPACE_IMAGE_FILE + " pins `ARG " + WORKSPACE_IMAGE_ARG + "="
-                    + reference + "`, which names no released qits/workspace. Release the image,"
-                    + " bump the pin and rerun");
-        }
-        return version;
+        return dockerfile == null ? null : workspaceImageArg(dockerfile, PlatformModel.PROJECTS);
     }
 
     /** The tag of the platform-built base a release's Dockerfile names in {@code ARG <arg>}. */
@@ -2910,7 +3039,7 @@ public class SeedPhases {
             }
         }
         Path projectsPin = boot.state.repoDir(PlatformModel.PROJECTS)
-                .resolve(PROJECTS_WORKSPACE_IMAGE_FILE);
+                .resolve(GO_WORKSPACE_IMAGE_FILE);
         String projectsPinFile = Files.isRegularFile(projectsPin)
                 ? Files.readString(projectsPin, StandardCharsets.UTF_8) : null;
         return workspaceImages(poms, projectsPinFile,
@@ -3103,14 +3232,14 @@ public class SeedPhases {
 
     /** The musl tarballs the Java CLI's Dockerfile ADDs are in the volume, or the phase stops. */
     private void requireToolchain(String committed, String origin) {
-        List<String> tarballs = MuslToolchain.references(committed).stream()
+        List<String> tarballs = MuslToolchain.references(committed, origin).stream()
                 .map(MuslToolchain.Tarball::storePath).toList();
         List<String> held = fileRegistryProbe(tarballs);
         List<String> missing = tarballs.stream().filter(path -> !held.contains(path)).toList();
         if (!missing.isEmpty()) {
             throw new IllegalStateException(origin + " ADDs " + String.join(", ", missing)
                     + ", which the " + SEED_REPO_VOLUME + " volume does not hold. "
-                    + "seed-toolchain seeds what qits-system-runner-daemon's builder pins; the two "
+                    + "seed-toolchain seeds what " + MUSL_BUILDER_ORIGIN + " pins; the two "
                     + "repositories name different toolchains now — teach seed-toolchain "
                     + "the second pin");
         }
@@ -3123,14 +3252,31 @@ public class SeedPhases {
     static String qitsCliDockerfile(String committed, String origin, List<GoSeed.Module> modules) {
         return SeedDockerfile.refusePlatformBases(SeedDockerfile.localToolchain(
                 SeedDockerfile.localMaven(SeedDockerfile.rewrite(committed), origin, modules),
-                origin, MuslToolchain.references(committed)), origin);
+                origin, MuslToolchain.references(committed, origin)), origin);
     }
 
     /** The Go CLI's Dockerfile as {@link #qitsCliSeed} builds it. */
     static String qitsGoCliDockerfile(String committed, String origin,
                                       List<GoSeed.Module> modules) {
+        // The two stages qitsCliSeed exports: the file for the store, the image for the bases.
+        SeedDockerfile.requireStage(committed, origin, "binary");
+        SeedDockerfile.requireStage(committed, origin, "service");
         return SeedDockerfile.refusePlatformBases(SeedDockerfile.localGo(
                 SeedDockerfile.rewrite(committed), origin, modules), origin);
+    }
+
+    /** qits-build-images-oci's browser base as {@link #browserBaseSeed} builds it. */
+    static String browserBaseDockerfile(String committed, String origin) {
+        return SeedDockerfile.refusePlatformBases(SeedDockerfile.refuseServers(
+                SeedDockerfile.rewrite(committed), origin), origin);
+    }
+
+    /** qits-workspace-godaemon's Dockerfile as {@link #workspaceImageSeed} builds it. */
+    static String workspaceDockerfile(String committed, String origin, List<GoSeed.Module> modules,
+                                      String base) {
+        return SeedDockerfile.refusePlatformBases(SeedDockerfile.localBase(
+                SeedDockerfile.localGo(SeedDockerfile.rewrite(committed), origin, modules),
+                origin, "WORKSPACE_BASE", base), origin);
     }
 
     /**
@@ -3176,8 +3322,7 @@ public class SeedPhases {
                             + PlatformModel.repo("oci") + " checkout has no "
                             + BROWSER_BASE_DOCKERFILE + " at that tag. Fetch its tags and rerun");
                 }
-                String dockerfile = SeedDockerfile.refusePlatformBases(SeedDockerfile.refuseServers(
-                        SeedDockerfile.rewrite(committed), origin), origin);
+                String dockerfile = browserBaseDockerfile(committed, origin);
                 Path tree = exportTree(ctx, "oci", version);
                 try {
                     ctx.status("building " + image(BROWSER_BASE_IMAGE, version));
@@ -3292,13 +3437,10 @@ public class SeedPhases {
                         "seed-workspace-base");
                 Path tree = exportTree(ctx, PlatformModel.WORKSPACE_DAEMON, version);
                 try {
-                    List<GoSeed.Module> modules = GoSeed.modules(
-                            Files.readString(tree.resolve("go.mod"), StandardCharsets.UTF_8));
-                    String dockerfile = SeedDockerfile.refusePlatformBases(SeedDockerfile.localBase(
-                            SeedDockerfile.localGo(SeedDockerfile.rewrite(boot.git.fileAt(
+                    List<GoSeed.Module> modules = goSeedModules(tree);
+                    String dockerfile = workspaceDockerfile(boot.git.fileAt(
                                     boot.state.repoDir(PlatformModel.WORKSPACE_DAEMON), version,
-                                    WORKSPACE_DOCKERFILE)), origin, modules),
-                            origin, "WORKSPACE_BASE", base.reference()), origin);
+                                    WORKSPACE_DOCKERFILE), origin, modules, base.reference());
                     if (!modules.isEmpty()) {
                         ctx.status("copying " + PlatformModel.repo(PlatformModel.WORKSPACE_DAEMON)
                                 + "'s platform Go modules into " + SEED_REPO_VOLUME);

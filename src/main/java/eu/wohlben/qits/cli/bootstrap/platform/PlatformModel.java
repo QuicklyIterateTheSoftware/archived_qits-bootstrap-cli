@@ -1145,6 +1145,10 @@ public final class PlatformModel {
                     Map.entry(NETWORK_ACCESS, "network-access"),
                     Map.entry(DEPLOYMENTS, "deployments"),
                     Map.entry(TOGGLES, "toggles"),
+                    // Two the train deploys. Their contracts are named after the host as well, and
+                    // go.mod files of seed images pin their golden masters (qits-4728).
+                    Map.entry("observability-goservice", "observability"),
+                    Map.entry("onboarding-goservice", "onboarding"),
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     Map.entry("platform-access-monorepo", "mcp"));
 
