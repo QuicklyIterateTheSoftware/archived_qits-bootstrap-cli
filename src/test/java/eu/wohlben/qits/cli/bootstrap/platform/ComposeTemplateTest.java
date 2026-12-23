@@ -98,7 +98,11 @@ class ComposeTemplateTest {
     private static Map<String, String> sourceNames(SourceNames names, String domain) {
         return Map.of("SOURCE_NAMES_ARTIFACTS_GOSERVICE",
                 names.stackLines(PlatformModel.ARTIFACTS, domain),
-                "SOURCE_NAMES_SYSTEM", names.stackLines("system", domain));
+                "SOURCE_NAMES_SYSTEM", names.stackLines("system", domain),
+                "SOURCE_NAMES_WORKSPACES_GOSERVICE",
+                names.stackLines(PlatformModel.WORKSPACES, domain),
+                "SOURCE_NAMES_PROJECTS_GOSERVICE",
+                names.stackLines(PlatformModel.PROJECTS, domain));
     }
 
     /** The same values with another domain. */

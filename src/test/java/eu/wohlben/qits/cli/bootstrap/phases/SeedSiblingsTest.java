@@ -434,6 +434,9 @@ class SeedSiblingsTest {
                 .map(setting -> setting.application() + " " + setting.key()).toList();
         List<String> read = new ArrayList<>();
         for (String name : boot.estate().deploys()) {
+            if (name.equals("platform-access-monorepo")) {
+                continue; // Its qits CLI reads the prefix (qits-4830), the service it deploys does not.
+            }
             String sources = goSourcesOf(name);
             for (String key : List.of(SourceNames.GO_MODULE_PREFIX_KEY,
                     SourceNames.MAINTENANCE_GO_PREFIXES_KEY)) {

@@ -4966,7 +4966,8 @@ public class SeedPhases {
                 // the host half checked it: four octets, never a name resolved here.
                 PublicIp.of(boot.config)));
         // What the sources call the platform (qits-4823), for the services of the stack told it.
-        for (String app : List.of(PlatformModel.ARTIFACTS, "system")) {
+        for (String app : List.of(PlatformModel.ARTIFACTS, "system", PlatformModel.WORKSPACES,
+                PlatformModel.PROJECTS)) {
             values.put("SOURCE_NAMES_" + PlatformModel.clientKey(app),
                     boot.sourceNames().stackLines(app, domain));
         }

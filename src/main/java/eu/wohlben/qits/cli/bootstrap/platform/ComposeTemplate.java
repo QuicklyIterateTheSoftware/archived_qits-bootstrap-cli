@@ -758,7 +758,7 @@ public final class ComposeTemplate {
                   QITS_PROJECTS_WORKSPACES_URL: http://${DIAL_WORKSPACES_GOSERVICE}:8080
                   QITS_PROJECTS_SYSTEM_URL: http://${DIAL_SYSTEM}:8080
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_PROJECTS_GOSERVICE}
+                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_PROJECTS_GOSERVICE}${SOURCE_NAMES_PROJECTS_GOSERVICE}
                 # No volume: the Go service keeps nothing on disk.
                 #
                 # Private, so on qits-private as well — see qits-idp's block above.
@@ -866,7 +866,7 @@ public final class ComposeTemplate {
                   # QITS_WORKSPACES_DAEMON_HOST keeps its default, `workspaces`: it is the host a
                   # workspace daemon dials home to under qits.<domain>, never a wire alias. The image
                   # sets QITS_WORKSPACES_DATA_DIR to /data/workspaces, on the volume below.
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_WORKSPACES_GOSERVICE}
+                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_WORKSPACES_GOSERVICE}${SOURCE_NAMES_WORKSPACES_GOSERVICE}
                 # THE SAME DATA VOLUME THE DEPLOYED CONTAINER GETS (its `private:data:/data`): the
                 # transcript store and the git mirrors are files on it.
                 volumes:
