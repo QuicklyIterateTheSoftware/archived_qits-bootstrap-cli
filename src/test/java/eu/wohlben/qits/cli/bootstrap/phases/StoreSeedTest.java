@@ -117,6 +117,10 @@ class StoreSeedTest {
                     }
                     if (command.contains("create") && command.contains("-c")) {
                         script = command.getLast();
+                        // Where the seed and the deployed store both answer (qits-4839).
+                        if (script.contains("store-seed: ")) {
+                            assertThat(command).containsSubsequence("--network", "qits-private");
+                        }
                     }
                     return command.contains("start")
                             ? ScriptedRunner.ok("store-seed: 6 uploaded, 0 already held")

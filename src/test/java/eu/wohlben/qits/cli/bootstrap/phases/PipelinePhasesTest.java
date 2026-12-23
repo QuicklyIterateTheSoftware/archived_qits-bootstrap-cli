@@ -2296,6 +2296,23 @@ class PipelinePhasesTest {
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
     }
 
+    /** The swarm driver's row names the service, and docker lists its task (qits-4839). */
+    @Test
+    void aServiceAlreadyLiveAtItsReleaseIsNotDeployedAgain() throws Exception {
+        for (String task : List.of("prod-qits-system-go.1.abc|Up 3 hours (healthy)",
+                "prod-qits-system-go-other.1.abc|Up 3 hours (healthy)")) {
+            CannedHttp http = new CannedHttp().answer(DEPLOYMENTS, 200, deployments(deploymentRow(
+                    "d-0", "qits-system-go", RELEASE, "ACTIVE", "prod-qits-system-go")).body())
+                    .answer(DOOR, 202, "");
+            Boot boot = deployBoot(deployDocker(List.of(task)), http, Map.of());
+
+            new PipelinePhases(boot).seedDeploy("system").action().run(new Recorder());
+
+            // Another service's task whose name only starts the same is no proof.
+            assertThat(http.calls.contains(DOOR)).as(task).isEqualTo(task.contains("-other"));
+        }
+    }
+
     /** A door that refuses stops the boot: nothing after step two can run on half a platform. */
     @Test
     void aDoorThatRefusesStopsTheBoot() throws Exception {
