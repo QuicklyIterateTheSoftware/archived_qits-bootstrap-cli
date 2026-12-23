@@ -2976,6 +2976,18 @@ public class SeedPhases {
      */
     static WorkspaceImages workspaceImages(Map<String, String> consumerPins,
                                            String projectsDockerfile, ReleaseFiles files) {
+        return workspaceImages(consumerPins, projectsDockerfile, java.util.Set.of(), files);
+    }
+
+    /**
+     * The same, and every one of these images the train pins ({@link #trainImagePins}, qits-4828).
+     * The repositories of the bases pin newer versions on main than the releases the consumers lead
+     * to, and it is main that the train builds.
+     */
+    static WorkspaceImages workspaceImages(Map<String, String> consumerPins,
+                                           String projectsDockerfile,
+                                           java.util.Set<PipelinePhases.StoreImage> train,
+                                           ReleaseFiles files) {
         java.util.LinkedHashMap<String, String> workspaces = new java.util.LinkedHashMap<>();
         for (String consumer : WORKSPACE_IMAGE_CONSUMERS) {
             // A consumer that pins no workspace image starts none, and is owed none.
@@ -2991,10 +3003,14 @@ public class SeedPhases {
             workspaces.computeIfAbsent(projectsWorkspace, v -> baseOf(files,
                     PlatformModel.WORKSPACE_DAEMON, v, WORKSPACE_DOCKERFILE, "WORKSPACE_BASE"));
         }
+        versions(train, WORKSPACE_IMAGE).forEach(version -> workspaces.computeIfAbsent(version,
+                v -> baseOf(files, PlatformModel.WORKSPACE_DAEMON, v, WORKSPACE_DOCKERFILE,
+                        "WORKSPACE_BASE")));
         java.util.LinkedHashMap<String, String> bases = new java.util.LinkedHashMap<>();
         java.util.LinkedHashSet<String> cli = new java.util.LinkedHashSet<>();
         java.util.LinkedHashSet<String> cliImages = new java.util.LinkedHashSet<>();
-        workspaces.values().forEach(base -> {
+        Stream.concat(workspaces.values().stream(),
+                versions(train, WORKSPACE_BASE_IMAGE).stream()).forEach(base -> {
             if (bases.containsKey(base)) {
                 return;
             }
@@ -3007,8 +3023,11 @@ public class SeedPhases {
                 cliImages.add(pin.version());
             }
         });
+        cli.addAll(versions(train, CLI_IMAGE));
+        cliImages.addAll(versions(train, CLI_IMAGE));
         return new WorkspaceImages(List.copyOf(cli), List.copyOf(cliImages),
-                bases.values().stream().distinct().toList(), Map.copyOf(bases),
+                Stream.concat(bases.values().stream(), versions(train, BROWSER_BASE_IMAGE).stream())
+                        .distinct().toList(), Map.copyOf(bases),
                 Map.copyOf(workspaces));
     }
 
@@ -3054,7 +3073,7 @@ public class SeedPhases {
                 .resolve(GO_WORKSPACE_IMAGE_FILE);
         String projectsPinFile = Files.isRegularFile(projectsPin)
                 ? Files.readString(projectsPin, StandardCharsets.UTF_8) : null;
-        return workspaceImages(pins, projectsPinFile,
+        return workspaceImages(pins, projectsPinFile, trainImagePins().keySet(),
                 (repository, version, path) -> boot.git.fileAt(boot.state.repoDir(repository),
                         version, path));
     }
@@ -3078,7 +3097,7 @@ public class SeedPhases {
     /**
      * <b>Every image the workspace-side phases build, as the store is asked for it</b> — the
      * CLI's images, the browser bases, the workspace bases and the workspace images, each at its
-     * version.
+     * version, and the older qits-release images of {@link #pinnedReleaseImages}.
      * {@code images-publish} pushes them beside the step images: a release build in phase 4 starts
      * {@code FROM} the bases through the registry, and a target pulls the started images from it.
      */
@@ -3091,7 +3110,143 @@ public class SeedPhases {
                 .forEach(v -> images.add(new PipelinePhases.StoreImage(WORKSPACE_BASE_IMAGE, v)));
         closure.workspaces().keySet().stream().sorted()
                 .forEach(v -> images.add(new PipelinePhases.StoreImage(WORKSPACE_IMAGE, v)));
+        pinnedReleases().forEach(v -> images.add(new PipelinePhases.StoreImage(RELEASE_IMAGE, v)));
         return images;
+    }
+
+    // --- the images the train's Dockerfiles pin (qits-4828) --------------------------------------
+
+    /** qits-release's image as the store names it. release-tools.Dockerfile copies out of it. */
+    static final String RELEASE_IMAGE =
+            "qits/" + PlatformModel.application(PlatformModel.RELEASE);
+
+    /**
+     * The images this boot builds at any release a Dockerfile pins, each with the repository whose
+     * tag it is built from.
+     */
+    static final Map<String, String> PINNED_IMAGES = Map.of(
+            RELEASE_IMAGE, PlatformModel.RELEASE,
+            CLI_IMAGE, "platform-access-monorepo",
+            BROWSER_BASE_IMAGE, "oci",
+            WORKSPACE_BASE_IMAGE, "oci-workspace",
+            WORKSPACE_IMAGE, PlatformModel.WORKSPACE_DAEMON);
+
+    /** Not this program's to provide yet: the mirror of a target's node (qits-4827). */
+    static final String MIRROR_NODE_IMAGE = "qits/qits-mirror-node";
+
+    private static final String IMAGE_PIN =
+            "(^|[=/[:space:]\"'])(qits/[a-z0-9._/-]+):([0-9]{4}[.][0-9]{3,4}[.][0-9]+)";
+
+    /**
+     * <b>Every platform image a repository of the train pins at a release, with the files that pin
+     * it</b>, read from {@code main}, which is what the train builds. Its build pulls the image from
+     * the new store, where only this boot and earlier releases of the train put one. Not the
+     * estate's pins: those hold the Dockerfiles in the root and in {@code docker/} alone, and not
+     * {@code release-tools.Dockerfile}.
+     */
+    Map<PipelinePhases.StoreImage, List<String>> trainImagePins() {
+        java.util.regex.Pattern pin = java.util.regex.Pattern.compile(
+                IMAGE_PIN.replace("[:space:]", "\\s"));
+        Map<PipelinePhases.StoreImage, List<String>> pins = new LinkedHashMap<>();
+        Stream.concat(boot.estate().order().replays().stream(), boot.estate().deploys().stream())
+                .forEach(name -> {
+            for (String line : boot.git.imageLinesAt(boot.state.repoDir(name), "main", IMAGE_PIN)) {
+                int colon = line.indexOf(':');
+                String text = line.substring(colon + 1);
+                java.util.regex.Matcher image = pin.matcher(text);
+                while (!text.stripLeading().startsWith("#") && image.find()) {
+                    pins.computeIfAbsent(new PipelinePhases.StoreImage(image.group(2),
+                                    image.group(3)), i -> new ArrayList<>())
+                            .add(PlatformModel.repo(name) + "/" + line.substring(0, colon));
+                }
+            }
+        });
+        return pins;
+    }
+
+    private static List<String> versions(java.util.Set<PipelinePhases.StoreImage> images,
+                                         String repository) {
+        return images.stream().filter(image -> image.repository().equals(repository))
+                .map(PipelinePhases.StoreImage::tag).toList();
+    }
+
+    /**
+     * <b>Each of {@link #trainImagePins} that this boot does not put into the store, with the files
+     * that pin it.</b> A version an earlier release of the train replaces counts too:
+     * qits-maintenance asks for that bump only once the request is open, and its first build may
+     * pull the old one.
+     */
+    List<String> unprovidedImages() throws IOException {
+        List<String> missing = new ArrayList<>();
+        for (Map.Entry<PipelinePhases.StoreImage, List<String>> pin : trainImagePins().entrySet()) {
+            PipelinePhases.StoreImage image = pin.getKey();
+            if (!MIRROR_NODE_IMAGE.equals(image.repository()) && !provided(image)) {
+                missing.add(image.repository() + ":" + image.tag() + " (pinned by "
+                        + String.join(", ", pin.getValue()) + ")");
+            }
+        }
+        return missing;
+    }
+
+    private boolean provided(PipelinePhases.StoreImage image) throws IOException {
+        SystemRunner runner = systemRunner(boot);
+        String repository = image.equals(new PipelinePhases.StoreImage(runner.image(),
+                runner.version())) ? runner.repository() : PINNED_IMAGES.get(image.repository());
+        if (repository != null) {
+            return !boot.git.commitOf(boot.state.repoDir(repository), "refs/tags/" + image.tag())
+                    .isBlank();
+        }
+        // seed-images-publish pushes these, each at its newest release alone.
+        return PlatformModel.SEED_DEPLOYED.stream().anyMatch(name -> image.equals(
+                PipelinePhases.seedStoreImage(name, PlatformModel.newestRelease(
+                        boot.git.tagsNewestFirst(boot.state.repoDir(name), "main")))));
+    }
+
+    /** The releases of qits-release the train pins, less the newest: seed-images-publish has it. */
+    List<String> pinnedReleases() {
+        String newest = PlatformModel.newestRelease(boot.git.tagsNewestFirst(
+                boot.state.repoDir(PlatformModel.RELEASE), "main"));
+        return versions(trainImagePins().keySet(), RELEASE_IMAGE).stream()
+                .filter(version -> !version.equals(newest)).toList();
+    }
+
+    /**
+     * <b>qits-release's image at each older release the train pins</b> (qits-4828), built from that
+     * release's tag: the seed image is the newest release, and under the older number it would be a
+     * tag that is not what it says and that nobody can replace. {@code images-publish} pushes it.
+     */
+    public Phase pinnedReleaseImages() {
+        return new Phase("seed-image-release-pinned",
+                "build qits-release at the older releases the train's Dockerfiles pin", ctx -> {
+            List<String> versions = pinnedReleases();
+            List<String> built = new ArrayList<>();
+            for (String version : versions) {
+                String image = image(RELEASE_IMAGE, version);
+                if (boot.docker.imageExists(image)) {
+                    ctx.log("  " + image + ": held");
+                } else {
+                    Path tree = exportTree(ctx, PlatformModel.RELEASE, version);
+                    try {
+                        goSources(ctx, goSeedModules(tree));
+                        ctx.status("Go build of " + image);
+                        Boot.must(boot.docker.buildFromStdin(image,
+                                        seedImageDockerfile(PlatformModel.RELEASE, tree), tree,
+                                        List.of(), Map.of(SeedDockerfile.SEED_M2_CONTEXT,
+                                                SEED_REPO_VOLUME), ctx::log),
+                                "the build of " + image + " failed");
+                    } finally {
+                        removeTree(PlatformModel.RELEASE, tree);
+                    }
+                    built.add(version);
+                }
+                tag(ctx, image, List.of(publicName(RELEASE_IMAGE, version)));
+            }
+            if (built.isEmpty()) {
+                ctx.skip(versions.isEmpty() ? "the train pins no older qits-release"
+                        : "held: " + String.join(", ", versions));
+            }
+            ctx.note(String.join(", ", built));
+        });
     }
 
     /**

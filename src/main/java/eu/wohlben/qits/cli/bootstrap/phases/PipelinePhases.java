@@ -818,8 +818,12 @@ public class PipelinePhases {
                 "push the step, runner and workspace images into the registry", ctx -> {
             requireRegistryCertificate(boot);
             String registryHost = boot.registryHost();
+            SeedPhases seed = new SeedPhases(boot);
             List<StoreImage> images = storeImages(SeedPhases.systemRunner(boot),
-                    new SeedPhases(boot).workspaceStoreImages());
+                    seed.workspaceStoreImages());
+            // The platform works without it, so a warning: the release that pulls it fails.
+            seed.unprovidedImages().forEach(image -> ctx.warn(image + " is an image this boot does "
+                    + "not put into the store"));
             List<StoreImage> missing = new ArrayList<>();
             for (StoreImage image : images) {
                 boolean held = boot.artifacts.imagePublished(image.repository(), image.tag());

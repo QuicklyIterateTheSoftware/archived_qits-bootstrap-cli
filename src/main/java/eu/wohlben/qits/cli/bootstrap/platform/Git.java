@@ -303,6 +303,32 @@ public class Git {
                 .timeout(Duration.ofMinutes(10)), out);
     }
 
+    /** The files that name the images of a build or a release step, at any depth, less test inputs. */
+    private static final List<String> IMAGE_FILES = List.of(":(glob)**/Dockerfile",
+            ":(glob)**/*.Dockerfile", ":(glob)**/Dockerfile.*", ":(glob)**/*compose*.y*ml",
+            ":(glob).config/qits/**", ":(exclude,glob)**/testdata/**",
+            ":(exclude,glob)**/src/test/**");
+
+    /**
+     * Every line of one ref's Dockerfiles, compose files and {@code .config/qits} that matches, as
+     * {@code <path>:<line>}.
+     *
+     * @throws IllegalStateException when git cannot read the ref
+     */
+    public List<String> imageLinesAt(Path repo, String ref, String extendedRegex) {
+        List<String> command = new ArrayList<>(List.of("git", "-C", repo.toString(), "grep", "-I",
+                "--no-color", "--no-line-number", "-E", "-e", extendedRegex, ref, "--"));
+        command.addAll(IMAGE_FILES);
+        ProcessResult result = runner.run(Cmd.of(command.toArray(String[]::new)), null);
+        // 1 without a word is "no line matches".
+        if (result.truncated() || !result.ok()
+                && !(result.exitCode() == 1 && result.captured().isEmpty())) {
+            throw new IllegalStateException("cannot read the image pins of " + repo.getFileName()
+                    + " " + ref + ": " + result.tailText(3));
+        }
+        return result.captured().stream().map(line -> line.substring(ref.length() + 1)).toList();
+    }
+
     /** The same as a zip, which the JDK reads. */
     public ProcessResult archiveZip(Path repo, String ref, String directory, Path into,
                                     Consumer<String> out) {

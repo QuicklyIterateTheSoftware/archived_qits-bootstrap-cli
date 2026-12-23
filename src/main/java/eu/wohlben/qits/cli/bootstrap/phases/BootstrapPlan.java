@@ -152,6 +152,8 @@ public final class BootstrapPlan {
             // seed-deployed only: the deployer creates their databases and idp clients.
             phases.add(seed.seedImage(PlatformModel.MAINTENANCE));
             phases.add(seed.seedImage(PlatformModel.RELEASE));
+            // And at the older releases a Dockerfile of the train starts from (qits-4828).
+            phases.add(seed.pinnedReleaseImages());
             for (String image : SeedPhases.STEP_IMAGES) {
                 phases.add(seed.stepImage(image));
             }
