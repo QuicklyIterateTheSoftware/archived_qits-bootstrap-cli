@@ -341,7 +341,7 @@ class NpmSeedTest {
     void theVolumeIsAskedForEveryTarballInOneContainer() {
         assertThat(NpmSeed.probeCommand(List.of(UI.file(), CI_GM.file()))).containsExactly(
                 "docker", "run", "--rm", "-v", "qits-npm-seed:/qits-npm:ro",
-                "--entrypoint", "sh", "node:24-bookworm-slim", "-c",
+                "--entrypoint", "sh", "node:24.24.0-bookworm-slim", "-c",
                 "[ -f '/qits-npm/qits-ui-components-2026.1021.185351.tgz' ] && echo"
                         + " 'qits-ui-components-2026.1021.185351.tgz'\n"
                         + "[ -f '/qits-npm/qits-ci-golden-masters-2026.1026.163551.tgz' ] && echo"

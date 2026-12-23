@@ -1346,7 +1346,7 @@ class SeedPhasesTest {
                 .contains("find eu/wohlben/qits -type f -name '*.pom' | sort >> /tmp/files");
         // Every request presents the header file: the HEAD and each PUT.
         assertThat(script).contains("-I -H @/tmp/auth \"$base/$f\"")
-                .contains("-T \"$1\" -H @/tmp/auth \"$base/$1\"");
+                .contains("-T \"$1\" -H @/tmp/auth \"$base/${1%%/-/*}\"");
         // Held is left alone, absent is uploaded, anything else stops the phase.
         assertThat(script).contains("200) held=$((held + 1)); continue ;;")
                 .contains("404) ;;")

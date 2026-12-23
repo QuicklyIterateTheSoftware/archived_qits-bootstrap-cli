@@ -475,7 +475,7 @@ public final class PinnedVersions {
     }
 
     /** {@code path} by submodule name, out of a {@code .gitmodules}. */
-    static Map<String, String> submodulesIn(String gitmodules) {
+    public static Map<String, String> submodulesIn(String gitmodules) {
         Map<String, String> paths = new LinkedHashMap<>();
         String name = null;
         for (String line : gitmodules.split("\n")) {

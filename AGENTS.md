@@ -636,7 +636,11 @@ forced. Add to that list rather than deviating quietly.
   phase then uploads the platform's Go modules (qits-4819, `goStoreSeed`): a release reads them from
   the store alone, and several services pin each other's golden masters, so no release order fills
   it. `GoModuleZip` packs a module as `internal/publish` of qits-release-service does, and only one
-  that hashes to the consumers' `go.sum` is sent: change the two together. Then the
+  that hashes to the consumers' `go.sum` is sent: change the two together. Last come the `@qits` npm
+  versions the train's `package-lock.json` files pin (qits-4824, `npmStoreSeed`), out of
+  `qits-npm-seed`: only a tarball with the integrity of every lock is sent, and under the dist-tag
+  `bootstrap`, because the store never moves `latest` back. `NpmSeed.NODE_IMAGE` is an exact version
+  because Node and npm decide those bytes. Then the
   image pushes, through docker's token dance with the pair, and the daemon binary on its PUT.
   **`Boot.publishAuthorization` never answers null**: no idp, no recorded bootstrap secret, or a
   refused commission fails the phase; with the machine gate OFF the credential is still
