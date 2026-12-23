@@ -126,6 +126,61 @@ class GitTest {
         assertThat(repo.resolve("BOOTSTRAP.md")).doesNotExist();
     }
 
+    /**
+     * <b>A clone that was killed is no checkout</b> (qits-4838): it stands beside its place, and the
+     * next try begins without it.
+     */
+    @Test
+    void aKilledCloneIsNotTakenForACheckout(@TempDir Path temp) throws Exception {
+        Path target = temp.resolve("qits-dns-service");
+        boolean[] killed = {true};
+        Git git = new Git(new eu.wohlben.qits.cli.bootstrap.proc.ScriptedRunner(command -> {
+            try {
+                // What git leaves behind when it is killed, and what it makes when it is not.
+                Path into = Path.of(command.getLast());
+                assertThat(into).doesNotExist();
+                Files.createDirectories(into.resolve(".git/objects"));
+                Files.writeString(into.resolve(killed[0] ? "half" : "whole"), "");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            return new eu.wohlben.qits.cli.bootstrap.proc.ProcessResult(killed[0] ? -1 : 0,
+                    List.of(), List.of(), killed[0], false);
+        }));
+
+        assertThat(git.clone("https://git.example.test/x.git", target, null).ok()).isFalse();
+        assertThat(git.isCheckout(target)).isFalse();
+
+        killed[0] = false;
+        assertThat(git.clone("https://git.example.test/x.git", target, null).ok()).isTrue();
+        assertThat(git.isCheckout(target)).isTrue();
+        assertThat(target.resolve("whole")).exists();
+        assertThat(target.resolve("half")).doesNotExist();
+        assertThat(temp).isDirectoryNotContaining(p -> p.toString().endsWith(".cloning"));
+    }
+
+    /** Real git, into an empty directory: git's own words for a missing repository are a refusal. */
+    @Test
+    void aCloneIsMovedIntoPlaceAndAMissingRepositoryIsRefused(@TempDir Path temp) throws Exception {
+        Path origin = temp.resolve("origin");
+        git(temp, "init", "-q", "-b", "main", origin.toString());
+        Files.writeString(origin.resolve("a"), "a");
+        git(origin, "add", ".");
+        git(origin, "commit", "-qm", "a");
+        Path target = Files.createDirectory(temp.resolve("target"));
+        Git git = new Git(new eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner(
+                new eu.wohlben.qits.cli.bootstrap.proc.RunLog(temp.resolve("run.log"))));
+
+        assertThat(git.clone(origin.toString(), target, null).ok()).isTrue();
+        assertThat(target.resolve("a")).hasContent("a");
+        assertThat(run(List.of("git", "-C", target.toString(), "status", "--porcelain")).out)
+                .isEmpty();
+
+        var missing = git.clone(temp.resolve("none").toString(), temp.resolve("t2"), null);
+        assertThat(missing.ok()).isFalse();
+        assertThat(Git.refused(missing)).isTrue();
+    }
+
     private record Result(int exitCode, String out) {}
 
     /**

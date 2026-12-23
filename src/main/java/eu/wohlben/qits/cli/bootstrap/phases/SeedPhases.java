@@ -457,10 +457,10 @@ public class SeedPhases {
             // directory or an empty one — and `git clone` takes both.
             String from = boot.config.orgUrl() + "/" + WrapperDir.REPO + ".git";
             ctx.status("cloning " + WrapperDir.REPO + " from " + from);
-            Boot.must(boot.git.clone(from, wrapper, ctx::log),
-                    "clone of " + WrapperDir.REPO + " from " + from + " failed — a cold start has "
+            boot.fetch(ctx, "clone of " + WrapperDir.REPO, from, "a cold start has "
                             + "nowhere else to get the wrapper from. Clone it by hand and rerun, or "
-                            + "point QITS_WRAPPER_DIR (--wrapper-dir) at a checkout");
+                            + "point QITS_WRAPPER_DIR (--wrapper-dir) at a checkout",
+                    () -> boot.git.clone(from, wrapper, ctx::log));
             ctx.log(String.format("  %-26s %s  (%s)", WrapperDir.REPO, boot.git.shortHead(wrapper),
                     from));
             ctx.log("  submodules left uninitialised: the sources phase clones each repository "
@@ -568,13 +568,14 @@ public class SeedPhases {
                                         + target + " and rerun");
                     }
                     ctx.status("refreshing " + repo);
-                    Boot.must(boot.git.pullFastForward(target, ctx::log),
-                            "refresh of " + repo + " failed — " + target + " cannot fast-forward "
+                    boot.fetch(ctx, "refresh of " + repo, from, target + " cannot fast-forward "
                                     + "to " + from + ", so this run would build a commit that is "
-                                    + "no longer anywhere. Delete that directory and rerun");
+                                    + "no longer anywhere. Delete that directory and rerun",
+                            () -> boot.git.pullFastForward(target, ctx::log));
                 } else {
                     ctx.status("cloning " + repo + " from " + from);
-                    Boot.must(boot.git.clone(from, target, ctx::log), "clone of " + repo + " failed");
+                    boot.fetch(ctx, "clone of " + repo, from, target + " cannot be written",
+                            () -> boot.git.clone(from, target, ctx::log));
                 }
                 ctx.log(String.format("  %-26s %s  (%s)", repo, boot.git.shortHead(target), from));
             }

@@ -4,14 +4,18 @@ import eu.wohlben.qits.cli.bootstrap.proc.Cmd;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /** The host's git. Same binary the user runs, same checkouts, same credentials. */
 public class Git {
@@ -26,9 +30,65 @@ public class Git {
         return Files.exists(dir.resolve(".git"));
     }
 
+    /**
+     * <b>Cloned beside {@code to} and moved there once git is done</b> (qits-4838): git removes a
+     * failed clone itself, but one that was killed leaves its {@code .git}, and {@link #isCheckout}
+     * takes that for a checkout. No terminal prompt: a repository that wants a login is a refusal,
+     * and never a question nobody sees.
+     */
     public ProcessResult clone(String from, Path to, Consumer<String> out) {
-        return runner.run(Cmd.of("git", "clone", "--branch", "main", "--single-branch", from,
-                to.toString()).timeout(Duration.ofMinutes(30)), out);
+        Path into = to.resolveSibling(to.getFileName() + ".cloning");
+        try {
+            deleteTree(into);
+            try {
+                Files.deleteIfExists(to);
+            } catch (IOException e) {
+                // A mount point, or a directory that is not empty — which git then refuses.
+                into = to;
+            }
+            ProcessResult result = runner.run(Cmd.of("git", "clone", "--branch", "main",
+                    "--single-branch", from, into.toString()).env("GIT_TERMINAL_PROMPT", "0")
+                    .timeout(Duration.ofMinutes(30)), out);
+            if (result.ok() && !into.equals(to)) {
+                Files.move(into, to);
+            }
+            return result;
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot put the clone of " + from + " at " + to, e);
+        }
+    }
+
+    /** What git says when trying again changes nothing: no such repository or branch, no access. */
+    private static final Pattern REFUSED = Pattern.compile("not found|does not exist"
+            + "|does not appear to be a git repository|could not read Username"
+            + "|could not read Password|Authentication failed|Permission denied|access denied"
+            + "|Host key verification failed|returned error: 40[134]", Pattern.CASE_INSENSITIVE);
+
+    /** The same for what is wrong on this side: no room, or a history that moved. */
+    private static final Pattern LOCAL = Pattern.compile("No space left|already exists|fast-forward"
+            + "|would be overwritten|not a git repository|unmerged", Pattern.CASE_INSENSITIVE);
+
+    /** Whether the remote refused a clone or a pull, rather than the network losing it. */
+    public static boolean refused(ProcessResult result) {
+        return REFUSED.matcher(result.tailText(20)).find();
+    }
+
+    /** Whether a failed clone or pull may work on the next try. */
+    public static boolean worthRetrying(ProcessResult result) {
+        return !refused(result) && !LOCAL.matcher(result.tailText(20)).find();
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        List<Path> files;
+        try (var walk = Files.walk(root)) {
+            files = walk.sorted(Comparator.reverseOrder()).toList();
+        }
+        for (Path file : files) {
+            Files.delete(file);
+        }
     }
 
     /**

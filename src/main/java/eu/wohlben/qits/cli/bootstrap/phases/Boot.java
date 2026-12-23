@@ -442,6 +442,47 @@ public class Boot {
         }
     }
 
+    /** How often a clone or a refresh is tried, and the pause between two tries. */
+    static final int FETCH_TRIES = 4;
+    static final Duration FETCH_PAUSE = Duration.ofSeconds(15);
+
+    /**
+     * <b>A clone or a refresh, tried again when the network lost it</b> (qits-4838): the sources
+     * are about fifty of them, and one reset connection stopped the run. A repository that is not
+     * there, or that asks for a login, is refused on the first try and named.
+     */
+    public void fetch(PhaseContext ctx, String what, String from, String hint,
+                      Supplier<ProcessResult> attempt) throws Exception {
+        fetchRetrying(ctx, what, from, hint, attempt, System::currentTimeMillis, Thread::sleep);
+    }
+
+    static void fetchRetrying(PhaseContext ctx, String what, String from, String hint,
+                              Supplier<ProcessResult> attempt, Waiter.Clock clock,
+                              Waiter.Sleeper sleeper) throws Exception {
+        int[] tries = {0};
+        // The tries are what ends this, not the time: one try may be a long download.
+        Waiter.await(ctx, "the " + what, Duration.ofHours(3), FETCH_PAUSE, () -> {
+            ProcessResult result = attempt.get();
+            if (result.ok()) {
+                return Waiter.Poll.done(result, "done");
+            }
+            if (Git.refused(result)) {
+                must(result, what + " failed: " + from + " does not exist, has no main branch, or "
+                        + "may not be read without a login. It may be private");
+            }
+            if (!Git.worthRetrying(result)) {
+                must(result, what + " failed — " + hint);
+            }
+            if (++tries[0] == FETCH_TRIES) {
+                must(result, what + " from " + from + " failed " + FETCH_TRIES + " times. Rerun to "
+                        + "go on: what is cloned already is kept");
+            }
+            String seen = "try " + tries[0] + " of " + FETCH_TRIES + " failed: " + lastWords(result);
+            ctx.log("  " + what + ", " + seen);
+            return Waiter.Poll.pending(seen);
+        }, clock, sleeper);
+    }
+
     /** The last thing a failed command said. Already masked: the runner masks every line it reads. */
     static String lastWords(ProcessResult result) {
         List<String> tail = result.tail();

@@ -293,6 +293,11 @@ submodules are deliberately left uninitialised; the `sources` phase clones every
 repository from the org anyway, so initialising them would clone the platform twice. A wrapper
 that IS there is skipped, never refreshed: the sha it stands on is the operator's decision.
 
+A clone or a refresh that the network loses is tried four times, 15 seconds apart. A repository that
+is not there or asks for a login is not: the run stops, names it, and says that it may be private. A
+clone is made beside its place and moved there when it is whole, so half of one is never taken for a
+checkout.
+
 What it needs to run: a reachable docker daemon, roughly 4 GB of RAM free per native build it
 starts (each bootstrap build is capped to 2 CPUs and 4 GB; at most two may run), and reach to quay.io, registry.access.redhat.com, docker.io, Maven Central and npm — no
 phase before the idp resolves through the platform's mirror, which is not running yet. **Nothing else**: git, the compose plugin (unwrap still
