@@ -164,18 +164,14 @@ class PinnedVersionsTest {
     /**
      * <b>The over-approximation the module filter removes.</b> A root pom pins a qits-blobstore
      * version whose tag lives in a repository that has been retired, and the seed builds one
-     * module of that tag — qits-system-runner-daemon's {@code system-runner-protocol}, here depending on
-     * qits-eventstream and
-     * nothing else. Reading the root pins alone would chase a version no checkout has and warn
-     * about it on every boot.
+     * module of that tag — qits-platform-access-monorepo's {@code platform-access-cli-binary}, here
+     * depending on qits-eventstream and nothing else. Reading the root pins alone would chase a
+     * version no checkout has and warn about it on every boot.
      */
     @Test
     void onlyThePinsTheBuiltModulesUseCountForARepositoryPublishedByModule() {
-        pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
-        pom("eventstream", "2026.817.202549", library("2026.817.202549"));
-        pom("system-runner-daemon", PinnedVersions.HEAD, library("2026.905.1"));
-        pom("system-runner-daemon", "2026.820.65553", """
-                <project><artifactId>qits-system-runner</artifactId><version>2026.820.65553</version>
+        String root = """
+                <project><artifactId>qits-platform-access</artifactId><version>2026.820.65553</version>
                 <properties>
                   <qits.blobstore.version>2026.814.71936</qits.blobstore.version>
                   <qits.eventstream.version>2026.817.202549</qits.eventstream.version>
@@ -188,22 +184,16 @@ class PinnedVersionsTest {
                     <artifactId>qits-eventstream</artifactId>
                     <version>${qits.eventstream.version}</version></dependency>
                 </dependencies></dependencyManagement></project>
-                """);
-        module("system-runner-daemon", "2026.820.65553", "system-runner-protocol", """
-                <project><artifactId>qits-system-runner-protocol</artifactId><dependencies>
+                """;
+        module("platform-access-monorepo", "2026.820.65553", "platform-access-cli-binary", """
+                <project><artifactId>qits-platform-access-cli-binary</artifactId><dependencies>
                   <dependency><groupId>${project.groupId}</groupId>
                     <artifactId>qits-eventstream</artifactId></dependency>
                 </dependencies></project>
                 """);
-        pom("ci", PinnedVersions.HEAD, library("1.0.0", "system-runner-protocol", "2026.820.65553"));
 
-        PinnedVersions pins = PinnedVersions.read(List.of("ci"), source, ESTATE_PRODUCERS);
-
-        assertThat(pins.extraVersions("system-runner-daemon")).containsExactly("2026.820.65553");
-        assertThat(pins.extraVersions("eventstream")).containsExactly("2026.817.202549");
-        // The blob store version that tag names is in no repository any more, and the module the
-        // seed builds does not depend on it. Nothing chases it and nothing warns.
-        assertThat(pins.warnings()).isEmpty();
+        assertThat(PinnedVersions.pinsUsed("platform-access-monorepo", "2026.820.65553", root,
+                source)).containsExactly(entry("eventstream", "2026.817.202549"));
     }
 
     /** Every property some pom in the estate spells resolves to a repository this boot clones. */
@@ -212,14 +202,15 @@ class PinnedVersionsTest {
         assertThat(PinnedVersions.PRODUCERS.values())
                 .allSatisfy(producer -> assertThat(EstateFixture.estate().sourceRepos())
                         .contains(producer));
-        // The six jars of one reactor, and the daemon repository that publishes a library module.
+        // The six jars of one reactor.
         // qits-githost-events is gone (qits-3182): no consumer pins it. The container
         // orchestrator's client pair left with the service (qits-4264); its driver stays.
         assertThat(PinnedVersions.PRODUCERS).containsEntry("db-core", "integrations-quarkus")
                 .containsEntry("auth-core", "integrations-quarkus")
-                .containsEntry("system-runner-protocol", "system-runner-daemon")
                 .containsEntry("containers-driver", "containers-driver")
                 .doesNotContainKey("githost-events")
+                .doesNotContainKey("runner")
+                .doesNotContainKey("system-runner-protocol")
                 .doesNotContainKey("containers-client")
                 .doesNotContainKey("containers-core")
                 .doesNotContainKey("blobstore")

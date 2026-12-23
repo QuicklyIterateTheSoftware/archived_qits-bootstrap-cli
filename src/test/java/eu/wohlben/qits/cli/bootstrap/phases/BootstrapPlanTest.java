@@ -135,23 +135,6 @@ class BootstrapPlanTest {
     }
 
     /**
-     * <b>The golden masters and the runner library land before every build that resolves them</b>
-     * (qits-1547): after maven-seed, whose containers-driver the runner build reads, and long before
-     * the runner's native build.
-     * Neither runs on a warm rerun, which builds nothing.
-     */
-    @Test
-    void theRunnerLibraryIsSeededBeforeQitsSystemAndItsRunnerAreBuilt() {
-        List<String> ids = ids(plan(Map.of()));
-
-        assertThat(ids).containsSubsequence("seed-golden-masters", "maven-seed",
-                "seed-qits-runner", "seed-image-system",
-                "musl-builder", "system-runner-image");
-        assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
-                .doesNotContain("seed-golden-masters", "seed-qits-runner");
-    }
-
-    /**
      * <b>The contract jars are in the file repository before ANYTHING is built</b> (qits-889):
      * the seed images pin pacts and qits-idp's golden masters, and maven-seed
      * builds two contracts kits that compile against golden masters. Neither phase needs a server,
@@ -309,21 +292,20 @@ class BootstrapPlanTest {
     }
 
     /**
-     * The target's runner image is built straight after the musl builder image — it is compiled
-     * in it — and before the seed stack, so it exists by the time it is started. The ci-slot image
-     * every run executes in is a step image built before both. No qits-ci-daemon is built
-     * (qits-4058).
+     * The target's runner image is built before the seed stack, so it exists by the time it is
+     * started. The ci-slot image every run executes in is a step image built before both. No
+     * qits-ci-daemon is built (qits-4058), and nothing the Java runner needed (qits-4858).
      */
     @Test
-    void theRunnerImageIsBuiltOnTheDaemonsToolchainBeforeTheStack() {
+    void theRunnerImageIsBuiltBeforeTheStack() {
         List<String> ids = ids(plan(Map.of()));
 
-        assertThat(ids.get(ids.indexOf("musl-builder") + 1)).isEqualTo("system-runner-image");
-        assertThat(ids).containsSubsequence("step-image-ci-slot", "seed-toolchain", "musl-builder",
-                "system-runner-image", "seed-stack");
-        assertThat(ids).doesNotContain("runner-image", "ci-daemon");
+        assertThat(ids).containsSubsequence("step-image-ci-slot", "system-runner-image",
+                "seed-stack");
+        assertThat(ids).doesNotContain("runner-image", "ci-daemon", "seed-qits-runner",
+                "musl-builder");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
-                .doesNotContain("system-runner-image", "step-image-ci-slot", "musl-builder");
+                .doesNotContain("system-runner-image", "step-image-ci-slot");
     }
 
     /**
@@ -518,11 +500,11 @@ class BootstrapPlanTest {
         // after it — in the order the libraries' consumers force, not one a store would.
         assertThat(ids).containsSubsequence("maven-seed",
                 "seed-image-artifacts-goservice", "seed-image-githost-goservice", "seed-image-oci-postgresql",
-                "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
+                "seed-image-events-goservice", "seed-postgres",
                 "seed-image-deployments-goservice", "seed-image-idp",
                 "seed-image-projects-goservice",
                 "seed-image-system", "seed-image-onboarding", "step-image-ci-base",
-                "step-image-ci-slot", "seed-toolchain", "musl-builder", "system-runner-image");
+                "step-image-ci-slot", "system-runner-image");
         // The system image consumes the jars maven-seed builds, and the store holds them by then,
         // from store-seed. No qits-ci image (qits-4058).
         assertThat(ids).containsSubsequence("maven-seed", "seed-image-system", "store-seed",
@@ -819,9 +801,9 @@ class BootstrapPlanTest {
         List<String> warm = ids(plan(Map.of("QITS_SKIP_BUILD", "1")));
 
         assertThat(warm).contains("seed-skipped")
-                .doesNotContain("musl-builder", "seed-image-edge",
+                .doesNotContain("seed-image-edge",
                         "seed-image-oci-postgresql", "seed-image-events",
-                        "seed-image-containers", "seed-qits-runner", "seed-toolchain",
+                        "seed-image-containers", "seed-toolchain",
                         "maven-seed");
         assertThat(warm.size()).isLessThan(cold.size());
         // The pipeline half is untouched: a warm rerun still pushes and still waits.
@@ -895,7 +877,7 @@ class BootstrapPlanTest {
     void theWorkspaceImagesAreBuiltProducersFirstBeforeTheIdp() {
         List<String> ids = ids(plan(Map.of()));
 
-        assertThat(ids).containsSubsequence("seed-toolchain", "musl-builder", "system-runner-image",
+        assertThat(ids).containsSubsequence("seed-toolchain",
                 "seed-qits-cli", "seed-node-browser-base", "seed-workspace-base", "seed-workspace",
                 "idp-bootstrap-client", "seed-idp", "store-seed",
                 "images-publish", "daemon-publish", "publish-credential-release");

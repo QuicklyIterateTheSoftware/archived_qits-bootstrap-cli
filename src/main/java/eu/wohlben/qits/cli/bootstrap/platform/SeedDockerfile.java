@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  * <b>The same reasoning reaches past the {@code FROM} lines, into the build itself.</b> A service
  * Dockerfile resolves the platform's own jars from {@code https://registry.qits.$QITS_DOMAIN} and
  * Maven Central through {@code https://mirror.qits.$QITS_DOMAIN}, derived inside its build
- * {@code RUN}; the musl builder {@code ADD}s its two tarballs from the same registry.
+ * {@code RUN}; a native build {@code ADD}s its two musl tarballs from the same registry.
  * During a bootstrap that is the LIVE platform, or nothing at all. {@link #localMaven} and
  * {@link #localToolchain} point both at the {@code qits-maven-seed} volume instead, handed to the
  * build as the named context {@link #SEED_M2_CONTEXT}, and Maven Central at its upstream. Both
@@ -345,7 +345,7 @@ public final class SeedDockerfile {
     }
 
     /**
-     * <b>The musl builder's two {@code ADD $<NAME>_URL <dest>}, as copies out of the local file
+     * <b>A native build's two {@code ADD $<NAME>_URL <dest>}, as copies out of the local file
      * repository.</b>
      * <p>
      * The tarballs are where {@code seed-toolchain} deployed them, at their Maven path under the
@@ -420,63 +420,7 @@ public final class SeedDockerfile {
         return dockerfile;
     }
 
-    // --- a file of several stages, of which a seed build takes some ------------------------------
-
     private static final Pattern STAGE_NAME = Pattern.compile("(?is)^FROM\\s+.*\\sAS\\s+(\\S+)\\s*$");
-
-    /** A stage or image another stage is built on or copies from: {@code FROM x}, {@code from=x}. */
-    private static final Pattern STAGE_READ =
-            Pattern.compile("(?i)(?:^FROM\\s+(?:--\\S+\\s+)*|\\bfrom=)([^\\s,]+)");
-
-    /**
-     * <b>The global {@code ARG}s and the named stages of a Dockerfile, and nothing else of it</b>, in
-     * the order they are named, so the last one is what a build of the result exports. For a
-     * repository whose one Dockerfile builds more than the seed needs: the other stages are never
-     * looked at, neither by the build nor by {@link #refuseServers}.
-     *
-     * @param origin what to name in a refusal — the Dockerfile's repository and path
-     * @throws IllegalStateException when a named stage is not there, or reads a stage that is not
-     *                               named: BuildKit would take that name for an image of Docker Hub
-     */
-    public static String stages(String dockerfile, String origin, List<String> names) {
-        StringBuilder global = new StringBuilder();
-        java.util.Map<String, StringBuilder> all = new java.util.LinkedHashMap<>();
-        StringBuilder current = global;
-        for (String instruction : instructions(dockerfile)) {
-            if (isInstruction(instruction, "FROM")) {
-                current = new StringBuilder();
-                Matcher name = STAGE_NAME.matcher(instruction.substring(keywordAt(instruction)));
-                if (name.matches()) {
-                    all.put(name.group(1).toLowerCase(java.util.Locale.ROOT), current);
-                }
-            }
-            current.append(instruction);
-        }
-        StringBuilder cut = new StringBuilder(global);
-        for (String name : names) {
-            StringBuilder stage = all.get(name);
-            if (stage == null) {
-                throw new IllegalStateException(origin + " has no `FROM … AS " + name + "` stage. "
-                        + "The seed builds from its stages " + String.join(", ", names)
-                        + " and cannot guess at others: the Dockerfile changed shape");
-            }
-            for (String instruction : instructions(stage.toString())) {
-                Matcher read = STAGE_READ.matcher(instruction.substring(
-                        Math.max(0, keywordAt(instruction))));
-                while (read.find()) {
-                    String other = read.group(1).toLowerCase(java.util.Locale.ROOT);
-                    if (all.containsKey(other) && !names.contains(other)) {
-                        throw new IllegalStateException(origin + "'s stage " + name + " reads the "
-                                + "stage " + other + ", which the seed does not take: it builds from "
-                                + String.join(", ", names) + ". The Dockerfile changed shape: name "
-                                + other + " where the seed names those");
-                    }
-                }
-            }
-            cut.append(stage);
-        }
-        return cut.toString();
-    }
 
     /** Stops on a Dockerfile without this stage, which a seed build exports by name. */
     public static String requireStage(String dockerfile, String origin, String name) {

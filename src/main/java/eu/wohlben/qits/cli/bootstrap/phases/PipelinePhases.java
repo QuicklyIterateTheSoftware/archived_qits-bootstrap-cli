@@ -880,23 +880,22 @@ public class PipelinePhases {
      * The step images, release-tools and the target's runner image, in the order they are asked
      * for and pushed.
      */
-    static List<StoreImage> storeImages(SeedPhases.SystemRunner runner) {
-        return storeImages(runner, List.of());
+    static List<StoreImage> storeImages(String runnerVersion) {
+        return storeImages(runnerVersion, List.of());
     }
 
     /**
      * The same, then the workspace-side images phase 1 built (qits-889) — the bases, the
      * workspace images, the projects daemons and the agents, at their pinned versions.
      */
-    static List<StoreImage> storeImages(SeedPhases.SystemRunner runner,
-                                        List<StoreImage> workspace) {
+    static List<StoreImage> storeImages(String runnerVersion, List<StoreImage> workspace) {
         List<StoreImage> images = new ArrayList<>();
         for (String name : SeedPhases.STEP_IMAGES) {
             images.add(new StoreImage("qits/build-images/" + name, "latest"));
         }
         // Every qits-release step runs in it (qits-4061).
         images.add(new StoreImage(SeedPhases.RELEASE_TOOLS_IMAGE, "latest"));
-        images.add(new StoreImage(runner.image(), runner.version()));
+        images.add(new StoreImage(SeedPhases.SYSTEM_RUNNER_IMAGE, runnerVersion));
         images.addAll(workspace);
         return images;
     }
@@ -949,7 +948,7 @@ public class PipelinePhases {
             requireRegistryCertificate(boot);
             String registryHost = boot.registryHost();
             SeedPhases seed = new SeedPhases(boot);
-            List<StoreImage> images = storeImages(SeedPhases.systemRunner(boot),
+            List<StoreImage> images = storeImages(SeedPhases.systemRunnerVersion(boot),
                     seed.workspaceStoreImages());
             // The platform works without it, so a warning: the release that pulls it fails.
             seed.unprovidedImages().forEach(image -> ctx.warn(image + " is an image this boot does "
@@ -3809,7 +3808,7 @@ public class PipelinePhases {
 
     /**
      * <b>WHAT A RUNNER IS MADE OF, as the arms below need it.</b> Every runner of this platform is
-     * one shape — qits-runner-toolkit's lifecycle, a {@code <prefix>-<id8>-<version>} container on
+     * one shape — qits-system-runner-godaemon's lifecycle, a {@code <prefix>-<id8>-<version>} container on
      * a {@code <prefix>-state-<id8>} volume, found by its process label, registering with a token
      * and rolling itself over afterwards — so the arms that start, restart and re-key one are
      * written once, in {@link #startOrResume}. The CI and workspaces runners were the other two
@@ -3950,12 +3949,12 @@ public class PipelinePhases {
             java.util.regex.Pattern.compile("[0-9a-f]{12,64}");
 
     /**
-     * <b>The runner's start, in qits-2775's three steps</b> (qits-runner-toolkit
-     * {@code SelfUpdate.startSuccessor}): {@code docker create} — the contract plus the resolver
+     * <b>The runner's start, in qits-2775's three steps</b> (qits-system-runner-godaemon
+     * {@code internal/selfupdate}): {@code docker create} — the contract plus the resolver
      * edge's {@code --dns} list, primary network the default bridge — then
      * {@code docker network connect qits-private <id>}, then {@code docker start <id>}, so the
      * runner's process never runs before it can reach the private edge. By the id the create
-     * printed, as the toolkit does: a runner's name carries its version's dots, which the
+     * printed, as the runner does: a runner's name carries its version's dots, which the
      * driver's connect refuses. A join or a start that fails removes what was created, so no
      * restart policy brings an unjoined runner up behind the boot's back.
      */
@@ -3989,7 +3988,7 @@ public class PipelinePhases {
 
     static final String TARGET_VERSION_LABEL = "qits.system.runner.version";
 
-    /** {@code SystemRunnerProtocol.STATE_DIR}: where the install line mounts its state volume. */
+    /** {@code StateDir} of qits-system-golib's protocol: where the install line mounts its state volume. */
     static final String TARGET_STATE_DIR = "/var/lib/qits-system-runner";
 
     /** The one value of the container that is a secret, handed over by NAME. */
@@ -4106,8 +4105,9 @@ public class PipelinePhases {
      * private, so the daemon reaches it through this host's {@code qits0} node tunnel, which
      * {@code host-join} joins before {@code target-runner} pulls anything.
      */
-    static String targetRunnerImage(String domain, SeedPhases.SystemRunner runner) {
-        return publicRegistryHost(domain) + "/" + runner.localName();
+    static String targetRunnerImage(String domain, String version) {
+        return publicRegistryHost(domain) + "/"
+                + SeedPhases.image(SeedPhases.SYSTEM_RUNNER_IMAGE, version);
     }
 
     /** {@code registry.qits.<domain>}: the registry every runner pulls from. */
@@ -4117,15 +4117,12 @@ public class PipelinePhases {
 
     /**
      * <b>THE CONTAINER CONTRACT — the install line's, as qits-system renders it</b> (the
-     * qits-runner-toolkit template {@code runner-install.sh.tmpl}, filled for
-     * {@code SystemRunnerProtocol}'s identity and the Targets page's three pass-through variables).
+     * template {@code internal/runner/runner-install.sh.tmpl} of qits-system-goservice, filled for
+     * the system runner's identity and the Targets page's three pass-through variables).
      * docker's restart policy is the supervisor, the socket is how the runner starts its leases and
      * its own successor, the volume holds its client, the two labels are what a rollover finds its
      * predecessor by. The three values go in the template's order and the token after them, by
      * NAME; then the page's tuning in the page's order — the three shared volumes of this host.
-     * <p>
-     * <b>The Go runner takes the same contract</b> (qits-4812): its names, labels, volumes and
-     * variables are the Java runner's, and it carries them over to its successor the same way.
      * <p>
      * <b>A {@code docker create}, with qits-dns's {@code --dns} list</b> (qits-2811) —
      * qits-2775's successor shape, which {@link #createJoinStart} joins to {@code qits-private} and
@@ -4270,19 +4267,19 @@ public class PipelinePhases {
                         + "with the gate on");
             }
             String domain = boot.config.requiredDomain();
-            SeedPhases.SystemRunner runner = SeedPhases.systemRunner(boot);
-            String version = runner.version();
-            String image = targetRunnerImage(domain, runner);
+            String version = SeedPhases.systemRunnerVersion(boot);
+            String local = SeedPhases.image(SeedPhases.SYSTEM_RUNNER_IMAGE, version);
+            String image = targetRunnerImage(domain, version);
             if (!boot.docker.imageExists(image)
-                    && boot.docker.imageExists(runner.localName())) {
-                Boot.must(boot.docker.tag(runner.localName(), image, ctx::log),
+                    && boot.docker.imageExists(local)) {
+                Boot.must(boot.docker.tag(local, image, ctx::log),
                         "tagging the runner image under the registry host failed");
             }
             // Asked of the store now, pulled by target-runner: the pull is a host pull of the
             // private registry, so it waits for host-join (qits-2830).
             boolean pull = !boot.docker.imageExists(image);
-            if (pull && !boot.artifacts.imagePublished(runner.image(), version)) {
-                throw new IllegalStateException(runner.localName()
+            if (pull && !boot.artifacts.imagePublished(SeedPhases.SYSTEM_RUNNER_IMAGE, version)) {
+                throw new IllegalStateException(local
                         + " is neither on this host nor in the registry, and only a "
                         + "build makes it: nothing is declared for a runner that cannot be "
                         + "started — rerun without QITS_SKIP_BUILD");
@@ -5369,8 +5366,7 @@ public class PipelinePhases {
      * answer, and this phase is skipped whole.
      * <p>
      * <b>It removes no images, and that absence is deliberate.</b> The bootstrap does rebuild
-     * images under fixed tags — {@code qits/graalvmce-musl-builder:jdk-25} and the
-     * {@code qits/build-images/*:latest} step images — so each rebuild leaves its predecessor
+     * images under fixed tags — the {@code qits/build-images/*:latest} step images — so each rebuild leaves its predecessor
      * dangling. But a dangling image carries no record of the tag it used to hold, so nothing here
      * can tell one of ours from one of somebody else's on a shared host, and a blanket prune is a
      * sweep that guesses. Attributed image deletion is each target's own host cleanup, run by its

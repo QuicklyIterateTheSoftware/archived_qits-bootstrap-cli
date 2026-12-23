@@ -72,14 +72,9 @@ public final class PinnedVersions {
      * <p>
      * Several properties share a producer, and that is the reactor's doing rather than an
      * accident: {@code qits-integrations-quarkus} publishes six jars a consumer pins one at a time.
-     * A property may name a repository that is a SERVICE or a daemon and publishes library modules —
-     * the daemon's protocol jar. {@link PlatformModel#mavenModule}
-     * says which modules, and this reader uses that answer to decide which of a tag's own pins are
-     * really needed.
-     * <p>
-     * <b>The daemons are the same shape</b>: {@code qits-system-runner-protocol} is one module of
-     * the daemon's reactor. No seed service pins it since qits-system is a Go service (qits-4784);
-     * it is here so the closure says what a pin names rather than "no repository publishes it".
+     * Of a repository the seed publishes by module, {@link PlatformModel#mavenModule} says which
+     * modules, and this reader uses that answer to decide which of a tag's own pins are really
+     * needed.
      */
     static final Map<String, String> PRODUCERS = Map.ofEntries(
             Map.entry("eventstream", "eventstream"),
@@ -90,14 +85,9 @@ public final class PinnedVersions {
             Map.entry("service-mock", "integrations-quarkus"),
             Map.entry("auth-core", "integrations-quarkus"),
             Map.entry("environment-core", "integrations-quarkus"),
-            // Two more of that reactor's jars, pinned by qits-system and qits-runner-javalib.
+            // Two more of that reactor's jars.
             Map.entry("http-core", "integrations-quarkus"),
             Map.entry("pact-consumer", "integrations-quarkus"),
-            // qits-runner-javalib, which qits-system's runner pins as one property for its four
-            // jars (qits-1547). Its own pins — qits-containers-driver above all — are what
-            // this entry brings into the closure; SeedPhases.runnerSeed builds the versions.
-            Map.entry("runner", "runner"),
-            Map.entry("system-runner-protocol", "system-runner-daemon"),
             Map.entry("userflows", "userflows"),
             // qits-maintenance-service pins the boot-order library by <qits.bootstrap-graph.version>
             // (qits-3); its release replay publishes it, and a lagging pin is one more tag to replay.

@@ -8,13 +8,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The two tarballs read out of qits-system-runner-daemon's Dockerfile. What this decides is what a
+ * The two tarballs read out of qits-mirror-node-daemon's Dockerfile. What this decides is what a
  * bootstrap uploads into an empty store and what it checks the bytes against, so a parse that
  * quietly found nothing would be a boot that dies in an {@code ADD} thirty-seven phases in.
  */
 class MuslToolchainTest {
 
-    private static final String ORIGIN = "qits-system-runner-daemon/docker/Dockerfile";
+    private static final String ORIGIN = "qits-mirror-node-daemon/docker/Dockerfile";
 
     /** The shape the real file has, trimmed to the lines this reads. */
     private static final String DOCKERFILE = """
@@ -156,14 +156,14 @@ class MuslToolchainTest {
     }
 
     /**
-     * <b>The runner's own file</b> (qits-3883): the example's last line has the build context after
+     * <b>The node mirror's own file</b> (qits-3883): the example's last line has the build context after
      * the address, and the URLs start with another ARG. Both tarballs are read whole.
      */
     @Test
-    void theRunnersOwnFileIsRead() throws java.io.IOException {
+    void theNodeMirrorsOwnFileIsRead() throws java.io.IOException {
         List<MuslToolchain.Tarball> tarballs = MuslToolchain.read(java.nio.file.Files.readString(
                 java.nio.file.Path.of("src/test/resources/seed-dockerfiles/"
-                        + "qits-system-runner-daemon.Dockerfile")), ORIGIN);
+                        + "qits-mirror-node-daemon.Dockerfile")), ORIGIN);
 
         assertThat(tarballs).isEqualTo(MuslToolchain.read(DOCKERFILE, ORIGIN));
     }

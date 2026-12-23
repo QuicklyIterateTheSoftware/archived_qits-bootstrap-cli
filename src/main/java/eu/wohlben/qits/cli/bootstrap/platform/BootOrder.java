@@ -57,20 +57,13 @@ import java.util.stream.Collectors;
  *       git-host repository and its seed-image build, and it carries deployments.yml for the seed
  *       stack alone.
  *   <li><b>qits-containers-javalib</b> (2026-10-04, qits-796) publishes
- *       {@code qits-containers-driver}, the docker driver qits-runner-javalib,
- *       qits-system-runner-daemon, qits-deployments-service and this CLI embed; it has no
+ *       {@code qits-containers-driver}, the docker driver this CLI embeds; it has no
  *       dependency of its own on this platform.
- *   <li><b>qits-runner-javalib</b> (2026-10-23, qits-1547): qits-system's runner compiles
- *       against qits-runner-protocol and qits-runner-toolkit, and nothing on a cold platform
- *       publishes them — so the boot clones it, and {@code SeedPhases.runnerSeed} builds the
- *       version it pins from its tag. Model name {@code runner}, after the
- *       {@code qits.runner.version} property it is pinned by.
- *   <li><b>qits-system-runner-daemon</b> (2026-10-23, qits-1535): the {@code target-localhost}
- *       phase starts this host's target from {@code qits/qits-system-runner} at the version
- *       qits-system pins, and only that repository's own release run puts a later image in the store.
- *       <b>qits-system-runner-godaemon</b> (qits-4812) is the same for the Go runner,
- *       {@code qits/qits-system-runner-go}. Neither is replayed: qits-system pins the runner in a
- *       file the derivation does not read, and the seed pushes the pinned image itself.
+ *   <li><b>qits-system-runner-godaemon</b> (qits-4812): the {@code target-localhost} phase starts
+ *       this host's target from {@code qits/qits-system-runner-go} at the version qits-system pins,
+ *       and only that repository's own release run puts a later image in the store. It is not
+ *       replayed: qits-system pins the runner in a file the derivation does not read, and the seed
+ *       pushes the pinned image itself.
  *   <li><b>qits-bootstrap-javalib</b> (qits-3) publishes {@code qits-bootstrap-graph}, the
  *       manifest readers and project graph qits-maintenance-service pins and this CLI links.
  *   <li><b>Gone, and why:</b> qits-ci-runner-daemon (2026-09-30, qits-588, to 2026-10-23,
@@ -79,7 +72,9 @@ import java.util.stream.Collectors;
  *       release publisher whose image the retired {@code workspaces-runner-localhost} phase started
  *       and whose {@code qits-workspaces-runner-protocol} jar a qits-workspaces release from before
  *       the target cutover resolved; both went with their submodules, and the derivation follows
- *       the wrapper.
+ *       the wrapper. qits-system-runner-daemon (2026-10-23, qits-1535) was the Java runner and
+ *       qits-runner-javalib (qits-1547) the library it compiled against, both until qits-4858: they
+ *       are in {@link PlatformModel#RETIRED_REPOS} while a wrapper still declares them.
  * </ul>
  * <p>
  * <b>The replays</b> are the pushes another repository pins at a release version, replayed on a
@@ -99,7 +94,7 @@ import java.util.stream.Collectors;
  *       same chain: the editor's {@code Dockerfile} is {@code FROM ${WORKSPACE_IMAGE}} with a
  *       committed default of {@code …/qits/workspace:<pin>}. It holds among the pushes; the editor
  *       is no replay while nothing pins it.
- *   <li><b>qits-bootstrap-javalib</b>, qits-containers-javalib, qits-system-runner-daemon and the
+ *   <li><b>qits-bootstrap-javalib</b>, qits-containers-javalib and the
  *       other replays nothing among the replays depends on go where the name tie-break puts them;
  *       every replay precedes every deploy, which is the one order their consumers need —
  *       qits-maintenance-service's build in the train resolves qits-bootstrap-graph,

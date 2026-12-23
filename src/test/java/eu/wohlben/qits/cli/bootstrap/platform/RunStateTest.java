@@ -74,10 +74,16 @@ class RunStateTest {
         assertThat(none.platformRepos()).as("a cold start before the wrapper phase").isEmpty();
     }
 
-    /** A retired repository the wrapper still declares is skipped (qits-4264, qits-4662, qits-4628). */
+    /** A retired repository the wrapper still declares is skipped (qits-4264, qits-4662, qits-4628, qits-4858). */
     @Test
     void retiredRepositoriesAreExcludedFromBuildList() throws IOException {
         RunState state = wrapperDeclaring("""
+                [submodule "qits-system-runner-daemon"]
+                	path = components/qits-system/qits-system-runner-daemon
+                	url = ../qits-system-runner-daemon.git
+                [submodule "qits-runner-javalib"]
+                	path = components/qits-runner/qits-runner-javalib
+                	url = ../qits-runner-javalib.git
                 [submodule "qits-docs-service"]
                 	path = components/qits-docs/qits-docs-service
                 	url = ../qits-docs-service.git

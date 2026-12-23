@@ -95,8 +95,7 @@ class BootOrderEstateTest {
     /** The reason every replay below is one (decided in qits-3). */
     private static final String PINNED_AT_A_CALVER = "pinned at a calver by another repository; a"
             + " pin is only as good as the registry behind it — being seed-built is no exemption,"
-            + " integrations-quarkus and containers-driver are seed libraries and"
-            + " replays both";
+            + " integrations-quarkus is a seed library and a replay both";
 
     /**
      * A replay produces a maven, npm or docker coordinate, deploys nothing, and some OTHER
@@ -106,8 +105,8 @@ class BootOrderEstateTest {
     void theReplaysAreThePushesAnotherRepositoryPinsAtARelease() {
         assertThat(order.replays()).as(PINNED_AT_A_CALVER).containsExactlyInAnyOrder(
                 "integrations-angular",
-                "integrations-quarkus", "containers-driver", "oci-workspace",
-                "workspace-godaemon", "runner", "oci",
+                "integrations-quarkus", "oci-workspace",
+                "workspace-godaemon", "oci",
                 // The Go githost's go.mod pins both at a release (qits-3155).
                 "integrations-golib", "eventstream-golib",
                 // The Go workspaces service's go.mod pins it at a release (qits-3354).
@@ -120,7 +119,12 @@ class BootOrderEstateTest {
         assertThat(order.pushes()).as("pinned by the retired Java services alone (qits-4784,"
                         + " qits-4785); the Go qits-system pins its runner in a file the reader"
                         + " passes by, and the seed pushes that image to the store itself")
-                .contains("eventstream", "userflows", "system-runner-daemon");
+                .contains("eventstream", "userflows", "system-runner-godaemon");
+        assertThat(order.pushes()).as("pinned by the retired Java runner and its library alone"
+                        + " (qits-4858), and by the CLI, which is read-only")
+                .contains("containers-driver");
+        assertThat(order.pushes()).as("retired (qits-4858): skipped while the wrapper declares them")
+                .doesNotContain("system-runner-daemon", "runner", "runner-javalib");
     }
 
     /** A push is every repository the boot hosts that it does not deploy. */

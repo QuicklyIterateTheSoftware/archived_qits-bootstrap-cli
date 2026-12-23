@@ -341,12 +341,8 @@ class PlatformModelTest {
         expected.put("oci-workspace-editor", "qits-workspace-editor-oci");
         // The unified Go agent daemon keeps the name it has, already in the grammar (qits-4214).
         expected.put("workspace-godaemon", "qits-workspace-godaemon");
-        // The target's runner, the same shape (qits-1535).
-        expected.put("system-runner-daemon", "qits-system-runner-daemon");
-        // And the Go one (qits-4812).
+        // The target's runner, the same shape (qits-4812).
         expected.put("system-runner-godaemon", "qits-system-runner-godaemon");
-        // The runner library its consumers pin, seeded since qits-1547.
-        expected.put("runner", "qits-runner-javalib");
         // The boot-order library (qits-3): the default qits-<name> is already its repository.
         expected.put("bootstrap-javalib", "qits-bootstrap-javalib");
         // Deployed by the train; egress-goservice (qits-3709) and toggles-goservice (qits-4662) by
@@ -725,18 +721,6 @@ class PlatformModelTest {
         assertThat(PlatformModel.mavenModule("ci-runner")).isEmpty();
     }
 
-    /**
-     * The target runner's wire contract, one module of a daemon's reactor. The other
-     * module is a native binary, which the seed has no reason to build for a jar. qits-ci's
-     * daemon contract left with qits-ci (qits-4058).
-     */
-    @Test
-    void theDaemonsAreSeededByTheirProtocolModule() {
-        assertThat(PlatformModel.mavenModule("ci-daemon")).isEmpty();
-        assertThat(PlatformModel.mavenModule("system-runner-daemon"))
-                .isEqualTo("system-runner-protocol");
-    }
-
     @Test
     void theDeployablesAndTheSeededReposAreDisjointAndTogetherAreEveryRepository() {
         assertThat(ESTATE.deploys()).doesNotContainAnyElementsOf(
@@ -775,31 +759,29 @@ class PlatformModelTest {
     }
 
     /**
-     * <b>qits-system-runner-daemon, added on 2026-10-23 (qits-1535): a release publisher, never a
-     * deployable.</b> The target phase starts {@code qits/qits-system-runner} at the version
-     * qits-system pins, which the seed builds and pushes to the store. It is pushed and no replay
-     * since qits-4784: the Go qits-system pins the image in a file the derivation does not read, and
-     * compiles against no jar of it.
+     * <b>The Java system runner and its library are retired (qits-4858)</b>: the boot is the same
+     * whether the wrapper still declares them or not, and no pin leads to either.
      */
     @Test
-    void theSystemRunnerDaemonIsAPushedImagePublisher() {
-        assertThat(ESTATE.order().pushes()).contains("system-runner-daemon");
-        assertThat(ESTATE.deploys()).doesNotContain("system-runner-daemon");
-        assertThat(ESTATE.order().replays()).doesNotContain("system-runner-daemon");
-        // The image and the jar its release.yml declares.
-        assertThat(ESTATE.publishes("system-runner-daemon")).containsExactlyInAnyOrder(
-                new Coordinate(Ecosystem.DOCKER, "qits/qits-system-runner"),
-                new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-system-runner-protocol"));
-        assertThat(PlatformModel.repo("system-runner-daemon"))
-                .isEqualTo("qits-system-runner-daemon");
-        assertThat(PlatformModel.repoPath("system-runner-daemon"))
-                .isEqualTo("daemons/qits-system-runner-daemon");
-        assertThat(ESTATE.carriesVersionIdentity("system-runner-daemon")).isFalse();
+    void theRetiredJavaRunnerIsNoPartOfTheBoot() {
+        for (String repository : List.of("qits-system-runner-daemon", "qits-runner-javalib")) {
+            assertThat(PlatformModel.isExcludedFromBuild(repository)).as(repository).isTrue();
+            assertThat(ESTATE.sourceRepos().stream().map(PlatformModel::repo))
+                    .doesNotContain(repository);
+            assertThat(PinnedVersions.PRODUCERS.values().stream().map(PlatformModel::repo))
+                    .doesNotContain(repository);
+        }
+        assertThat(PlatformModel.isExcludedFromBuild("qits-system-runner-godaemon")).isFalse();
     }
 
-    /** qits-system-runner-godaemon is the same for the Go runner (qits-4812), and only an image. */
+    /**
+     * <b>qits-system-runner-godaemon is a release publisher, never a deployable</b> (qits-4812).
+     * The target phase starts {@code qits/qits-system-runner-go} at the version qits-system pins,
+     * which the seed builds and pushes to the store. It is pushed and no replay: qits-system pins
+     * the image in a file the derivation does not read.
+     */
     @Test
-    void theGoSystemRunnerIsAPushedImagePublisher() {
+    void theSystemRunnerIsAPushedImagePublisher() {
         assertThat(ESTATE.order().pushes()).contains("system-runner-godaemon");
         assertThat(ESTATE.deploys()).doesNotContain("system-runner-godaemon");
         assertThat(ESTATE.order().replays()).doesNotContain("system-runner-godaemon");
@@ -811,14 +793,15 @@ class PlatformModelTest {
 
     /**
      * <b>qits-containers-javalib, added on 2026-10-04 (qits-796), on qits-eventstream's own
-     * terms.</b> It is a seeded, replayed library with no platform dependency of its own: the
-     * docker driver the runner, the deployer and this CLI embed. It stays when the service it was
+     * terms.</b> It is a seeded library with no platform dependency of its own: the docker driver
+     * this CLI embeds. It is no replay since the Java runner retired (qits-4858): nothing the train
+     * builds pins it. It stays when the service it was
      * split out of retires (qits-4264).
      */
     @Test
     void theContainersDriverIsASeededLibraryOnEventstreamsTerms() {
         assertThat(ESTATE.order().pushes()).contains("containers-driver");
-        assertThat(ESTATE.order().replays()).contains("containers-driver");
+        assertThat(ESTATE.order().replays()).doesNotContain("containers-driver");
         assertThat(ESTATE.deploys()).doesNotContain("containers-driver");
         assertThat(PlatformModel.repo("containers-driver")).isEqualTo("qits-containers-javalib");
         assertThat(PlatformModel.nameOf("qits-containers-javalib")).isEqualTo("containers-driver");
@@ -827,7 +810,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.mavenModule("containers-driver")).isEmpty();
         assertThat(ESTATE.publishes("containers-driver")).containsExactly(
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-containers-driver"));
-        assertThat(ESTATE.carriesVersionIdentity("containers-driver")).isTrue();
+        assertThat(ESTATE.carriesVersionIdentity("containers-driver")).isFalse();
     }
 
     /**

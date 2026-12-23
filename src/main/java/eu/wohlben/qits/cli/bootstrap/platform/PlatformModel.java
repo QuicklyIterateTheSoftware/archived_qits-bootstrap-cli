@@ -510,10 +510,14 @@ public final class PlatformModel {
      * both, a boot would otherwise deploy both.
      * <p>
      * qits-docs-service is retired (qits-4628): {@link #ARTIFACTS} serves the docs bundles itself.
+     * <p>
+     * qits-system-runner-daemon and qits-runner-javalib, the Java runner and its library, are
+     * retired (qits-4858): every target runs qits-system-runner-godaemon. No other repository
+     * consumes either, so a boot is the same with their submodules and without them.
      */
     public static final java.util.Set<String> RETIRED_REPOS =
             java.util.Set.of("qits-containers-service", "qits-toggles-service",
-                    "qits-docs-service");
+                    "qits-docs-service", "qits-system-runner-daemon", "qits-runner-javalib");
 
     /**
      * Whether a repository name (or the last segment of a submodule path) is in
@@ -607,16 +611,14 @@ public final class PlatformModel {
      */
     public static String repoPath(String name) {
         return switch (name) {
-            case "workspace-godaemon", "workspaces-runner-daemon",
-                 "system-runner-daemon", "system-runner-godaemon" ->
+            case "workspace-godaemon", "workspaces-runner-daemon", "system-runner-godaemon" ->
                     "daemons/" + repo(name);
             case "oci", "oci-postgresql", "oci-workspace", "oci-workspace-editor" ->
                     "images/" + repo(name);
             // Framework glue is shared code, so the integrations sit in libs/ like any other lib —
             // and so does the byte plane's own, a library by the same test: three services consume
             // it and it is not deployed.
-            case "eventstream", "containers-driver", "userflows",
-                 "runner", "bootstrap-javalib",
+            case "eventstream", "containers-driver", "userflows", "bootstrap-javalib",
                  "integrations-angular", "integrations-quarkus" ->
                     "libs/" + repo(name);
             // Anything served at a URL is a frontend, and there is one spelling now. It was two
@@ -671,11 +673,8 @@ public final class PlatformModel {
      * bytes nobody asked for. qits-githost was the first entry, for its {@code githost-events}
      * vocabulary, until qits-3182: no consumer pins that module any more, so the seed skips it.
      * <p>
-     * <b>The daemons are the shape, with the wire contract as the module.</b>
-     * {@code qits-system-runner-protocol} is a plain jar, and the
-     * other module of the reactor is a native binary nobody resolves. {@code qits-ci-runner-protocol}
-     * left with the CI runner (qits-1547), and {@code qits-ci-daemon-protocol} with qits-ci
-     * (qits-4058).
+     * The daemons' protocol jars left with the CI runner (qits-1547), qits-ci (qits-4058) and the
+     * Java system runner (qits-4858).
      * <p>
      * {@code SeedPhases} turns this into {@code -pl <modules> -am}, and {@code -am} is not optional:
      * it carries the ROOT POM with the modules, and an artifact whose parent the registry does not
@@ -683,7 +682,6 @@ public final class PlatformModel {
      */
     public static String mavenModule(String name) {
         return switch (name) {
-            case "system-runner-daemon" -> "system-runner-protocol";
             case "platform-access-monorepo" -> "platform-access-cli-binary";
             default -> "";
         };
@@ -721,7 +719,6 @@ public final class PlatformModel {
             Map.entry("oci-workspace-editor", "qits-workspace-editor-oci"),
             Map.entry("eventstream", "qits-eventstream-javalib"),
             Map.entry("containers-driver", "qits-containers-javalib"),
-            Map.entry("runner", "qits-runner-javalib"),
             Map.entry("userflows", "qits-userflows-javalib"),
             Map.entry("integrations-angular", "qits-integrations-angular-jslib"),
             Map.entry("integrations-quarkus", "qits-integrations-quarkus-javalib"),

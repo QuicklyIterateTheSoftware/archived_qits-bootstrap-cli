@@ -8,11 +8,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * <b>The two tarballs the musl builder image is made of, read out of the Dockerfile that consumes
- * them</b> — qits-system-runner-daemon's {@code docker/Dockerfile} since qits-ci left the seed
- * (qits-4058) and the runner folded its builder Dockerfile into that file (qits-3883).
+ * <b>The two tarballs a musl native build is made with, read out of the Dockerfile that consumes
+ * them</b> — qits-mirror-node-daemon's {@code docker/Dockerfile}, the last one on the platform
+ * since the Java runner is retired (qits-4858).
  * <p>
- * qits-ci-daemon's builder Dockerfile, which the runner's came from, stopped fetching its GraalVM
+ * qits-ci-daemon's builder Dockerfile, which that one came from, stopped fetching its GraalVM
  * musl toolchain and its zlib source from the internet on 2026-09-05: a community host that is slow on a
  * good day was down on a bad one, and a QA run reddened on it the first time the docker layer cache
  * had been collected out from under the repository. Both tarballs are uploaded once, unmodified,
@@ -105,8 +105,8 @@ public final class MuslToolchain {
      * <b>The same tarballs as references only</b> — the argument and the store path, with no
      * upstream, size or checksum — for a Dockerfile that CONSUMES the toolchain without being the
      * one that pins it. qits-platform-access-monorepo's binary Dockerfile {@code ADD}s the two tarballs
-     * the musl builder pins and records no pin of its own (qits-889), so the seed copies what
-     * {@code seed-toolchain} downloaded and verified against qits-system-runner-daemon's file,
+     * the seed holds and records no pin of its own (qits-889), so the seed copies what
+     * {@code seed-toolchain} downloaded and verified against qits-mirror-node-daemon's file,
      * and asks the volume whether it holds them.
      */
     public static List<Tarball> references(String dockerfile, String origin) {

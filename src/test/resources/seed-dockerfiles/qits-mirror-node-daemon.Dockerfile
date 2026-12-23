@@ -1,13 +1,13 @@
-# HOW THE RUNNER IS BUILT — qits-projects-desk-runner-daemon's docker/Dockerfile with this repository's
-# names, itself qits-ci-runner-daemon's with one input more: the platform's own maven repository.
+# HOW THE NODE MIRROR IS BUILT — qits-system-runner-daemon's docker/Dockerfile with this repository's
+# names, and a base that carries git instead of a docker CLI (qits-3003).
 #
-# THE ARTIFACT IS AN IMAGE. A target runner is the static `qits-system-runner` binary running
-# inside a container on its node, under docker's restart policy, with the host's docker socket
-# bind-mounted — the install script qits-system renders (qits-runner-toolkit's template)
-# `docker run`s it, and a runner rolls itself over to a new version by starting a successor container
-# from the next tag of the same image. So the last stage, and the default target, is `image`: the
-# binary and a docker CLI, pushed as `<registry>/qits/qits-system-runner:<version>`. The `binary`
-# target still exports the bare file for a developer who wants it; nothing publishes it.
+# THE ARTIFACT IS AN IMAGE. The node mirror is the static `qits-mirror-node` binary running inside a
+# container the system runner starts on its node (`qits-system-runner-mirror-<id8>`, `--network
+# host`, `--restart unless-stopped`, its state volume at /var/lib/qits-mirror-node). So the last
+# stage, and the default target, is `image`: the binary and git, pushed as
+# `<registry>/qits/qits-mirror-node:<version>`. The `binary` target exports the bare file for the
+# daemon archetype's `build daemon` and for a developer; nothing publishes it. The binary's smoke runs
+# in the `build` stage, which every target reaches.
 #
 # The toolchain is the `tarballs` and `toolchain` stages below (qits-3883; it was
 # docker/Dockerfile.musl-builder). `build` starts FROM ${BUILDER_IMAGE}, which names the `toolchain`
@@ -16,7 +16,7 @@
 # A developer's build is one line and needs the platform's maven repository (see below and the
 # toolchain section):
 #
-#     docker build -t qits-system-runner:dev -f docker/Dockerfile .
+#     docker build -t qits-mirror-node:dev -f docker/Dockerfile .
 #
 # (`--target binary --output type=local,dest=out` instead of `-t` for the file alone. A host
 # `./mvnw package -Dnative` runs in a container from `qits/graalvmce-musl-builder:jdk-25`
@@ -51,8 +51,8 @@
 #     half is added here, from GraalVM's own documented static-image recipe.
 #
 # The alternative is shipping a glibc-linked binary, which does not execute at all on an
-# alpine-family image — and the runner image is `docker:*-cli`, alpine. The static musl binary costs
-# about 5% in size over the glibc-dynamic one.
+# alpine-family image — and this image is `alpine:*`. The static musl binary costs about 5% in size
+# over the glibc-dynamic one.
 #
 # `registry.qits.${QITS_DOMAIN}/quay/…` (TOOLCHAIN_BASE) is qits-artifacts' pull-through mirror of
 # quay.io. The tag is upstream's, unchanged — the mirror revalidates it, so `jdk-25` still moves when
@@ -146,27 +146,15 @@ FROM ${BUILDER_IMAGE} AS build
 USER root
 WORKDIR /qits-build
 
-# The whole reactor. `-am` builds system-runner's dependency from source, and it has to: the
-# published `eu.wohlben.qits:qits-system-runner-protocol` is never at the version being built
-# here — the reactor's version is the one about to be tagged — so the binary and the protocol it
-# speaks come out of one compile of one tree. `.dockerignore` keeps target/ and out/ out of the
-# context.
+# The whole reactor; `.dockerignore` keeps target/ and out/ out of the context.
 COPY . .
 
-# Both platform hosts are code plus one input, the public domain (qits-731):
-#
-#   https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven   hosted Maven (qits-artifacts) — NEW
-#     against qits-ci-runner-daemon: qits-runner-protocol, qits-runner-toolkit and the
-#     qits-containers-driver beneath them live only here. `-s .qits-maven-settings.xml` is what makes
-#     it resolvable: its exact-id `qits-maven-network` mirror is the one thing that outranks Maven's
-#     http blocker, and it reads QITS_MAVEN_REPOSITORY_URL — set in the RUN below, as
-#     qits-projects-daemon's docker/Dockerfile sets it.
-#   https://registry.qits.$QITS_DOMAIN/artifacts/maven/central   Maven Central cache (qits-artifacts)
-#
-# Both answer 401 anonymously on the edge, so every build that resolves through them needs a
-# credential: the two secret mounts on the mvnw RUN below, exported as the QITS_MAVEN_AUTH_USR/
-# QITS_MAVEN_AUTH_PSW `.qits-maven-settings.xml` reads for both servers. qits-ci-daemon's
-# docker/Dockerfile has the measurement.
+# Maven Central through qits-artifacts' cache, https://registry.qits.$QITS_DOMAIN/artifacts/maven/central,
+# which answers 401 anonymously on the edge: the two secret mounts on the mvnw RUN below are the
+# credential, exported as the QITS_MAVEN_AUTH_USR/QITS_MAVEN_AUTH_PSW `.qits-maven-settings.xml`
+# reads. The daemon archetype's recipe names both secrets; without these mounts they do nothing.
+# The hosted repository's url is exported too, as every sibling does, though nothing in this reactor
+# resolves from it.
 ARG QITS_DOMAIN=wohlben.eu
 ARG QITS_MAVEN_REPOSITORY_URL
 ARG QITS_MAVEN_CENTRAL_URL
@@ -174,23 +162,18 @@ ARG QITS_MAVEN_CENTRAL_URL
 # `quarkus.native.container-build=false`: we are already inside the container it would have launched.
 #
 # The `ldd` assertion rides on the same RUN because this is where the binary is: GraalVM emits a
-# static-pie executable, so `file` never says "statically linked", and a glibc-linked runner would not
-# start on half the hosts a person might install it on.
+# static-pie executable, so `file` never says "statically linked".
 #
 # `makeBom` rides on the same invocation so the QA build and the release build are byte-identical LLB
 # and the release's `target=sbom` export is a cache hit. cyclonedx.skipNotDeployed=false is
-# load-bearing (qits-ci-daemon's Dockerfile has the measurement): `system-runner` is packaging
-# quarkus and skips maven-deploy, and the plugin silently skips deploy-skipping modules without it.
-#
-# --- no Maven cache mount (qits-3027) ------------------------------------------------------------
-# Maven resolves through the URLs the runner passes as build args: the node mirror (qits-3004),
-# read-only over HTTP. There is no shared cache mount, so no build can write what another reads.
+# load-bearing (qits-ci-daemon's Dockerfile has the measurement): `mirror-node` is packaging quarkus
+# and skips maven-deploy, and the plugin silently skips deploy-skipping modules without it.
 RUN --mount=type=secret,id=qits-client-id \
     --mount=type=secret,id=qits-client-secret \
     export QITS_MAVEN_AUTH_USR="$(cat /run/secrets/qits-client-id 2>/dev/null || true)"; \
     export QITS_MAVEN_AUTH_PSW="$(cat /run/secrets/qits-client-secret 2>/dev/null || true)"; \
-    export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/central}"; \
     export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven}"; \
+    export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/central}"; \
     for url in "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"; do \
       host=; \
       case "$url" in https://*) host=${url#https://}; host=${host%%/*}; host=${host%:[0-9]*} ;; esac; \
@@ -200,13 +183,12 @@ RUN --mount=type=secret,id=qits-client-id \
         *) QITS_MAVEN_AUTH_USR=; QITS_MAVEN_AUTH_PSW= ;; \
       esac; \
     done; \
-    ./mvnw -B -ntp -s .qits-maven-settings.xml -pl system-runner -am package -Dnative -DskipTests \
-      -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
+    ./mvnw -B -ntp -s .qits-maven-settings.xml -pl mirror-node -am package -Dnative -DskipTests \
       -Dquarkus.native.container-build=false \
       org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
       -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
       -Dcyclonedx.skipNotDeployed=false \
- && ldd system-runner/target/qits-system-runner 2>&1 | grep -qE "statically linked|not a dynamic executable"
+ && ldd mirror-node/target/qits-mirror-node 2>&1 | grep -qE "statically linked|not a dynamic executable"
 
 # --- the binary's smoke (qits-3756) ----------------------------------------------------------------
 # Run here, in the stage that makes the binary, because every target reaches it: `image` (what the
@@ -214,67 +196,83 @@ RUN --mount=type=secret,id=qits-client-id \
 # `sbom`. Until qits-3756 it was the retired qits-ci `release-request:` slot's, run on the exported
 # file; the probes are that slot's, word for word.
 #
-# THE VERSION PROBE: `QITS_SYSTEM_RUNNER_PRINT_VERSION=1` is the toolkit's print-version (it takes no
-# `--print-version` argument; RunnerLauncher reads the variable). The binary names the version this
-# tree carries — the one the jar beside it will pin, and the one a runner says in its Hello. Answered
-# before Quarkus starts, so stdout is exactly that one line. Run under `env -i`, so nothing of this
-# RUN's environment (the build args among it) can stand in for it.
+# THE VERSION PROBE: `--version` prints `qits-mirror-node <version>`, answered before Quarkus starts,
+# so stdout is exactly that one line — the version the image will be tagged with. Run under `env -i`,
+# so nothing of this RUN's environment (the build args among it) can stand in for it.
 #
 # THE NO-ENVIRONMENT PROBE: the one line an operator who ran the image bare gets, exit 2. The suite
 # cannot see a native-image startup failure; this can.
-RUN binary=system-runner/target/qits-system-runner; \
+RUN binary=mirror-node/target/qits-mirror-node; \
     expected=$(sed -n 's:^    <version>\(.*\)</version>$:\1:p' pom.xml | head -1); \
-    printed=$(env -i QITS_SYSTEM_RUNNER_PRINT_VERSION=1 "$binary"); \
-    [ -n "$expected" ] && [ "$printed" = "$expected" ] || { \
-      echo "the binary printed version '$printed', the tree carries '$expected'" >&2; \
+    printed=$(env -i "$binary" --version); \
+    [ -n "$expected" ] && [ "$printed" = "qits-mirror-node $expected" ] || { \
+      echo "the binary printed '$printed', the tree carries '$expected'" >&2; \
       exit 1; \
     }; \
     code=0; \
     env -i "$binary" >/dev/null 2>&1 || code=$?; \
-    [ "$code" = 2 ] || { echo "the runner binary started with no environment exited $code, expected 2" >&2; exit 1; }; \
-    echo "qits-system-runner built: version $printed, $(sha256sum "$binary" | cut -d' ' -f1)"
+    [ "$code" = 2 ] || { echo "the mirror binary started with no environment exited $code, expected 2" >&2; exit 1; }; \
+    echo "qits-mirror-node built: $printed, $(sha256sum "$binary" | cut -d' ' -f1)"
 
 # --- sbom -----------------------------------------------------------------------------------------
-# The system-runner module's CycloneDX document, reached with `--opt target=sbom --output
+# The mirror-node module's CycloneDX document, reached with `--opt target=sbom --output
 # type=local`. BEFORE the `image` stage on purpose: the last stage is what a plain build produces,
 # and that must stay the artifact.
 FROM scratch AS sbom
-COPY --from=build /qits-build/system-runner/target/sbom.json /sbom.json
+COPY --from=build /qits-build/mirror-node/target/sbom.json /sbom.json
 
 # --- binary ---------------------------------------------------------------------------------------
-# The bare file, for a developer: `--opt target=binary --output type=local,dest=out` writes
-# `out/qits-system-runner`. Not released — the image below is. `.dockerignore` excludes `out/` so
-# a second export against the same context stays a cache hit.
+# The bare file: `--opt target=binary --output type=local,dest=out` writes `out/qits-mirror-node`.
+# Not released — the image below is.
 FROM scratch AS binary
-COPY --from=build /qits-build/system-runner/target/qits-system-runner /qits-system-runner
+COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /qits-mirror-node
 
 # --- image ----------------------------------------------------------------------------------------
-# THE ARTIFACT, AND THE DEFAULT TARGET: `<registry>/qits/qits-system-runner:<version>`.
+# THE ARTIFACT, AND THE DEFAULT TARGET: `<registry>/qits/qits-mirror-node:<version>`.
 #
-# The base is the official docker CLI image because the runner shells `docker` for every container it
-# starts, removes and inspects — its own successor and every lease included — against the host's
-# daemon through the bind-mounted socket; it needs the CLI and nothing else. Pinned to a full version,
-# the same one qits-ci-runner-daemon's image carries, not `cli`: a runner image is a release, and the
-# CLI in it should not move between two builds of one tag. A bare Docker Hub name on purpose — the
-# platform's builder rewrites docker.io to its mirror, and a developer's build pulls from Hub
-# directly. The static binary needs no libc from the base at all.
+# Alpine, because the mirror shells `git` for every clone, fetch and served request, and the static
+# binary needs no libc from the base. `git-daemon` is not the daemon: it is the Alpine package that
+# carries /usr/libexec/git-core/git-http-backend, which the `git` package does not (maven-base's
+# Dockerfile has the same note) — without it every request the mirror serves answers 500. The RUN
+# asserts the CGI is there, so an image without it is a red build rather than a mirror that serves
+# nothing. Pinned to a minor, not `latest`: an image is a release, and the git in it should not move
+# between two builds of one tag. A bare Docker Hub name on purpose — the platform's builder rewrites
+# docker.io to its mirror.
 #
-# ENTRYPOINT replaces the base's `docker-entrypoint.sh`, and the empty CMD drops its `sh`, which
-# would otherwise arrive as the runner's first argument. It runs as root: the socket it is handed is
-# root-equivalent whoever holds it, and a user inside the image would only need the socket's group
-# id, which differs per host. The state directory is where the install script mounts the runner's
-# state volume; creating it here makes a mount-less `docker run` of the image fail on registration
-# rather than on a missing directory.
+# NON-ROOT, like every other image on the estate: uid 10001, which owns the state directory. Docker
+# seeds a fresh named volume from whatever the image has at the mount path, ownership included, so
+# the runner's state volume arrives writable by the mirror without a chown of its own. The same holds
+# for the artifacts cache (qits-3004): the runner mounts qits-system-runner-mirror-artifacts-<id8> at
+# /var/lib/qits-mirror-node-artifacts, so that directory exists here, owned by 10001, too — without
+# it the fresh volume would be root's and /ready/artifacts would never answer 200.
 #
-# No HEALTHCHECK, as in qits-ci-runner-daemon's image: `qits-system-runner health` is there for
-# whoever wants to gate on it, and the install script and a successor's `docker run` carry the same
-# container contract without one.
-#
-# conntrack-tools (qits-3554): the base is Alpine, and the runner's conntrack helper
-# (UdpConntrackSweep) runs `conntrack -D` from this image, so the binary must be in it.
-FROM docker:29.8.1-cli AS image
-RUN apk add --no-cache conntrack-tools
-COPY --from=build /qits-build/system-runner/target/qits-system-runner /usr/local/bin/qits-system-runner
-RUN mkdir -p /var/lib/qits-system-runner && chmod 700 /var/lib/qits-system-runner
-ENTRYPOINT ["/usr/local/bin/qits-system-runner"]
+# THE HEALTHCHECK IS LIVENESS, NOT READINESS (qits-3004): `qits-mirror-node probe` asks the daemon's
+# own /live, 200 whenever the server answers. The two parts (git, artifacts) are ready independently,
+# so a health meaning /ready would couple them; the runner probes /ready/git and /ready/artifacts
+# itself before it routes each part. The binary's probe, not curl: the image carries no HTTP client
+# of its own. The start period covers only the process coming up; Docker restarts nothing for an
+# `unhealthy` container.
+# The images cache (qits-3005) likewise: the runner mounts qits-system-runner-mirror-images-<id8> at
+# /var/lib/qits-mirror-node-images, so it exists here owned by 10001 as well. It needs nothing else
+# from the base — the binary's own HTTP client and server — and an images-only mirror never runs git;
+# with git and artifacts both off, /live is answered on the image listener (probe asks it there).
+FROM alpine:3.22 AS image
+RUN apk add --no-cache git git-daemon \
+ && test -x "$(git --exec-path)/git-http-backend" \
+ && addgroup -S -g 10001 qits-mirror \
+ && adduser -S -D -u 10001 -G qits-mirror -h /home/qits-mirror qits-mirror \
+ && mkdir -p /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+      /var/lib/qits-mirror-node-images \
+ && chown 10001:10001 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+      /var/lib/qits-mirror-node-images \
+ && chmod 750 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+      /var/lib/qits-mirror-node-images
+COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /usr/local/bin/qits-mirror-node
+ENV QITS_MIRROR_NODE_DATA_DIR=/var/lib/qits-mirror-node \
+    QITS_MIRROR_NODE_IMAGES_DIR=/var/lib/qits-mirror-node-images
+USER 10001:10001
+WORKDIR /var/lib/qits-mirror-node
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=2 \
+  CMD ["/usr/local/bin/qits-mirror-node", "probe"]
+ENTRYPOINT ["/usr/local/bin/qits-mirror-node"]
 CMD []

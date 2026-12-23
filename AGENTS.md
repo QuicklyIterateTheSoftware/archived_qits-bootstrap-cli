@@ -209,16 +209,14 @@ forced. Add to that list rather than deviating quietly.
 - **A seed build resolves the platform's own jars from the `qits-maven-seed` VOLUME, and from no
   server.** That volume is a file-layout Maven repository: `maven-seed` deploys every seed library
   into it with `mvn deploy … file:///repo`, `seed-golden-masters`/`seed-pacts` pack the contract
-  jars into it, the protocol and runner seeds deploy into it, and `seed-toolchain` puts the musl
+  jars into it, and `seed-toolchain` puts the musl
   tarballs in it; after the idp, `store-seed` uploads its `eu/wohlben/qits` subtree into the store.
-  The phase-1 maven containers that resolve qits jars (runner, protocols, the system-runner's native
-  build) read them from the same volume through a settings `<mirror>` of `qits-maven` to
-  `file:///repo`, and Maven Central direct for the rest — no mirror runs. The buildctl client mounts
-  it read-only as the named context `qits-m2` for every seed service image and the musl builder
+  No mirror runs: the rest comes from Maven Central direct. The buildctl client mounts
+  it read-only as the named context `qits-m2` for every seed service image and the node mirror's
   image. The committed Dockerfiles cannot know that: each service's build `RUN` derives
   `https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven` and
   `https://mirror.qits.$QITS_DOMAIN/mirror/maven/central` from `ARG QITS_DOMAIN=wohlben.eu`, which
-  during a bootstrap is the LIVE platform, and the musl builder `ADD`s `$MUSL_URL`/`$ZLIB_URL` from
+  during a bootstrap is the LIVE platform, and the node mirror's `ADD`s `$MUSL_URL`/`$ZLIB_URL` from
   the same registry. So `SeedDockerfile.localMaven` bind-mounts the volume into that `RUN`
   (`--mount=type=bind,from=qits-m2,target=/qits-m2`) and replaces the two urls with
   `file:///qits-m2` and `https://repo.maven.apache.org/maven2`, and `SeedDockerfile.localToolchain`
@@ -552,8 +550,9 @@ forced. Add to that list rather than deviating quietly.
   workspace 1, desk 1; total slots from `TargetSlots`), offers release memory on it with a `PATCH`
   (qits-4827: the create takes none; a target that registered or offers some is never changed), and
   `target-runner` starts the
-  runner image qits-system pins — the Java `qits/qits-system-runner` or the Go `qits/qits-system-runner-go`, decided by the image name in the
-  pin and nowhere else (`SeedPhases.systemRunner`, qits-4812) — the way
+  runner image qits-system pins — `qits/qits-system-runner-go`; a pin of any other image, the
+  retired Java runner's included, stops the boot in `sources` (`SeedPhases.systemRunnerPin`,
+  qits-4858) — the way
   qits-2775 starts its successor: `docker create` with the resolver edge's VIP and upstreams as
   `--dns`, `docker network connect qits-private`, `docker start` (qits-2811; no resolver edge fails
   the phase) — the install line's container contract, plus the three shared volumes of this

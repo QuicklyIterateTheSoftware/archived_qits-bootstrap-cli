@@ -98,12 +98,6 @@ public final class BootstrapPlan {
             phases.add(seed.seedImage(PlatformModel.EVENTS));
             // Before the idp, the first container that refuses to boot without its database.
             phases.add(seed.seedPostgres());
-            // THE RUNNER LIBRARY into the file repository (qits-1547): qits-runner-javalib is no
-            // deployable and no release publisher, so nothing else would make it, and
-            // qits-system-runner-daemon compiles against it. It resolves containers-driver and the golden
-            // masters out of the file repository, which is why it follows maven-seed. Skipped, as
-            // musl-builder below, when qits-system pins the Go runner (qits-4812).
-            phases.add(seed.runnerSeed());
             // No qits-ci image and none of its contracts (qits-4058): qits-ci is retired
             // (qits-3382), and release work runs in qits-release on qits-system leases.
             // The Go deployer (qits-4273, qits-4281): its platform modules come from the seed volume.
@@ -160,19 +154,14 @@ public final class BootstrapPlan {
             // The image every qits-release step runs in: ci-slot plus the qits-release binary,
             // both from the two builds above (qits-4061).
             phases.add(seed.releaseToolsImage());
-            // BEFORE the builder image, because it reads two tarballs, and this phase puts them in
-            // the file repository it copies them from.
-            phases.add(seed.toolchainSeed());
-            // The musl builder image, from qits-system-runner-daemon's own builder Dockerfile. It
-            // was a side effect of the qits-ci-daemon build until qits-ci left the seed (qits-4058).
-            phases.add(seed.muslBuilder());
-            // STRAIGHT AFTER IT, because it is built on the toolchain image that phase just made.
             // The target's runner is what executes every step of this boot from the first release
             // request on, so its image has to exist before the seed stack is up — and only a build
             // arm can make it: a warm rerun starts the runner from the image the last one left.
             phases.add(seed.systemRunnerImage());
-            // The mirror that runner starts on this host once its target offers release memory. On the
-            // same toolchain, and every step of the first release waits for it (qits-4827).
+            // The two tarballs the mirror's native build reads out of the file repository.
+            phases.add(seed.toolchainSeed());
+            // The mirror that runner starts on this host once its target offers release memory:
+            // every step of the first release waits for it (qits-4827).
             phases.add(seed.mirrorNodeImages());
             // THE IMAGES THE PLATFORM STARTS WORKSPACES AND AGENTS FROM (qits-889), at the
             // versions qits-workspaces, qits-projects and qits-system pin, each producer before its

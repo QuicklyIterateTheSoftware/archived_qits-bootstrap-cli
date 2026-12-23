@@ -600,6 +600,10 @@ public class SeedPhases {
                             identity));
                 }
             }
+            // Asked here, before anything is built: a runner nobody builds would otherwise stop the
+            // boot an hour later.
+            ctx.log("  qits-system pins the runner " + image(SYSTEM_RUNNER_IMAGE,
+                    systemRunnerVersion(boot)));
             ctx.log("  the platform's Go modules are " + boot.sourceNames().goModulePrefix()
                     + "/<repository>");
             ctx.note(sourceRepos.size() + " repositories, " + restored
@@ -1658,14 +1662,6 @@ public class SeedPhases {
      */
     static final String SEED_REPOSITORY_URL = " -Dqits.maven.repository.url=file:///repo";
 
-    /**
-     * Where one version of the ONE repository a publish container holds sits. The checkout keeps
-     * the {@code /src} it has always had; a pinned version is exported beside it.
-     */
-    static String publishTree(String version) {
-        return version == null ? "/src" : "/src@" + version;
-    }
-
     // --- the pins of a pom, and where a jar sits in a repository -----------------------------------------
 
     /** The Maven group every qits library is published under, as a path. */
@@ -1673,7 +1669,7 @@ public class SeedPhases {
 
     /**
      * <b>The version of one jar a root pom pins</b> — the value of a property such as
-     * {@code qits.runner.version}. Refusals name {@code owner}.
+     * {@link #CLI_PIN}. Refusals name {@code owner}.
      * <p>
      * It stops the boot rather than answering null, and says which of the three things is wrong:
      * the property is gone, it names a snapshot, or it is a reference to something else. A cold
@@ -1717,74 +1713,27 @@ public class SeedPhases {
                 ? authorization.substring(prefix.length()) : authorization;
     }
 
-    /**
-     * <b>Where a phase-1 Maven build resolves from, as a shell fragment: the platform's own jars
-     * out of the file repository at {@code /repo}, everything else from Maven Central direct.</b>
-     * <p>
-     * No store and no mirror runs before the idp (qits-889), so there is nothing on qits-net to
-     * resolve through. The consumer poms declare the platform's repository as {@code qits-maven} at
-     * {@code ${qits.maven.repository.url}}, defaulting to the LIVE registry; an exact-id
-     * {@code <mirror>} is what turns that one repository into the volume, and
-     * {@link #SEED_REPOSITORY_URL} on the command line says the same to a pom that reads the
-     * property itself. {@code central} is left alone: it is Maven Central already.
-     * <p>
-     * No {@code <server>} either. Nothing in phase 1 deploys anywhere but {@code file:///repo},
-     * which takes no credential.
-     */
-    static String seedSettings() {
-        return "mkdir -p /root/.m2 && cat > /root/.m2/settings.xml <<'SETTINGS'\n"
-                + "<settings>\n"
-                + "  <mirrors>\n"
-                + "    <mirror>\n"
-                + "      <id>qits-maven</id>\n"
-                + "      <mirrorOf>qits-maven</mirrorOf>\n"
-                + "      <url>file:///repo</url>\n"
-                + "    </mirror>\n"
-                + "  </mirrors>\n"
-                + "</settings>\n"
-                + "SETTINGS\n";
-    }
-
-    /** The deployment target of every phase-1 build: the file repository, never a server. */
-    static final String SEED_DEPLOYMENT = SEED_REPOSITORY_URL
-            + " -DaltDeploymentRepository=seed::default::file:///repo";
-
     // --- the musl toolchain ----------------------------------------------------------------------
 
     /**
-     * The repository whose Dockerfile pins the two toolchain tarballs:
-     * qits-system-runner-daemon. It was qits-ci-daemon until qits-ci left the seed (qits-4058); the
-     * runner took its toolchain from that one and pins the same two.
+     * The Dockerfile that pins the two toolchain tarballs: qits-mirror-node-daemon's, the last
+     * native Java image of the platform (qits-4858).
      */
-    static final String TOOLCHAIN_REPO = "system-runner-daemon";
-
-    /**
-     * Where {@link #TOOLCHAIN_REPO} keeps the Dockerfile whose two tarballs this run has to seed.
-     * It was a file of its own, {@code docker/Dockerfile.musl-builder}, until qits-3883 made it the
-     * {@link #MUSL_BUILDER_STAGES} of the runner's one Dockerfile.
-     */
-    static final String MUSL_BUILDER_DOCKERFILE = "docker/Dockerfile";
-
-    /** The stages of that file that make the builder image, the image itself last. */
-    static final List<String> MUSL_BUILDER_STAGES = List.of("tarballs", "toolchain");
+    static final String TOOLCHAIN_DOCKERFILE = "docker/Dockerfile";
 
     /** What a refusal calls that file. */
-    static final String MUSL_BUILDER_ORIGIN =
-            PlatformModel.repo(TOOLCHAIN_REPO) + "/" + MUSL_BUILDER_DOCKERFILE;
-
-    /** The builder image {@link #muslBuilder} builds and the runner's native compile runs in. */
-    static final String MUSL_BUILDER_IMAGE = "qits/graalvmce-musl-builder:jdk-25";
+    static final String TOOLCHAIN_ORIGIN =
+            PlatformModel.repo(SeedPhases.MIRROR_NODE_DAEMON) + "/" + TOOLCHAIN_DOCKERFILE;
 
     /**
      * <b>The musl toolchain and the zlib source, from upstream into the file repository, before the
-     * builder image asks for them.</b>
+     * node mirror's image asks for them.</b>
      * <p>
-     * The musl builder image stopped fetching those two tarballs from the internet on
-     * 2026-09-05 and reads them out of the platform's own Maven store instead — which is the right
-     * answer for a platform that has one, and a hole in a bootstrap: nothing in the estate uploads
-     * them, so a fresh host's store has neither. This phase is what gives the seed's own builder
-     * build its copy, and {@code store-seed} what makes the store's copy true on the first boot as
-     * well as the tenth.
+     * A native image's Dockerfile reads those two tarballs out of the platform's own Maven store
+     * since 2026-09-05, and nothing in the estate uploads them, so a fresh host's store has
+     * neither. This phase gives the seed's own build of the mirror ({@link #mirrorNodeImages}) its
+     * copy, and {@code store-seed} puts the same two in the store, where the mirror's releases read
+     * them.
      * <p>
      * <b>Downloaded, checked against the consuming repository's own pin, and only then deployed.</b>
      * {@link MuslToolchain} reads the size and the sha256 out of the Dockerfile that consumes the
@@ -1793,22 +1742,18 @@ public class SeedPhases {
      * <p>
      * <b>{@code deploy:deploy-file} into {@code file:///repo}</b>, so the volume gets the shape a hand
      * upload left on the live platform — the tarball, its {@code .sha1} and {@code .md5}, a
-     * generated pom and the metadata — and {@code store-seed} carries all of it into the store. The
-     * {@code musl-builder} phase's build reads it there: its {@code ADD $MUSL_URL}/{@code ADD
-     * $ZLIB_URL} are rewritten into copies out of that volume ({@link SeedDockerfile#localToolchain}),
-     * so no server is dialled for them. Whatever the volume already holds is skipped, one file at a time.
-     * <p>
-     * <b>With a Go runner too</b> (qits-4812), which needs neither: {@code store-seed} is the only
-     * thing that puts the two in the store, and the releases of qits-mirror-node-daemon and of the
-     * Java runner read them there. {@link #mirrorNodeImages} reads them in the volume.
+     * generated pom and the metadata — and {@code store-seed} carries all of it into the store. A
+     * seed build's {@code ADD $MUSL_URL} and {@code ADD $ZLIB_URL} are rewritten into copies out of
+     * that volume ({@link SeedDockerfile#localToolchain}), so no server is dialled for them.
+     * Whatever the volume already holds is skipped, one file at a time.
      */
     public Phase toolchainSeed() {
         return new Phase("seed-toolchain",
-                "seed the musl toolchain tarballs the musl builder image reads", ctx -> {
-                    Path repo = boot.state.repoDir(TOOLCHAIN_REPO);
+                "seed the musl toolchain tarballs the node mirror is built with", ctx -> {
+                    Path repo = boot.state.repoDir(MIRROR_NODE_DAEMON);
                     List<MuslToolchain.Tarball> declared = MuslToolchain.read(
-                            Files.readString(repo.resolve(MUSL_BUILDER_DOCKERFILE),
-                                    StandardCharsets.UTF_8), MUSL_BUILDER_ORIGIN);
+                            Files.readString(repo.resolve(TOOLCHAIN_DOCKERFILE),
+                                    StandardCharsets.UTF_8), TOOLCHAIN_ORIGIN);
                     boot.docker.ensureVolume(SEED_REPO_VOLUME, ctx::log);
                     boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
                     List<String> inFileRegistry = fileRegistryHolds(declared.stream()
@@ -1881,88 +1826,6 @@ public class SeedPhases {
         return script.toString();
     }
 
-    /**
-     * <b>The musl builder image, {@code qits/graalvmce-musl-builder:jdk-25}</b>, from
-     * the {@link #MUSL_BUILDER_STAGES} of qits-system-runner-daemon's own {@code docker/Dockerfile}.
-     * The {@code system-runner-image} phase compiles the runner inside it.
-     * <p>
-     * The qits-ci-daemon build made this image until qits-ci left the seed (qits-4058); the runner's
-     * Dockerfile pins the same two tarballs, so the image is the same.
-     * <p>
-     * <b>Only those stages</b> ({@link #muslBuilderDockerfile}). The rest of the file compiles the
-     * runner through the platform's registry, which the {@code system-runner-image} phase does in a
-     * container of this image instead. The context is the repository's root, as the file's own
-     * build has it.
-     * <p>
-     * <b>The tarballs are the ones seed-toolchain put in the qits-maven-seed volume</b>, never the
-     * Dockerfile's ARG default. That default names registry.qits.${QITS_DOMAIN}, which during a
-     * bootstrap is the live platform or nothing, so the rewrite turns each {@code ADD $<NAME>_URL}
-     * into a COPY out of the volume, handed in as a named context.
-     * <p>
-     * Skipped when qits-system pins the Go runner: nothing else is compiled in this image.
-     */
-    public Phase muslBuilder() {
-        return new Phase("musl-builder", "build the musl builder image the runner compiles in",
-                ctx -> {
-            skipForGoRunner(ctx, "nothing is compiled in the musl builder image");
-            Path repo = boot.state.repoDir(TOOLCHAIN_REPO);
-            String committed = Files.readString(repo.resolve(MUSL_BUILDER_DOCKERFILE),
-                    StandardCharsets.UTF_8);
-            for (MuslToolchain.Tarball tarball : MuslToolchain.read(committed,
-                    MUSL_BUILDER_ORIGIN)) {
-                ctx.log("  " + tarball.arg() + " -> " + SEED_REPO_VOLUME + ":/"
-                        + tarball.storePath());
-            }
-            String dockerfile = muslBuilderDockerfile(committed);
-            ctx.status("building the musl builder image");
-            Boot.must(boot.docker.buildFromStdin(MUSL_BUILDER_IMAGE, dockerfile,
-                            repo, List.of(),
-                            Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME), ctx::log),
-                    "the musl builder image failed to build");
-            ctx.note(MUSL_BUILDER_IMAGE);
-        });
-    }
-
-    /**
-     * The Dockerfile {@link #muslBuilder} builds: the toolchain stages of the runner's, cut out of
-     * it, with the tarballs from the volume. Cut first, so that {@link SeedDockerfile#refuseServers}
-     * judges what is built and not the stages that are not.
-     */
-    static String muslBuilderDockerfile(String committed) {
-        String stages = SeedDockerfile.stages(committed, MUSL_BUILDER_ORIGIN, MUSL_BUILDER_STAGES);
-        return SeedDockerfile.refusePlatformBases(SeedDockerfile.localToolchain(
-                SeedDockerfile.rewrite(stages), MUSL_BUILDER_ORIGIN,
-                MuslToolchain.read(committed, MUSL_BUILDER_ORIGIN)), MUSL_BUILDER_ORIGIN);
-    }
-
-    // --- the runner library, and the golden masters the seed's builds resolve ---------------------
-
-    /** The property qits-system-runner-daemon pins the runner library by. */
-    static final String RUNNER_PIN_PROPERTY = "qits.runner.version";
-
-    /**
-     * <b>The {@code qits.runner.version} the seed's one runner consumer pins</b>:
-     * qits-system-runner-daemon at the tag qits-system pins. The Go qits-system (qits-4784)
-     * compiles against no runner jar, and neither does the Go runner: with a pin of that one there
-     * is no version.
-     */
-    List<String> runnerVersions() throws IOException {
-        SystemRunner runner = systemRunner(boot);
-        if (runner.go()) {
-            return List.of();
-        }
-        String version = runner.version();
-        String runnerPom = boot.git.fileAt(boot.state.repoDir("system-runner-daemon"),
-                version, PinnedVersions.ROOT_POM);
-        if (runnerPom == null) {
-            throw new IllegalStateException("qits-system pins the runner at " + version + " and the "
-                    + PlatformModel.repo("system-runner-daemon") + " checkout has no such tag. Fetch "
-                    + "the tags of " + boot.state.repoDir("system-runner-daemon") + " (git fetch "
-                    + "--tags) and rerun");
-        }
-        return List.of(protocolPin(runnerPom, RUNNER_PIN_PROPERTY, "qits-system-runner-daemon"));
-    }
-
     // --- the contract jars: golden masters and pacts (qits-1547, qits-889) -----------------------
 
     /**
@@ -1978,11 +1841,8 @@ public class SeedPhases {
      *       contracts kit ({@code qits-eventstream-contracts}) COMPILES against its provider's
      *       golden masters, and
      *       a consumer resolving the kit resolves those transitively;
-     *   <li>qits-system-runner-daemon at qits-system's pin and qits-runner-javalib at every version
-     *       {@link #runnerVersions} names, as before qits-889;
-     *   <li>with a pin of the Go runner, qits-runner-javalib as it stands (qits-4812). No seed build
-     *       reads it then, but the train still releases it, and that build finds its golden masters
-     *       in the store only because {@code store-seed} put them there.
+     *   <li>the root pom of qits-platform-access-monorepo at the releases {@link #workspaceImages}
+     *       names, and of the node mirror at the releases {@link #mirrorNodeVersions} names.
      * </ul>
      */
     List<String> contractPoms(PhaseContext ctx) throws IOException {
@@ -1998,18 +1858,6 @@ public class SeedPhases {
                 poms.add(boot.git.fileAt(boot.state.repoDir(library), version,
                         PinnedVersions.ROOT_POM));
             }
-        }
-        SystemRunner runner = systemRunner(boot);
-        if (runner.go()) {
-            poms.add(Files.readString(boot.state.repoDir("runner")
-                    .resolve(PinnedVersions.ROOT_POM), StandardCharsets.UTF_8));
-        } else {
-            poms.add(boot.git.fileAt(boot.state.repoDir(runner.repository()), runner.version(),
-                    PinnedVersions.ROOT_POM));
-        }
-        for (String version : runnerVersions()) {
-            poms.add(boot.git.fileAt(boot.state.repoDir("runner"), version,
-                    PinnedVersions.ROOT_POM));
         }
         // THE WORKSPACE-SIDE NATIVE BUILD (qits-889): the qits binary at the tags workspaceImages
         // names. Its suite's pacts and golden masters are pinned in its root pom like everyone
@@ -2376,122 +2224,13 @@ public class SeedPhases {
         return script.toString();
     }
 
-    /**
-     * Drops every TEST-scoped dependency from a tree's MODULE poms, in the container's copy only.
-     * POSIX {@code awk} and nothing else, so it runs in any image: a {@code <dependency>} block is
-     * held until its {@code </dependency>} and dropped when it carries {@code <scope>test</scope>}.
-     * It was perl first, which the alpine CI image this repository's own suite runs in has not
-     * got. The seed builds jars with
-     * {@code -DskipTests} and Maven resolves test scope regardless, so a
-     * test-only dependency a cold platform cannot hold — qits-runner-protocol's suite reads the
-     * retired {@code qits-ci-runner-protocol} — would fail a build whose jars never touch it. The
-     * root pom is left alone: its dependency management is what a module's version-less entry
-     * reads, and a test dependency a module declares only through it stays resolvable.
-     */
-    static String stripTestDependencies(String tree) {
-        return "find " + tree + " -mindepth 2 -name pom.xml -not -path '*/target/*'"
-                + " | while read -r pom; do awk '"
-                + "inside { block = block \"\\n\" $0 } "
-                + "!inside && /<dependency>/ { inside = 1; block = $0 } "
-                + "!inside { print; next } "
-                + "/<\\/dependency>/ { inside = 0; if (block !~ /<scope>test<\\/scope>/) print block }"
-                + "' \"$pom\" > \"$pom.strip\" && mv \"$pom.strip\" \"$pom\"; done\n";
-    }
-
-    /**
-     * <b>qits-runner-javalib — qits-runner-protocol, qits-runner-toolkit, the harness and
-     * qits-runner-toolkit-contracts — at every version the seed's runner consumers pin, into the
-     * file repository.</b> Built from the release TAG, the whole reactor; the store gets the jars
-     * from {@code store-seed}.
-     * <p>
-     * The native build of qits-system's runner compiles against the protocol and the toolkit, and
-     * against the contracts module at test scope, and nothing else on a
-     * cold platform could put any of the four in a registry: the library is no deployable and no
-     * release publisher. Before qits-1547 the CI runner's build read the same jars from the
-     * PUBLIC registry by its pom default, which a cold host with no credential for it cannot.
-     * <p>
-     * <b>The test scope is stripped from the module poms first</b> ({@link
-     * #stripTestDependencies}): the reactor's suites read four providers' golden masters and the
-     * retired CI runner's contract, none of which a cold platform holds or a jar needs. The
-     * golden masters the contracts module COMPILES against and the qits-containers-driver the
-     * toolkit is written against are in the file repository already ({@code seed-golden-masters},
-     * {@code maven-seed}).
-     * <p>
-     * Skipped when qits-system pins the Go runner, which compiles against no jar.
-     */
-    public Phase runnerSeed() {
-        return new Phase("seed-qits-runner",
-                "seed qits-runner-javalib at the versions its consumers pin", ctx -> {
-            skipForGoRunner(ctx, "no seed build resolves qits-runner-javalib");
-            List<String> versions = runnerVersions();
-            boot.docker.ensureVolume(SEED_REPO_VOLUME, ctx::log);
-            boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
-            List<String> toFile = new ArrayList<>();
-            List<String> held = fileRegistryHolds(versions.stream()
-                    .map(v -> protocolStorePath(RUNNER_PROBE_ARTIFACT, v)).toList());
-            for (String version : versions) {
-                if (boot.git.fileAt(boot.state.repoDir("runner"), version,
-                        PinnedVersions.ROOT_POM) == null) {
-                    throw new IllegalStateException("the seed's runner consumers pin "
-                            + RUNNER_PIN_PROPERTY + " " + version + " and the "
-                            + PlatformModel.repo("runner") + " checkout has no such tag. Fetch "
-                            + "the tags of " + boot.state.repoDir("runner") + " (git fetch "
-                            + "--tags) and rerun");
-                }
-                boolean seeded = held.contains(protocolStorePath(RUNNER_PROBE_ARTIFACT, version));
-                ctx.log("  qits-runner " + version + " — file registry: "
-                        + (seeded ? "held" : "to seed"));
-                if (!seeded) {
-                    toFile.add(version);
-                }
-            }
-            if (toFile.isEmpty()) {
-                ctx.skip("the file registry holds qits-runner " + String.join(", ", versions));
-            }
-            String cid = create(ctx, temporary("maven:3.9-eclipse-temurin-25")
-                    .user("root").entrypoint("sh")
-                    .volume(SEED_REPO_VOLUME + ":/repo").volume(MAVEN_CACHE_MOUNT)
-                    .args("-c", runnerScript(toFile)));
-            for (String version : toFile) {
-                copyTag(ctx, "runner", version, cid, publishTree(version));
-            }
-            startAndReap(ctx, cid, "the qits-runner seed failed");
-            ctx.note(String.join(", ", versions));
-        });
-    }
-
-    /** The jar the runner seed probes a version by: the one every consumer compiles against. */
-    static final String RUNNER_PROBE_ARTIFACT = "qits-runner-toolkit";
-
-    /** The settings, the purge, then per version: the strip and the deploy into the volume. */
-    static String runnerScript(List<String> versions) {
-        StringBuilder script = new StringBuilder("set -eu\n").append(seedSettings())
-                .append(MAVEN_PURGE_QITS);
-        for (String version : versions) {
-            String tree = publishTree(version);
-            script.append(stripTestDependencies(tree))
-                    .append("cd ").append(tree)
-                    .append(" && mvn -B -ntp -s /root/.m2/settings.xml deploy -DskipTests")
-                    .append(MAVEN_REPO_LOCAL).append(SEED_DEPLOYMENT).append('\n');
-        }
-        return script.toString();
-    }
-
     // --- the target's runner image ---------------------------------------------------------------
 
-    /** The Java runner's image repository, as its own release publishes it. */
-    static final String SYSTEM_RUNNER_IMAGE = "qits/qits-system-runner";
+    /** The runner's image, as the release of {@link #SYSTEM_RUNNER_REPO} publishes it. */
+    static final String SYSTEM_RUNNER_IMAGE = "qits/qits-system-runner-go";
 
-    /**
-     * The Go runner's (qits-4812). Its release publishes under a name of its own, so that a new Go
-     * release is no newer version of the Java image.
-     */
-    static final String GO_SYSTEM_RUNNER_IMAGE = "qits/qits-system-runner-go";
-
-    /** The runner images this boot can build, and the model name of the repository of each. */
-    static final Map<String, String> SYSTEM_RUNNERS = Map.of(
-            SYSTEM_RUNNER_IMAGE, "system-runner-daemon",
-            GO_SYSTEM_RUNNER_IMAGE, "system-runner-godaemon");
+    /** The model name of the repository the runner is built from. */
+    static final String SYSTEM_RUNNER_REPO = "system-runner-godaemon";
 
     /** The file of qits-system that pins the images every target runs. It embeds this file. */
     static final String SYSTEM_PINS_FILE = "internal/config/Dockerfile.pins";
@@ -2500,134 +2239,33 @@ public class SeedPhases {
     static final String SYSTEM_RUNNER_ARG = "SYSTEM_RUNNER";
 
     /**
-     * <b>WHICH RUNNER THIS BOOT BUILDS AND STARTS: the one qits-system pins.</b> qits-system tells
-     * every connected runner of another version to upgrade to its pin — so a runner built at any
-     * other version would be told to pull an image no registry of a cold platform holds. Read from
-     * the system checkout on every ask, so the build arm and a warm rerun cannot disagree.
-     * <p>
-     * <b>The image name in the pin says which runner it is</b> (qits-4812): the Java one or the Go
-     * one. Everything that differs between the two asks the answer of this method.
+     * <b>WHICH RUNNER THIS BOOT BUILDS AND STARTS: the release qits-system pins.</b> qits-system
+     * tells every connected runner of another version to upgrade to its pin — so a runner built at
+     * any other version would be told to pull an image no registry of a cold platform holds. Read
+     * from the system checkout on every ask, so the build arm and a warm rerun cannot disagree.
      */
-    static SystemRunner systemRunner(Boot boot) throws IOException {
+    static String systemRunnerVersion(Boot boot) throws IOException {
         return systemRunnerPin(Files.readString(boot.state.repoDir("system")
                 .resolve(SYSTEM_PINS_FILE), StandardCharsets.UTF_8));
     }
 
     /**
-     * The runner qits-system pins.
-     *
-     * @param image      its image repository, a key of {@link #SYSTEM_RUNNERS}
-     * @param repository the model name of the repository that releases it
-     * @param version    the pinned version, which is that repository's release tag
+     * The release of {@link #SYSTEM_RUNNER_IMAGE} that {@link #SYSTEM_PINS_FILE} pins, or a refusal
+     * that names what is wrong. qits-system can still name the Java runner's image there, which
+     * nothing builds any more (qits-4858).
      */
-    record SystemRunner(String image, String repository, String version) {
-
-        boolean go() {
-            return GO_SYSTEM_RUNNER_IMAGE.equals(image);
-        }
-
-        /** The image as the host daemon holds it after the build: {@code <image>:<pin>}. */
-        String localName() {
-            return SeedPhases.image(image, version);
-        }
-    }
-
-    /** The runner {@link #SYSTEM_PINS_FILE} pins, or a refusal that names what is wrong. */
-    static SystemRunner systemRunnerPin(String pins) {
+    static String systemRunnerPin(String pins) {
         String reference = SeedDockerfile.argDefault(pins, SYSTEM_RUNNER_ARG);
         String version = SeedDockerfile.tagOf(reference);
-        if (version != null && version.matches("[0-9][0-9.]*")) {
-            for (Map.Entry<String, String> runner : SYSTEM_RUNNERS.entrySet()) {
-                if (reference.endsWith("/" + runner.getKey() + ":" + version)) {
-                    return new SystemRunner(runner.getKey(), runner.getValue(), version);
-                }
-            }
+        if (version != null && version.matches("[0-9][0-9.]*")
+                && reference.endsWith("/" + image(SYSTEM_RUNNER_IMAGE, version))) {
+            return version;
         }
         throw new IllegalStateException("qits-system's " + SYSTEM_PINS_FILE + " says `ARG "
                 + SYSTEM_RUNNER_ARG + "=" + reference + "`, and this boot builds a released "
-                + SYSTEM_RUNNER_IMAGE + " from " + PlatformModel.repo("system-runner-daemon")
-                + " or " + GO_SYSTEM_RUNNER_IMAGE + " from "
-                + PlatformModel.repo("system-runner-godaemon") + " and no other runner. If the pin "
-                + "moved to another image, teach SeedPhases.systemRunnerImage to build that one");
-    }
-
-    /** Ends a phase only the Java runner's build needs, when qits-system pins the Go one. */
-    private void skipForGoRunner(PhaseContext ctx, String reason) throws IOException {
-        SystemRunner runner = systemRunner(boot);
-        if (runner.go()) {
-            ctx.skip("qits-system pins the Go runner " + runner.localName() + ", so " + reason);
-        }
-    }
-
-    /**
-     * <b>The {@code image} stage of the runner's Dockerfile, fed a binary that is already built.</b>
-     * <p>
-     * The repository's Dockerfile compiles and packages in one file: a {@code build} stage on the
-     * musl toolchain and an {@code image} stage that copies the binary out of it. This boot does
-     * the compile in a container of the musl builder image, on the shared maven cache — so
-     * what it needs of the Dockerfile is the last stage alone, with its one
-     * {@code COPY --from=build} turned into a copy from the build context. Everything else in that
-     * stage is the repository's and stays the repository's: the base image, the state directory,
-     * the entrypoint.
-     * <p>
-     * The {@code ARG}s above the first {@code FROM} ride along, because a {@code FROM} may name
-     * one. A Dockerfile with no such stage, or whose stage copies nothing from {@code build},
-     * stops the boot: guessing at a changed file would start a container with no runner in it.
-     *
-     * @param binary the binary's file name in the build context
-     */
-    static String runnerImageStage(String dockerfile, String binary) {
-        List<String> lines = dockerfile.lines().toList();
-        StringBuilder stage = new StringBuilder();
-        int from = -1;
-        boolean beforeFirstFrom = true;
-        for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i).strip();
-            if (line.regionMatches(true, 0, "FROM ", 0, 5)) {
-                beforeFirstFrom = false;
-                if (line.matches("(?i)FROM\\s+.*\\s+AS\\s+image")) {
-                    from = i;
-                }
-            } else if (beforeFirstFrom && line.regionMatches(true, 0, "ARG ", 0, 4)) {
-                stage.append(line).append('\n');
-            }
-        }
-        if (from < 0) {
-            throw new IllegalStateException("the runner's docker/Dockerfile has no `FROM … AS "
-                    + "image` stage — this boot packages the runner from that stage and cannot "
-                    + "guess at another");
-        }
-        boolean copied = false;
-        for (String line : lines.subList(from, lines.size())) {
-            java.util.regex.Matcher copy = java.util.regex.Pattern.compile(
-                    "^\\s*COPY\\s+--from=build\\s+\\S+\\s+(\\S+)\\s*$").matcher(line);
-            if (copy.matches()) {
-                stage.append("COPY ").append(binary).append(' ').append(copy.group(1)).append('\n');
-                copied = true;
-            } else {
-                stage.append(line).append('\n');
-            }
-        }
-        if (!copied) {
-            throw new IllegalStateException("the image stage of the runner's docker/Dockerfile "
-                    + "copies nothing from its build stage — there is no line to hand the binary "
-                    + "this boot built to");
-        }
-        return SeedDockerfile.rewrite(stage.toString());
-    }
-
-    /**
-     * The runner's native compile, in the builder container, with the file repository mounted:
-     * this reactor resolves qits jars
-     * (qits-runner-protocol, qits-runner-toolkit, and at test scope qits-runner-toolkit-contracts
-     * and a golden master), which {@code seed-qits-runner} and {@code seed-golden-masters} put in
-     * the volume and Maven Central never will. Everything else comes from Central direct.
-     */
-    static String systemRunnerBuildScript() {
-        return seedSettings() + MAVEN_PURGE_QITS
-                + "cd /qits-build && ./mvnw -B -ntp -s /root/.m2/settings.xml -pl system-runner -am"
-                + " package -Dnative -DskipTests -Dquarkus.native.container-build=false"
-                + MAVEN_REPO_LOCAL + SEED_REPOSITORY_URL;
+                + SYSTEM_RUNNER_IMAGE + " from " + PlatformModel.repo(SYSTEM_RUNNER_REPO)
+                + " and no other runner: the Java runner qits/qits-system-runner is retired. "
+                + "Release a qits-system that pins " + SYSTEM_RUNNER_IMAGE + " and rerun");
     }
 
     /**
@@ -2636,12 +2274,11 @@ public class SeedPhases {
      * Since the CI step of epic qits-1481 (qits-1547) every CI run is a lease on a qits-system
      * target, so the first release replay of a bootstrap runs on this host's target or nowhere —
      * and a cold platform has no registry to pull the target's runner from and no CI to build it
-     * with. So this program builds the first one: the Java runner straight after
-     * {@code musl-builder} and in the image that phase just made from the runner's own Dockerfile,
-     * the Go runner as every other Go image of the seed ({@link #goSystemRunner}). It replaced the
-     * qits-ci-runner image this phase built until the CI runner retired.
+     * with. So this program builds the first one, from the runner's own Dockerfile and as every
+     * other Go image of the seed: a Go build out of the {@code qits-maven-seed} volume. The version
+     * is a build argument, and it is what the runner says in its hello.
      * <p>
-     * <b>From the TAG, and the tag is qits-system's pin</b> — see {@link #systemRunner}.
+     * <b>From the TAG, and the tag is qits-system's pin</b> — see {@link #systemRunnerVersion}.
      * The checkout stands on main and is not what is built.
      * <p>
      * <b>Tagged twice</b>: under the bare name the build loads it as, and under the registry name
@@ -2651,110 +2288,55 @@ public class SeedPhases {
      * pulls nothing.
      * <p>
      * <b>An image this daemon already holds is not built again</b>: the tag carries the version,
-     * and a version names one commit. That is every rerun, and it is what makes this phase cost a
-     * native build once per pin rather than once per boot.
+     * and a version names one commit. That is every rerun.
      */
     public Phase systemRunnerImage() {
         return new Phase("system-runner-image", "build the target runner image qits-system pins",
                 ctx -> {
-            SystemRunner runner = systemRunner(boot);
-            String version = runner.version();
-            String image = runner.localName();
-            List<String> tags = List.of(
-                    PipelinePhases.targetRunnerImage(boot.config.requiredDomain(), runner));
+            String version = systemRunnerVersion(boot);
+            String image = image(SYSTEM_RUNNER_IMAGE, version);
+            List<String> tags = List.of(publicName(SYSTEM_RUNNER_IMAGE, version));
             if (boot.docker.imageExists(image)) {
                 tag(ctx, image, tags);
                 ctx.skip(image + " is already on this host");
             }
-            Path repo = boot.state.repoDir(runner.repository());
-            String dockerfile = boot.git.fileAt(repo, version, PlatformModel.dockerfilePath(
-                    runner.repository()));
-            if (dockerfile == null) {
+            Path repo = boot.state.repoDir(SYSTEM_RUNNER_REPO);
+            String committed = boot.git.fileAt(repo, version,
+                    PlatformModel.dockerfilePath(SYSTEM_RUNNER_REPO));
+            if (committed == null) {
                 throw new IllegalStateException("qits-system pins the runner at " + version
-                        + " and the " + PlatformModel.repo(runner.repository()) + " checkout "
+                        + " and the " + PlatformModel.repo(SYSTEM_RUNNER_REPO) + " checkout "
                         + "has no such tag, so there is nothing to build " + image + " from. "
                         + "Fetch the tags of " + repo + " (git fetch --tags) and rerun");
             }
-            if (runner.go()) {
-                goSystemRunner(ctx, runner, dockerfile);
-                tag(ctx, image, tags);
-                ctx.note(version);
-                return;
-            }
-            String stage = runnerImageStage(dockerfile, "qits-system-runner");
-
-            boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
-            // The builder container, with the file repository mounted read-only: the builder
-            // image entrypoints to native-image itself, and this reactor resolves qits jars out
-            // of the volume (Maven Central for the rest).
-            boot.docker.ensureVolume(SEED_REPO_VOLUME, ctx::log);
-            String cid = create(ctx, temporary(MUSL_BUILDER_IMAGE)
-                    .user("root").entrypoint("bash")
-                    .memory("6g").cpuQuota(400000).cpusetCpus("0-3")
-                    .volume(SEED_REPO_VOLUME + ":/repo:ro").volume(MAVEN_CACHE_MOUNT)
-                    .args("-c", systemRunnerBuildScript()));
-            // The build directory sits under the sources directory because the image build below
-            // mounts it as its context, and that mount is resolved by the HOST's daemon.
-            Path context = boot.state.srcDir.resolve(".exports").resolve("qits-system-runner-image");
+            Path tree = exportTree(ctx, SYSTEM_RUNNER_REPO, version);
             try {
-                copyTag(ctx, "system-runner-daemon", version, cid, "/qits-build");
-                ctx.status("cold musl native build of the system-runner");
-                ProcessResult run = boot.docker.startAttached(cid, ctx::log);
-                if (!run.ok()) {
-                    throw new IllegalStateException("system-runner build failed\n"
-                            + run.tailText(20));
+                List<GoSeed.Module> modules = goSeedModules(tree);
+                String dockerfile = systemRunnerDockerfile(committed, version, modules);
+                if (!modules.isEmpty()) {
+                    ctx.status("copying " + PlatformModel.repo(SYSTEM_RUNNER_REPO)
+                            + "'s platform Go modules into " + SEED_REPO_VOLUME);
+                    goSources(ctx, modules);
                 }
-                Files.createDirectories(context);
-                Boot.must(boot.docker.copyOut(cid,
-                                "/qits-build/system-runner/target/qits-system-runner",
-                                context.resolve("qits-system-runner").toString(),
-                                Duration.ofMinutes(30), ctx::log),
-                        "copying the runner binary out failed");
-                ctx.status("packaging " + image);
-                Boot.must(boot.docker.buildFromStdin(image, stage, context, List.of(), ctx::log),
+                ctx.status("Go build of " + image);
+                Boot.must(boot.docker.buildSeedImage(image, dockerfile, tree,
+                                List.of("QITS_VERSION=" + version),
+                                Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
+                                List.of(), null, null, ctx::log),
                         "build of " + image + " failed");
             } finally {
-                boot.docker.removeContainer(cid, null);
-                Files.deleteIfExists(context.resolve("qits-system-runner"));
-                Files.deleteIfExists(context);
+                removeTree(SYSTEM_RUNNER_REPO, tree);
             }
             tag(ctx, image, tags);
             ctx.note(version);
         });
     }
 
-    /**
-     * <b>The Go runner's image</b> (qits-4812), from its own Dockerfile at the pinned tag: a Go
-     * build out of the {@code qits-maven-seed} volume, as {@link #workspaceImageSeed}'s. The version
-     * is a build argument, and it is what the runner says in its hello.
-     */
-    private void goSystemRunner(PhaseContext ctx, SystemRunner runner, String committed)
-            throws IOException {
-        Path tree = exportTree(ctx, runner.repository(), runner.version());
-        try {
-            List<GoSeed.Module> modules = goSeedModules(tree);
-            String dockerfile = goSystemRunnerDockerfile(committed, runner, modules);
-            if (!modules.isEmpty()) {
-                ctx.status("copying " + PlatformModel.repo(runner.repository())
-                        + "'s platform Go modules into " + SEED_REPO_VOLUME);
-                goSources(ctx, modules);
-            }
-            ctx.status("Go build of " + runner.localName());
-            Boot.must(boot.docker.buildSeedImage(runner.localName(), dockerfile, tree,
-                            List.of("QITS_VERSION=" + runner.version()),
-                            Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
-                            List.of(), null, null, ctx::log),
-                    "build of " + runner.localName() + " failed");
-        } finally {
-            removeTree(runner.repository(), tree);
-        }
-    }
-
-    /** The Go runner's Dockerfile as {@link #goSystemRunner} builds it. */
-    static String goSystemRunnerDockerfile(String committed, SystemRunner runner,
-                                           List<GoSeed.Module> modules) {
-        String origin = PlatformModel.repo(runner.repository()) + "@" + runner.version() + "/"
-                + PlatformModel.dockerfilePath(runner.repository());
+    /** The runner's Dockerfile as {@link #systemRunnerImage} builds it. */
+    static String systemRunnerDockerfile(String committed, String version,
+                                         List<GoSeed.Module> modules) {
+        String origin = PlatformModel.repo(SYSTEM_RUNNER_REPO) + "@" + version + "/"
+                + PlatformModel.dockerfilePath(SYSTEM_RUNNER_REPO);
         return SeedDockerfile.refusePlatformBases(SeedDockerfile.localGo(
                 SeedDockerfile.rewrite(committed), origin, modules), origin);
     }
@@ -2805,16 +2387,10 @@ public class SeedPhases {
             built.merge(library, "libraries into " + SEED_REPO_VOLUME, (a, b) -> a + "; " + b);
         }
         built.put("oci", "the step images and qits/build-images/node-browser-base");
-        // Of the two runners only the one qits-system pins is built.
-        SYSTEM_RUNNERS.forEach((image, repository) ->
-                built.put(repository, image + " when qits-system pins it"));
-        built.merge(TOOLCHAIN_REPO, "the musl builder image for it, and the musl tarballs",
-                (a, b) -> a + "; " + b);
-        built.put("runner", "qits-runner-javalib into " + SEED_REPO_VOLUME
-                + " for the Java runner, else the golden masters it pins");
+        built.put(SYSTEM_RUNNER_REPO, SYSTEM_RUNNER_IMAGE);
         built.put(PlatformModel.WORKSPACE_DAEMON, "qits/workspace");
         built.put("oci-workspace", "qits/workspace-base");
-        built.put(MIRROR_NODE_DAEMON, MIRROR_NODE_IMAGE);
+        built.put(MIRROR_NODE_DAEMON, MIRROR_NODE_IMAGE + ", and the musl tarballs it is built with");
         built.put("platform-access-monorepo", "the qits binary, qits/qits-platform-access-mcp-service, pacts");
         // Contract sources only: their pacts at the pinned releases.
         for (String readOnly : PlatformModel.READ_ONLY_REPOS) {
@@ -3210,9 +2786,9 @@ public class SeedPhases {
     }
 
     private boolean provided(PipelinePhases.StoreImage image) throws IOException {
-        SystemRunner runner = systemRunner(boot);
-        String repository = image.equals(new PipelinePhases.StoreImage(runner.image(),
-                runner.version())) ? runner.repository() : PINNED_IMAGES.get(image.repository());
+        String repository = image.equals(new PipelinePhases.StoreImage(SYSTEM_RUNNER_IMAGE,
+                systemRunnerVersion(boot))) ? SYSTEM_RUNNER_REPO
+                : PINNED_IMAGES.get(image.repository());
         if (repository != null) {
             return !boot.git.commitOf(boot.state.repoDir(repository), "refs/tags/" + image.tag())
                     .isBlank();
@@ -3478,9 +3054,8 @@ public class SeedPhases {
         if (!missing.isEmpty()) {
             throw new IllegalStateException(origin + " ADDs " + String.join(", ", missing)
                     + ", which the " + SEED_REPO_VOLUME + " volume does not hold. "
-                    + "seed-toolchain seeds what " + MUSL_BUILDER_ORIGIN + " pins; the two "
-                    + "repositories name different toolchains now — teach seed-toolchain "
-                    + "the second pin");
+                    + "seed-toolchain seeds what " + TOOLCHAIN_ORIGIN + " pins at the checkout, and "
+                    + "this release names another toolchain — teach seed-toolchain the second pin");
         }
     }
 
@@ -3720,8 +3295,8 @@ public class SeedPhases {
      * credential the store's publish door demands ("only CI may publish", user ruling 2026-09-13 —
      * the bootstrap is the one exception, and it publishes as {@code qits:ci-run} or not at all).
      * What phase 4's release replays need from the store is the same set — the libraries at every
-     * pinned version, golden masters, pacts (a provider replay resolves them), the protocols, the
-     * runner, the musl toolchain tarballs — so it is uploaded from the volume rather than rebuilt.
+     * pinned version, golden masters, pacts (a provider replay resolves them), the musl toolchain
+     * tarballs — so it is uploaded from the volume rather than rebuilt.
      * <p>
      * <b>ONE container, curl, one {@code PUT} per file</b>, the shape {@code mvn deploy} gives the
      * store's Maven surface ({@code MavenRoutes} in qits-registries): a dumb path store whose

@@ -88,6 +88,7 @@ class SeedSiblingsTest {
         for (String name : SeedPhases.namedBuilds().keySet()) {
             cases.add(check("sources", name, GitModules.FILE, () -> declared(name)));
         }
+        cases.add(check("sources", null, "nothing of the retired Java runner", this::retired));
         cases.add(check("sources", null, "the declarations of every repository",
                 () -> boot.estate()));
         cases.add(check("applications", null, "the deployments.yml of every deployable",
@@ -121,20 +122,12 @@ class SeedSiblingsTest {
                 "the older releases the train pins", this::pinnedReleases));
         cases.add(check("images-publish", null, "the platform images the train's Dockerfiles pin",
                 this::trainImages));
-        cases.add(check("seed-toolchain", SeedPhases.TOOLCHAIN_REPO,
-                SeedPhases.MUSL_BUILDER_DOCKERFILE, () -> SeedPhases.toolchainScript(
-                        MuslToolchain.read(read(SeedPhases.TOOLCHAIN_REPO,
-                                SeedPhases.MUSL_BUILDER_DOCKERFILE),
-                                SeedPhases.MUSL_BUILDER_ORIGIN))));
-        cases.add(check("musl-builder", SeedPhases.TOOLCHAIN_REPO,
-                SeedPhases.MUSL_BUILDER_DOCKERFILE, () -> SeedPhases.muslBuilderDockerfile(
-                        read(SeedPhases.TOOLCHAIN_REPO, SeedPhases.MUSL_BUILDER_DOCKERFILE))));
-        cases.add(check("seed-golden-masters", "runner", PinnedVersions.ROOT_POM,
-                this::runnerLibraryPins));
+        cases.add(check("seed-toolchain", SeedPhases.MIRROR_NODE_DAEMON,
+                SeedPhases.TOOLCHAIN_DOCKERFILE, () -> SeedPhases.toolchainScript(toolchain())));
         cases.add(check("system-runner-image", "system", SeedPhases.SYSTEM_PINS_FILE,
-                () -> runnerImage(SeedPhases.systemRunner(boot))));
-        cases.add(check("system-runner-image", "system-runner-godaemon", "its newest release",
-                this::newestGoRunnerImage));
+                () -> runnerImage(SeedPhases.systemRunnerVersion(boot))));
+        cases.add(check("system-runner-image", SeedPhases.SYSTEM_RUNNER_REPO, "its newest release",
+                this::newestRunnerImage));
         cases.add(check("seed-image-mirror-node", SeedPhases.MIRROR_NODE_DAEMON,
                 "docker/Dockerfile", this::mirrorNode));
         cases.add(check("workspace image pin", PlatformModel.WORKSPACES,
@@ -232,6 +225,29 @@ class SeedSiblingsTest {
             throw new IllegalStateException(repository + " is declared and "
                     + boot.state.wrapperCheckout(name) + " holds no checkout");
         }
+    }
+
+    /**
+     * <b>A repository that is being archived is in the wrapper today and gone tomorrow, and this run
+     * is the same</b> (qits-4858): the sources directory does not hold it, and the phases read every
+     * repository out of that directory. Named here, not asked of the model, which decides it.
+     */
+    private void retired() throws IOException {
+        try (Stream<Path> sources = Files.list(boot.state.srcDir)) {
+            List<String> read = sources.map(path -> path.getFileName().toString())
+                    .filter(Set.of("qits-system-runner-daemon", "qits-runner-javalib")::contains)
+                    .toList();
+            if (!read.isEmpty()) {
+                throw new IllegalStateException("a bootstrap still clones "
+                        + String.join(", ", read));
+            }
+        }
+    }
+
+    /** The tarballs seed-toolchain puts into the volume. */
+    private List<MuslToolchain.Tarball> toolchain() throws IOException {
+        return MuslToolchain.read(read(SeedPhases.MIRROR_NODE_DAEMON,
+                SeedPhases.TOOLCHAIN_DOCKERFILE), SeedPhases.TOOLCHAIN_ORIGIN);
     }
 
     /**
@@ -495,7 +511,7 @@ class SeedSiblingsTest {
         }
         // And the two publishing phases really push what the check above counts on.
         List<PipelinePhases.StoreImage> pushed = new ArrayList<>(PipelinePhases.storeImages(
-                SeedPhases.systemRunner(boot), seed.workspaceStoreImages()));
+                SeedPhases.systemRunnerVersion(boot), seed.workspaceStoreImages()));
         PlatformModel.SEED_DEPLOYED.forEach(name -> pushed.add(PipelinePhases.seedStoreImage(name,
                 PlatformModel.newestRelease(boot.git.tagsNewestFirst(boot.state.repoDir(name),
                         "main")))));
@@ -553,43 +569,22 @@ class SeedSiblingsTest {
         }
     }
 
-    /** What a runner's image is built from, at one release: the Java runner's or the Go one's. */
-    private void runnerImage(SeedPhases.SystemRunner runner) throws IOException {
-        String dockerfile = fileAt(runner.repository(), runner.version(),
-                PlatformModel.dockerfilePath(runner.repository()));
-        if (runner.go()) {
-            List<GoSeed.Module> modules = GoSeed.modules(
-                    fileAt(runner.repository(), runner.version(), "go.mod"));
-            SeedPhases.goSystemRunnerDockerfile(dockerfile, runner, modules);
-            goSources(modules);
-        } else {
-            seed.runnerVersions();
-            SeedPhases.runnerImageStage(dockerfile, "qits-system-runner");
-        }
+    /** What the runner's image is built from, at one release. */
+    private void runnerImage(String version) throws IOException {
+        String name = SeedPhases.SYSTEM_RUNNER_REPO;
+        List<GoSeed.Module> modules = GoSeed.modules(fileAt(name, version, "go.mod"));
+        SeedPhases.systemRunnerDockerfile(fileAt(name, version, PlatformModel.dockerfilePath(name)),
+                version, modules);
+        goSources(modules);
     }
 
     /**
-     * The golden masters qits-runner-javalib pins are packed whichever runner is pinned (qits-4812):
-     * its release in the train reads them from the store.
+     * The runner's newest release, whatever qits-system pins (qits-4812): a change there that this
+     * boot cannot build is found before the pin moves to it.
      */
-    private void runnerLibraryPins() throws IOException {
-        List<String> versions = seed.runnerVersions();
-        List<String> poms = seed.contractPoms(new Recorder());
-        if (versions.isEmpty() ? !poms.contains(read("runner", PinnedVersions.ROOT_POM))
-                : !poms.contains(fileAt("runner", versions.getFirst(), PinnedVersions.ROOT_POM))) {
-            throw new IllegalStateException("seed-golden-masters does not read its pins");
-        }
-    }
-
-    /**
-     * The Go runner's newest release, whatever qits-system pins (qits-4812): a change there that
-     * this boot cannot build is found before the pin moves to it.
-     */
-    private void newestGoRunnerImage() throws IOException {
-        String name = SeedPhases.SYSTEM_RUNNERS.get(SeedPhases.GO_SYSTEM_RUNNER_IMAGE);
-        runnerImage(new SeedPhases.SystemRunner(SeedPhases.GO_SYSTEM_RUNNER_IMAGE, name,
-                PlatformModel.newestRelease(boot.git.tagsNewestFirst(boot.state.repoDir(name),
-                        "main"))));
+    private void newestRunnerImage() throws IOException {
+        runnerImage(PlatformModel.newestRelease(boot.git.tagsNewestFirst(
+                boot.state.repoDir(SeedPhases.SYSTEM_RUNNER_REPO), "main")));
     }
 
     /**
@@ -605,9 +600,7 @@ class SeedSiblingsTest {
             String origin = PlatformModel.repo(SeedPhases.MIRROR_NODE_DAEMON) + "@" + version;
             String committed = fileAt(SeedPhases.MIRROR_NODE_DAEMON, version, "docker/Dockerfile");
             SeedPhases.qitsCliDockerfile(committed, origin, List.of());
-            List<String> seeded = MuslToolchain.read(read(SeedPhases.TOOLCHAIN_REPO,
-                            SeedPhases.MUSL_BUILDER_DOCKERFILE), SeedPhases.MUSL_BUILDER_ORIGIN)
-                    .stream().map(MuslToolchain.Tarball::storePath).toList();
+            List<String> seeded = toolchain().stream().map(MuslToolchain.Tarball::storePath).toList();
             for (MuslToolchain.Tarball tarball : MuslToolchain.references(committed, origin)) {
                 if (!seeded.contains(tarball.storePath())) {
                     throw new IllegalStateException(origin + " reads " + tarball.storePath()

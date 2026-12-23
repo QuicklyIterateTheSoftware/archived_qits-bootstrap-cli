@@ -86,13 +86,11 @@ class TrainImagesTest {
         String consumer = "ARG WORKSPACE_IMAGE=" + REGISTRY + "qits/workspace:" + OLD + "\n";
         commit(PlatformModel.WORKSPACES, OLD, Map.of("docker/Dockerfile", consumer));
         commit(PlatformModel.PROJECTS, OLD, Map.of("docker/Dockerfile", consumer));
-        commit("system-runner-daemon", OLD, Map.of("pom.xml", "<project><properties><"
-                + SeedPhases.RUNNER_PIN_PROPERTY + ">1</" + SeedPhases.RUNNER_PIN_PROPERTY
-                + "></properties></project>\n"));
+        commit("system-runner-godaemon", OLD, Map.of("a", "a"));
         commit("mirror-node-daemon", OLD, Map.of("pom.xml", "<project><version>" + OLD
                 + "</version></project>\n", "docker/Dockerfile", mirrorDockerfile()));
         commit("system", OLD, Map.of(SeedPhases.SYSTEM_PINS_FILE,
-                "ARG SYSTEM_RUNNER=" + REGISTRY + "qits/qits-system-runner:" + OLD
+                "ARG SYSTEM_RUNNER=" + REGISTRY + "qits/qits-system-runner-go:" + OLD
                         + "\nARG MIRROR_NODE=" + REGISTRY + "qits/qits-mirror-node:" + OLD + "\n"));
     }
 
@@ -102,7 +100,7 @@ class TrainImagesTest {
         SeedPhases seed = new SeedPhases(boot);
 
         List<PipelinePhases.StoreImage> pushed = PipelinePhases.storeImages(
-                SeedPhases.systemRunner(boot), seed.workspaceStoreImages());
+                SeedPhases.systemRunnerVersion(boot), seed.workspaceStoreImages());
 
         assertThat(pushed).contains(
                 new PipelinePhases.StoreImage("qits/qits-release", OLD),
@@ -181,7 +179,7 @@ class TrainImagesTest {
     @Test
     void aPinnedNodeMirrorWithoutItsReleaseIsNamed() throws Exception {
         commit("system", NEW, Map.of(SeedPhases.SYSTEM_PINS_FILE, "ARG SYSTEM_RUNNER=" + REGISTRY
-                + "qits/qits-system-runner:" + OLD + "\nARG MIRROR_NODE=" + REGISTRY
+                + "qits/qits-system-runner-go:" + OLD + "\nARG MIRROR_NODE=" + REGISTRY
                 + "qits/qits-mirror-node:2026.1223.999\n"));
 
         assertThat(new SeedPhases(boot).unprovidedImages()).containsExactly(
