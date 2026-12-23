@@ -1,8 +1,11 @@
 package eu.wohlben.qits.cli.bootstrap.platform;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -69,13 +72,20 @@ public final class GoSeed {
     /**
      * Every platform module a {@code go.mod} requires, direct and indirect: a tidy {@code go.mod}
      * lists every module of the build, so these are all a build resolves. A module the file
-     * requires twice is named once.
+     * requires twice is named once, and one it replaces with a directory of its own is not
+     * downloaded, so it is left out.
      *
      * @throws IllegalStateException for a platform module whose version is no platform release
      */
     public static List<Module> modules(String goMod) {
+        List<Module> modules = requirements(goMod);
+        modules.forEach(Module::release);
+        return modules;
+    }
+
+    private static List<Module> requirements(String goMod) {
         List<Module> modules = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
+        Set<String> seen = locallyReplaced(goMod);
         boolean block = false;
         for (String raw : goMod.split("\n")) {
             String line = raw.replaceAll("//.*", "").strip();
@@ -101,23 +111,77 @@ public final class GoSeed {
             if (parts.length < 2) {
                 continue;
             }
-            Matcher platform = PLATFORM_MODULE.matcher(parts[0]);
-            if (!platform.matches() || !seen.add(parts[0])) {
-                continue;
+            if (platformModule(parts[0]) && seen.add(parts[0])) {
+                modules.add(module(parts[0], parts[1]));
             }
-            Module module = new Module(parts[0], parts[1], platform.group(1), platform.group(2));
-            module.release();
-            modules.add(module);
         }
         return List.copyOf(modules);
     }
 
+    private static Module module(String path, String version) {
+        Matcher platform = PLATFORM_MODULE.matcher(path);
+        if (!platform.matches()) {
+            throw new IllegalArgumentException(path + " is no platform module");
+        }
+        return new Module(path, version, platform.group(1), platform.group(2));
+    }
+
+    /** {@code [replace] <path> [<version>] => ./dir}, on a line of its own or in a block. */
+    private static final Pattern LOCAL_REPLACE = Pattern.compile(
+            "(?m)^\\s*(?:replace\\s+)?(\\S+)(?:\\s+v\\S+)?\\s+=>\\s+\\.{1,2}/");
+
+    private static Set<String> locallyReplaced(String goMod) {
+        Set<String> paths = new HashSet<>();
+        Matcher replace = LOCAL_REPLACE.matcher(goMod);
+        while (replace.find()) {
+            paths.add(replace.group(1));
+        }
+        return paths;
+    }
+
+    /**
+     * What a {@code go.sum} says one module version hashes to.
+     *
+     * @param zip   the sum of its files, or null when the file has none
+     * @param goMod the sum of its {@code go.mod} alone, or null when the file has none
+     */
+    public record Sums(String zip, String goMod) {
+    }
+
+    /** {@code <path> <version>[/go.mod] h1:<sum>}. */
+    private static final Pattern SUM =
+            Pattern.compile("(\\S+) (v[^\\s/]+)(/go\\.mod)? (h1:\\S+)");
+
+    /**
+     * <b>Every platform module version a build of one module downloads</b> (qits-4819): what its
+     * {@code go.mod} requires, and what its {@code go.sum} names besides. {@code go} also reads
+     * the {@code go.mod} of versions that no requirement names any more, to build its module
+     * graph, and every one it reads has its line in {@code go.sum}.
+     *
+     * @param goSum the file beside it, or null when there is none
+     */
+    public static Map<Module, Sums> pins(String goMod, String goSum) {
+        Map<Module, Sums> pins = new LinkedHashMap<>();
+        requirements(goMod).forEach(module -> pins.put(module, new Sums(null, null)));
+        for (String line : goSum == null ? new String[0] : goSum.split("\n")) {
+            Matcher sum = SUM.matcher(line.strip());
+            if (sum.matches() && platformModule(sum.group(1))) {
+                pins.merge(module(sum.group(1), sum.group(2)),
+                        sum.group(3) == null ? new Sums(sum.group(4), null)
+                                : new Sums(null, sum.group(4)),
+                        (a, b) -> new Sums(a.zip() == null ? b.zip() : a.zip(),
+                                a.goMod() == null ? b.goMod() : a.goMod()));
+            }
+        }
+        return pins;
+    }
+
     /**
      * <b>The provider of a golden-masters module, or null for any other module</b> (qits-3256).
-     * {@code qits-<app>-golden-masters} is no repository: {@code qits artifacts publish contract}
-     * packs it from the provider's {@code golden-masters/} at the provider's release, so its source
-     * is the provider's tree at {@link Module#release()}. The model name is the platform's coordinate
-     * rule, the same one the maven coordinate follows ({@link MavenPins#goldenMastersApp}).
+     * {@code qits-<app>-golden-masters} is no repository: qits-release packs it from the provider's
+     * {@code golden-masters/} at the provider's release, so its source is the provider's tree at
+     * {@link Module#release()}. The model name is the platform's coordinate rule, the same one the
+     * maven coordinate follows ({@link MavenPins#goldenMastersApp}).
      */
     public static String goldenMastersProvider(Module module) {
         return module.dir().isEmpty() ? MavenPins.goldenMastersApp(module.repository()) : null;
@@ -126,9 +190,9 @@ public final class GoSeed {
     /**
      * <b>The shell lines that put one module's source at {@code /repo/<tree>}</b>, from the
      * release tree copied in at {@code staged}. An ordinary module is that tree. A golden-masters
-     * module is what the CLI's contract packager publishes ({@code ContractPackager.go}): a
-     * {@code go.mod}, one package {@code goldenmasters} that embeds the tree as {@code FS}, and the
-     * provider's {@code golden-masters/}. A build replaces the module with this directory, so it
+     * module is what qits-release publishes ({@link #goldenMastersSource}): a {@code go.mod}, one
+     * package {@code goldenmasters} that embeds the tree as {@code FS}, and the provider's
+     * {@code golden-masters/}. A build replaces the module with this directory, so it
      * needs no zip and no checksum; a release without the directory stops the copy by name.
      */
     public static String installScript(Module module, String staged) {
@@ -147,23 +211,27 @@ public final class GoSeed {
                 .append("cat > ").append(tree).append("/go.mod <<'QITS_GO_EOF'\n")
                 .append(goldenMastersGoMod(module.path())).append("QITS_GO_EOF\n")
                 .append("cat > ").append(tree).append("/goldenmasters.go <<'QITS_GO_EOF'\n")
-                .append(goldenMastersSource()).append("QITS_GO_EOF\n")
+                .append(goldenMastersSource(module)).append("QITS_GO_EOF\n")
                 .toString();
     }
 
-    /** The {@code go.mod} of a golden-masters module, as the contract packager writes it. */
+    /** The {@code go.mod} of a golden-masters module, as qits-release writes it. */
     static String goldenMastersGoMod(String path) {
         return "module " + path + "\n\ngo 1.18\n";
     }
 
-    /** The one Go file of a golden-masters module, as the contract packager writes it. */
-    static String goldenMastersSource() {
-        return "// Package goldenmasters holds the golden masters: the files under golden-masters/, as FS.\n"
-                + "// qits artifacts publish contract generated it; do not edit.\n"
+    /**
+     * The one Go file of a golden-masters module, byte for byte as qits-release-service writes it
+     * ({@code contractGoSource} in {@code internal/publish/contracts.go}): it is part of the zip the
+     * consumers' {@code go.sum} holds the sum of. SeedSiblingsTest compares the sums.
+     */
+    static String goldenMastersSource(Module module) {
+        String application = module.repository().substring(0,
+                module.repository().length() - "-golden-masters".length());
+        return "// Package goldenmasters embeds " + application
+                + " golden masters (contracts) under golden-masters.\n"
                 + "package goldenmasters\n\n"
                 + "import \"embed\"\n\n"
-                + "// FS holds golden-masters/ and every file beneath it.\n"
-                + "//\n"
                 + "//go:embed all:golden-masters\n"
                 + "var FS embed.FS\n";
     }

@@ -303,6 +303,32 @@ public class Git {
                 .timeout(Duration.ofMinutes(10)), out);
     }
 
+    /** The same as a zip, which the JDK reads. */
+    public ProcessResult archiveZip(Path repo, String ref, String directory, Path into,
+                                    Consumer<String> out) {
+        return runner.run(Cmd.of("git", "-C", repo.toString(), "archive", "--format=zip",
+                "-o", into.toString(), ref, "--", directory).timeout(Duration.ofMinutes(10)), out);
+    }
+
+    /**
+     * Every {@code go.mod} of one ref, as paths, less the directories a release's Go steps pass by.
+     *
+     * @throws IllegalStateException when git cannot list the ref whole
+     */
+    public List<String> goModsAt(Path repo, String ref) {
+        ProcessResult result = runner.run(Cmd.of("git", "-C", repo.toString(), "ls-tree", "-r",
+                "--name-only", ref).captureLimit(200_000), null);
+        if (!result.ok() || result.truncated()) {
+            throw new IllegalStateException("cannot list the files of " + repo.getFileName() + " "
+                    + ref + ": " + result.tailText(3));
+        }
+        return result.captured().stream().map(String::strip)
+                .filter(path -> path.equals("go.mod") || path.endsWith("/go.mod"))
+                .filter(path -> List.of(path.split("/")).stream().noneMatch(
+                        List.of("node_modules", "target", "vendor", "testdata")::contains))
+                .toList();
+    }
+
     static List<String> archiveCommand(Path repo, String ref, String directory, Path into) {
         return List.of("git", "-C", repo.toString(), "archive", "--format=tar",
                 "-o", into.toString(), ref, "--", directory);

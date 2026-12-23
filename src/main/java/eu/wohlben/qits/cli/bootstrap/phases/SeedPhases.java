@@ -18,6 +18,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.Docker;
 import eu.wohlben.qits.cli.bootstrap.platform.DomainTokens;
 import eu.wohlben.qits.cli.bootstrap.platform.Estate;
 import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
+import eu.wohlben.qits.cli.bootstrap.platform.GoModuleZip;
 import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.MavenPins;
 import eu.wohlben.qits.cli.bootstrap.platform.MuslToolchain;
@@ -3503,6 +3504,8 @@ public class SeedPhases {
      * <p>
      * In both arms of the plan: a warm rerun uploads whatever the volume still holds that the
      * store lacks, which is nothing on a healthy platform.
+     * <p>
+     * <b>Then the platform's Go modules</b> ({@link #goStoreSeed}), which are in no volume.
      */
     public Phase storeSeed() {
         return new Phase("store-seed",
@@ -3523,8 +3526,142 @@ public class SeedPhases {
                 ctx.warn(SEED_REPO_VOLUME + " holds nothing under " + STORE_SEED_SUBTREE
                         + " — the store is left as it is");
             }
-            ctx.note(summary.replaceFirst("^store-seed: ", ""));
+            String go = goStoreSeed(ctx, boot.publishAuthorization(ctx));
+            ctx.note(summary.replaceFirst("^store-seed: ", "") + "; Go modules: " + go);
         });
+    }
+
+    /**
+     * <b>Every platform Go module version the train's releases download, into the store's hosted Go
+     * repository</b> (qits-4819). A release there reads {@code qits.<domain>/…} modules from that
+     * repository and from nowhere else, and only a release fills it. Three services pin each
+     * other's golden masters, so whichever of them went first found nothing.
+     * <p>
+     * <b>The set is {@link #goPins}, each packed from its release in the checkouts</b> the way
+     * qits-release packs it, and uploaded only when it hashes to what every {@code go.sum} that
+     * names it says: a version in the store is never replaced. One that cannot be had is a warning
+     * and not a failure, because the seed platform works without it; the release that needs it
+     * stops in the train. SeedSiblingsTest finds it before that.
+     * <p>
+     * <b>The store takes modules of its own {@code qits.<domain>/} alone</b> and answers any other a
+     * 403, so on another domain than the one the {@code go.mod} files spell nothing is sent.
+     *
+     * @return the phase's note
+     */
+    private String goStoreSeed(PhaseContext ctx, String authorization) throws IOException {
+        String domain = "qits." + boot.config.requiredDomain() + "/";
+        List<String> foreign = new ArrayList<>();
+        Path staged = boot.state.srcDir.resolve(".exports").resolve("go-modules");
+        if (Files.exists(staged)) {
+            deleteTree(staged);
+        }
+        Files.createDirectories(staged);
+        try {
+            int packed = 0;
+            for (Map.Entry<GoSeed.Module, Map<String, GoSeed.Sums>> pin : goPins().entrySet()) {
+                GoSeed.Module module = pin.getKey();
+                if (!module.path().startsWith(domain)) {
+                    foreign.add(module.path() + " " + module.version());
+                    continue;
+                }
+                ctx.status("packing " + module.path() + " " + module.version());
+                try {
+                    GoModuleZip zip = goModule(module, pin.getValue());
+                    Path mod = staged.resolve(zip.storePath() + "mod");
+                    Files.createDirectories(mod.getParent());
+                    Files.write(mod, zip.goMod());
+                    Files.write(staged.resolve(zip.storePath() + "zip"), zip.zip());
+                    packed++;
+                } catch (IllegalStateException e) {
+                    ctx.warn("not in the store, and a release that downloads it will fail: "
+                            + e.getMessage());
+                }
+            }
+            if (!foreign.isEmpty()) {
+                ctx.warn("the store takes Go modules of " + domain + " alone, so these are not in "
+                        + "it and the release of every Go repository will fail: "
+                        + String.join(", ", foreign));
+            }
+            if (packed == 0) {
+                return "none";
+            }
+            String base = boot.config.artifactsUrl() + "/go/go";
+            ctx.status("uploading " + packed + " Go modules to " + base);
+            String cid = create(ctx, Docker.argv(temporary("maven:3.9-eclipse-temurin-25")
+                    .network(Boot.NETWORK).user("root").entrypoint("sh")
+                    .args("-c", goStoreSeedScript(base, authorization)).build()), authorization);
+            Boot.must(boot.docker.copyIn(staged.toString(), cid, GO_STORE_SEED_DIR,
+                            Duration.ofMinutes(10), ctx::log),
+                    "copying the Go modules into the container failed");
+            ProcessResult run = boot.docker.startAttached(cid, ctx::log);
+            boot.docker.removeContainer(cid, null);
+            if (!run.ok()) {
+                throw new IllegalStateException("uploading the Go modules into the store failed\n"
+                        + run.tailText(20));
+            }
+            return Boot.lastWords(run).replaceFirst("^store-seed: ", "");
+        } finally {
+            deleteTree(staged);
+        }
+    }
+
+    /** Where the upload container holds the packed modules, in the store's own paths. */
+    static final String GO_STORE_SEED_DIR = "/go-modules";
+
+    /**
+     * <b>Every platform Go module version a hosted repository pins at the ref the train releases</b>,
+     * its {@code main}, with the {@code go.sum} entries of each repository that pins it.
+     */
+    Map<GoSeed.Module, Map<String, GoSeed.Sums>> goPins() {
+        Map<GoSeed.Module, Map<String, GoSeed.Sums>> pins = new LinkedHashMap<>();
+        for (String name : boot.estate().repos()) {
+            Path repo = boot.state.repoDir(name);
+            for (String path : boot.git.goModsAt(repo, "main")) {
+                String goMod = boot.git.fileAt(repo, "main", path);
+                String goSum = boot.git.fileAt(repo, "main", path.replaceAll("mod$", "sum"));
+                GoSeed.pins(goMod, goSum).forEach((module, sums) ->
+                        pins.computeIfAbsent(module, m -> new java.util.TreeMap<>())
+                                .put(PlatformModel.repo(name) + "/" + path, sums));
+            }
+        }
+        return pins;
+    }
+
+    /**
+     * One module version, packed from its release.
+     *
+     * @param consumers what each {@code go.sum} that names it says it hashes to
+     * @throws IllegalStateException naming the module, who pins it and what is wrong
+     */
+    GoModuleZip goModule(GoSeed.Module module, Map<String, GoSeed.Sums> consumers)
+            throws IOException {
+        String pinned = " (pinned by " + String.join(", ", consumers.keySet()) + ")";
+        Path archive = Files.createTempFile("qits-go-module-", ".zip");
+        try {
+            GoSource source = goSource(module);
+            String from = PlatformModel.repo(source.repository()) + " " + source.ref();
+            String directory = GoSeed.goldenMastersProvider(module) != null ? "golden-masters"
+                    : module.dir().isEmpty() ? "." : module.dir().substring(1);
+            Boot.must(boot.git.archiveZip(boot.state.repoDir(source.repository()), source.ref(),
+                    directory, archive, null), module.path() + " " + module.version() + ": "
+                    + from + " has no " + directory);
+            GoModuleZip zip = GoModuleZip.pack(module, archive);
+            GoSeed.Sums sums = zip.sums();
+            for (Map.Entry<String, GoSeed.Sums> consumer : consumers.entrySet()) {
+                GoSeed.Sums wanted = consumer.getValue();
+                if (wanted.zip() != null && !wanted.zip().equals(sums.zip())
+                        || wanted.goMod() != null && !wanted.goMod().equals(sums.goMod())) {
+                    throw new IllegalStateException(module.path() + " " + module.version()
+                            + ": packed from " + from + " it is " + sums + ", and the go.sum of "
+                            + consumer.getKey() + " wants " + wanted);
+                }
+            }
+            return zip;
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException(e.getMessage() + pinned, e);
+        } finally {
+            Files.deleteIfExists(archive);
+        }
     }
 
     /** What the upload script says when the volume has nothing to give. */
@@ -3550,27 +3687,42 @@ public class SeedPhases {
      * @param authorization the {@code Authorization} value every request presents
      */
     static String storeSeedScript(String base, String authorization) {
-        if (authorization == null || authorization.isBlank()) {
-            throw new IllegalArgumentException("the store is never published to bare");
-        }
         String checksums = "md5 sha1 sha256 sha512";
         StringBuilder skip = new StringBuilder(" ! -name 'maven-metadata*'");
         for (String sum : checksums.split(" ")) {
             skip.append(" ! -name '*.").append(sum).append("'");
         }
         skip.append(" ! -name '*.lastUpdated' ! -name '_remote.repositories'");
-        return "set -eu\n"
-                + "base='" + base + "'\n"
-                + "cat > /tmp/auth <<'AUTH'\n"
-                + "Authorization: " + authorization + "\n"
-                + "AUTH\n"
-                + "cd /repo\n"
+        return uploadScript(base, authorization, checksums, "cd /repo\n"
                 + "if [ ! -d " + STORE_SEED_SUBTREE + " ]; then echo 'store-seed: "
                 + STORE_SEED_EMPTY + "'; exit 0; fi\n"
                 // Poms last, as mvn deploy orders them: the pom is the published marker.
                 + "find " + STORE_SEED_SUBTREE + " -type f" + skip + " ! -name '*.pom' | sort"
                 + " > /tmp/files\n"
-                + "find " + STORE_SEED_SUBTREE + " -type f -name '*.pom' | sort >> /tmp/files\n"
+                + "find " + STORE_SEED_SUBTREE + " -type f -name '*.pom' | sort >> /tmp/files\n");
+    }
+
+    /** The Go modules' upload. Sorted, a {@code .mod} goes before its {@code .zip}. */
+    static String goStoreSeedScript(String base, String authorization) {
+        return uploadScript(base, authorization, "", "cd " + GO_STORE_SEED_DIR + "\n"
+                + "find . -type f | sed 's|^\\./||' | sort > /tmp/files\n");
+    }
+
+    /**
+     * Both uploads: {@code listing} changes into the directory and writes the files to send, in
+     * order, to {@code /tmp/files}.
+     */
+    private static String uploadScript(String base, String authorization, String checksums,
+                                       String listing) {
+        if (authorization == null || authorization.isBlank()) {
+            throw new IllegalArgumentException("the store is never published to bare");
+        }
+        return "set -eu\n"
+                + "base='" + base + "'\n"
+                + "cat > /tmp/auth <<'AUTH'\n"
+                + "Authorization: " + authorization + "\n"
+                + "AUTH\n"
+                + listing
                 + "put() {\n"
                 + "  curl -sS --fail-with-body -o /tmp/answer -T \"$1\" -H @/tmp/auth"
                 + " \"$base/$1\" || { echo \"PUT $1 was refused: $(cat /tmp/answer 2>/dev/null)\""

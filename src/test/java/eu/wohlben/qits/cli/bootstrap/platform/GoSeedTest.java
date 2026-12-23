@@ -39,6 +39,46 @@ class GoSeedTest {
                 .isEqualTo("/qits-m2/go/qits-integrations-golib@2026.905.81632/contracts");
     }
 
+    /** A module the go.mod replaces with a directory of its own is not downloaded (qits-4819). */
+    @Test
+    void aLocallyReplacedModuleIsNoPin() {
+        assertThat(GoSeed.modules("""
+                module qits.example.org/qits-gateway-service/contracts
+
+                require (
+                \tqits.example.org/qits-gateway-service v0.0.0
+                \tqits.example.org/qits-integrations-golib v0.20260905.81632
+                )
+
+                replace qits.example.org/qits-gateway-service => ../
+                """)).extracting(GoSeed.Module::repository)
+                .containsExactly("qits-integrations-golib");
+    }
+
+    /**
+     * <b>What a build downloads is more than its go.mod requires</b> (qits-4819): go.sum also names
+     * the older versions whose go.mod alone the module graph reads.
+     */
+    @Test
+    void thePinsAreWhatGoModAndGoSumName() {
+        var pins = GoSeed.pins("""
+                module qits.example.org/qits-dns-service
+
+                require qits.example.org/qits-system-golib v0.20261223.24612
+                """, """
+                github.com/jackc/pgx/v5 v5.13.0 h1:third=
+                qits.example.org/qits-system-golib v0.20261222.232125/go.mod h1:oldmod=
+                qits.example.org/qits-system-golib v0.20261223.24612 h1:zip=
+                qits.example.org/qits-system-golib v0.20261223.24612/go.mod h1:mod=
+                """);
+
+        assertThat(pins).hasSize(2)
+                .containsValue(new GoSeed.Sums("h1:zip=", "h1:mod="))
+                .containsValue(new GoSeed.Sums(null, "h1:oldmod="));
+        assertThat(pins.keySet()).extracting(GoSeed.Module::release)
+                .containsExactlyInAnyOrder("2026.1223.24612", "2026.1222.232125");
+    }
+
     /** The owner ruling's mapping, backwards: month and day padded, the time not. */
     @Test
     void aGoVersionNamesItsCalverRelease() {
@@ -70,8 +110,8 @@ class GoSeedTest {
     }
 
     /**
-     * <b>The copy script</b>: a library is its release tree; a golden-masters module is what the
-     * CLI's contract packager publishes — {@code go.mod}, the {@code goldenmasters} package that
+     * <b>The copy script</b>: a library is its release tree; a golden-masters module is what
+     * qits-release publishes — {@code go.mod}, the {@code goldenmasters} package that
      * embeds the tree, and the provider's {@code golden-masters/}, which must be there.
      */
     @Test
