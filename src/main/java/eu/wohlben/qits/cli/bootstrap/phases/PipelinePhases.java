@@ -368,7 +368,7 @@ public class PipelinePhases {
      * leave a pile of live keys to this platform behind it. A rerun that finds
      * {@code IDP_REGISTER_TOKEN} in {@code .qits-bootstrap.env} mints nothing — whether the first
      * account exists yet or not, which is the same answer for both and needs no question asked of
-     * the idp. Deleting that line is how a lost token is replaced.
+     * the idp. A lost token is replaced by hand, with the closing report's command.
      * <p>
      * <b>Here because this is the first point the idp answers</b>, and a row it writes outlives
      * every redeploy after it — the store is postgres, not the container. It is dialled with the
@@ -378,8 +378,7 @@ public class PipelinePhases {
      * registry's now, and borrowing it here would mean reading a row back to make one call.
      * <p>
      * <b>A refusal warns and the boot goes on.</b> Nothing this platform runs waits on a person
-     * registering, and while the sessions flip is off nothing even reads a session — so the cost of
-     * an idp that answered badly is one line in the report and a rerun, never a failed bootstrap.
+     * registering, and the closing report says how to mint one by hand ({@link #mintLines}).
      */
     public Phase registerToken() {
         return new Phase("register-token", "mint the first account's register token", ctx -> {
@@ -393,14 +392,14 @@ public class PipelinePhases {
             Http.Response response = boot.idp.mintRegisterToken(client, secret);
             if (!response.ok()) {
                 ctx.warn("no register token: " + url + " answered " + response.describe()
-                        + ". The platform is up; nobody can register the first account until a "
-                        + "token is minted, and a rerun asks again.");
+                        + ". Nobody can register the first account until one is minted; the "
+                        + "closing report has the command.");
                 return;
             }
             String token = Json.text(Json.parse(response.body()), "token");
             if (token.isBlank()) {
                 ctx.warn("no register token: " + url + " answered " + response.status()
-                        + " with no 'token' field. A rerun asks again.");
+                        + " with no 'token' field. The closing report has the command to mint one.");
                 return;
             }
             // Recorded before it is printed: a token this run holds and never wrote down is a token
@@ -417,36 +416,75 @@ public class PipelinePhases {
     }
 
     /**
-     * The register token's place in the closing report, in three states.
+     * <b>The first login, step by step, in the closing report</b> (qits-4837).
      * <p>
-     * <b>A value is printed on the run that minted it and on no other.</b> A credential reprinted
-     * by every boot is a credential on every screen and in every run log for the life of the
-     * platform, and after the first run there is a better answer: it is in the state file, where
-     * the pointer sends the reader. A run that minted nothing and found nothing recorded says
-     * nothing here — its phase warned, which is where that belongs.
+     * <b>Why it goes through this host.</b> The idp is private, a private name answers only inside
+     * the platform's network, and joining that network takes a token only an admin can mint. This
+     * host has joined ({@code host-join}), and its resolver sends the platform's names into the
+     * tunnel. So SSH's SOCKS proxy reaches every private host by its own name, over its own
+     * certificate, which is what a passkey is bound to. Nothing is opened to anyone. One forwarded
+     * port would not do: registering leads on to the door, another private address.
+     * <p>
+     * <b>The token is printed on the run that minted it and on no other.</b> A credential reprinted
+     * by every boot is on every screen and in every run log. After that the state file holds it, and
+     * a run with none says how to mint one, because its phase only warned.
+     *
+     * @param door the project's door, where the landing app is
+     * @param mint the commands of {@link #mintLines}
      */
-    static List<String> registerLines(String registerUrl, String minted, boolean recorded,
-            String stateFile) {
-        if (minted != null && !minted.isBlank()) {
-            return List.of(
-                    "register:  THE FIRST ACCOUNT is made at " + registerUrl + ", with this token:",
-                    "             " + minted,
-                    "           ONE-TIME: it makes one user, an admin, and is spent. Printed here "
-                            + "once and kept",
-                    "           in " + stateFile + ".",
-                    "           Sessions are OFF (qits.edge.sessions.enabled=false), so nothing "
-                            + "asks for a login yet;",
-                    "           the account and its passkey outlive the flip.");
+    static List<String> registerLines(String registerUrl, String door, String publicIp,
+            String minted, boolean recorded, String stateFile, List<String> mint) {
+        boolean fresh = minted != null && !minted.isBlank();
+        List<String> lines = new ArrayList<>(List.of(
+                "register:  THE FIRST LOGIN. The login page is private, so go through this server "
+                        + "with SSH:",
+                "           1. On your own computer, run this and leave it open:",
+                "                ssh -N -D 1080 <user>@" + publicIp,
+                "           2. Open a browser that sends everything through it, name lookups too:",
+                "                google-chrome --user-data-dir=\"$HOME/qits-first-login\" \\",
+                "                  --proxy-server=socks5://127.0.0.1:1080",
+                "              In Firefox: Settings, Network Settings, Manual proxy, SOCKS Host "
+                        + "127.0.0.1,",
+                "              Port 1080, SOCKS v5, and tick \"Proxy DNS when using SOCKS v5\".",
+                "           3. There, open " + registerUrl + " and register.",
+                "              On a certificate warning, stop: the Let's Encrypt certificate is not "
+                        + "there yet."));
+        if (fresh) {
+            lines.addAll(List.of(
+                    "              The ONE-TIME token makes one user, an admin:",
+                    "                " + minted,
+                    "              It is printed only here and kept in " + stateFile + "."));
+        } else if (recorded) {
+            lines.addAll(List.of(
+                    "              The ONE-TIME token is IDP_REGISTER_TOKEN in " + stateFile + ".",
+                    "              It is spent once an account exists."));
+        } else {
+            lines.add("              This run minted NO token. Mint one with the command below.");
         }
-        if (recorded) {
-            return List.of(
-                    "register:  THE FIRST ACCOUNT is made at " + registerUrl + ". Its ONE-TIME "
-                            + "token was minted by an",
-                    "           earlier run and is IDP_REGISTER_TOKEN in " + stateFile + " — spent "
-                            + "once an account exists.",
-                    "           Delete that line and rerun to mint a fresh one.");
-        }
-        return List.of();
+        lines.addAll(List.of(
+                "           4. Then open " + door + "/onboarding in the same browser and mint a token",
+                "              for your computer or phone. Redeeming it joins the private network. "
+                        + "After that",
+                "              you need neither SSH nor the proxy.",
+                "           Another register token, when this one is lost. Run on this server; each "
+                        + "one makes an admin:"));
+        lines.addAll(mint);
+        return List.copyOf(lines);
+    }
+
+    /**
+     * The mint {@link #registerToken} makes, for a person on this host: the bootstrap's own client
+     * goes from the state file to curl's standard input, so no command line shows its secret.
+     */
+    static List<String> mintLines(String idpUrl, String envName, String stateFile) {
+        String client = PlatformModel.bootstrapClientId(envName);
+        return List.of(
+                "             sed -n 's/^IDP_SECRET_" + PlatformModel.clientKey(client)
+                        + "=\\(.*\\)$/user = \"" + client + ":\\1\"/p' \\",
+                "               " + stateFile + " \\",
+                "               | docker run -i --rm --network " + Boot.PRIVATE_NETWORK
+                        + " curlimages/curl -sS -X POST -K - \\",
+                "                 " + idpUrl + "/api/register-tokens");
     }
 
     /**
@@ -4261,9 +4299,10 @@ public class PipelinePhases {
                     + " -u <clientId> -p <secret>");
             report.add("           Hand it back when the workstation is done with it: DELETE "
                     + "/idp/api/clients/<clientId>.");
-            report.addAll(registerLines(idp + "/idp/register",
-                    boot.state.registerToken, boot.state.registerTokenRecorded,
-                    boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME).toString()));
+            String stateFile = boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME).toString();
+            report.addAll(registerLines(idp + "/idp/register", door, PublicIp.of(boot.config),
+                    boot.state.registerToken, boot.state.registerTokenRecorded, stateFile,
+                    mintLines(boot.config.idpDialUrl(), env, stateFile)));
             report.add("ipv6:      ONE HOST RULE, and without it every vhost client HANGS rather "
                     + "than fails. The");
             report.add("           launcher installs it on each run, so it is already in place "
