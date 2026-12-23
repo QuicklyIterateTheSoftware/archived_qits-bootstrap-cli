@@ -9,8 +9,8 @@ import java.util.function.Supplier;
  * qits-release: the service that turns a branch into a release request, builds it, tags it,
  * deploys it and merges it to main (qits-4061).
  * <p>
- * The bootstrap asks it to open a request for one branch, to show one request, and to list a
- * repository's requests; and it settles the platform's Android signing key through the four
+ * The bootstrap asks it to open a request for one branch, to show one request, to rerun a failed
+ * phase of one, and to list a repository's requests; and it settles the platform's Android signing key through the four
  * signing-key doors (qits-2397). It presents its own bearer, which holds {@code qits:system}.
  */
 public class ReleaseApi {
@@ -63,6 +63,25 @@ public class ReleaseApi {
     /** One request, by its id or its qualified id. */
     public Http.Response request(String repoId, String requestId) {
         return http.get(repository(repoId) + "/" + encode(requestId), headers());
+    }
+
+    /** The phases of a request that can run again, as qits-release names them. */
+    public enum Rerun {
+        /** The build and the tests of its fold. */
+        QA,
+        /** The release: the version, the tag and what it publishes. */
+        PUBLISH,
+        /** The wait for its deployment. */
+        DEPLOY
+    }
+
+    /**
+     * {@code rerunReleasePipelinePhase}: one phase of a request again. 200 with the request, which may still show its old state; a 409 is a phase
+     * that cannot run again right now, with the reason.
+     */
+    public Http.Response rerun(String repoId, String requestId, Rerun phase) {
+        return http.post(repository(repoId) + "/" + encode(requestId) + "/pipeline/" + phase
+                + "/rerun", headers());
     }
 
     /** Every request of one repository, open and closed: {@code {"requests": [...]}}. */

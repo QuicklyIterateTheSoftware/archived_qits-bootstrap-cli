@@ -376,6 +376,9 @@ public final class BootstrapPlan {
         // AFTER THE TRAIN'S LAST DEPLOYMENT, qits-maintenance opens bump requests by itself again:
         // deployment-settings held them back, so none took the train's release memory.
         phases.add(pipeline.bumpsOn());
+        // Its clean-up too, held back the same way: only now is everything the bootstrap put into
+        // the store released again, and named by what runs.
+        phases.add(pipeline.cleanupOn());
         phases.add(pipeline.summary());
         // LAST, AND AFTER THE SUMMARY ON PURPOSE. The summary phase only BUILDS the account —
         // BootstrapCommand prints it once the engine has run everything — so a phase below it still

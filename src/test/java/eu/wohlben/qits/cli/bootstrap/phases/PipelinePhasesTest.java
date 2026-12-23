@@ -1,5 +1,6 @@
 package eu.wohlben.qits.cli.bootstrap.phases;
 
+import eu.wohlben.qits.cli.bootstrap.api.ReleaseApi.Rerun;
 import eu.wohlben.qits.cli.bootstrap.api.HetznerZone;
 import eu.wohlben.qits.cli.bootstrap.api.Json;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
@@ -194,15 +195,107 @@ class PipelinePhasesTest {
         }
     }
 
-    /** FAILED says whether qits-release tries again by itself. */
+    private static com.fasterxml.jackson.databind.JsonNode requestIn(String state, String extra) {
+        return json("{\"qualifiedId\":\"r\",\"state\":\"" + state + "\"" + extra + "}");
+    }
+
+    /**
+     * <b>A release that qits-release repeats by itself is waited for</b> (qits-4849), and no other
+     * failure is: once it has its version, {@code retryable} is a failed deploy, which waits for a
+     * person's rerun.
+     */
     @Test
-    void aFailedRequestSaysWhetherItIsRetried() {
-        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\",\"state\":\"FAILED\","
-                + "\"detail\":\"tag refused\",\"retryable\":true}")).stop())
-                .startsWith("r is FAILED: tag refused.").contains("tries the release again");
-        assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\",\"state\":\"FAILED\","
-                + "\"retryable\":false}")).stop())
-                .startsWith("r is FAILED.").contains("not retried by itself");
+    void onlyAReleaseThatIsRepeatedByItselfIsWaitedFor() {
+        PipelinePhases.RequestVerdict repeated = PipelinePhases.requestVerdict(requestIn("FAILED",
+                ",\"detail\":\"tag refused\",\"retryable\":true,\"version\":null"));
+        assertThat(repeated.stop()).isNull();
+        assertThat(repeated.waiting()).startsWith("r is FAILED: tag refused").contains("by itself");
+
+        for (String extra : List.of(",\"retryable\":false",
+                ",\"retryable\":true,\"version\":\"2026.1217.1\"")) {
+            assertThat(PipelinePhases.requestVerdict(requestIn("FAILED", extra)).stop()).as(extra)
+                    .startsWith("r is FAILED.").contains("not retried by itself");
+        }
+    }
+
+    /** Which phase a failed request goes on with, and who needs a person instead. */
+    @Test
+    void aRerunIsThePhaseThatFailedAndNoneWhereAPersonDecides() {
+        String version = ",\"version\":\"2026.1217.1\"";
+        assertThat(PipelinePhases.rerunPhase(requestIn("REJECTED", ""))).isEqualTo(Rerun.QA);
+        assertThat(PipelinePhases.rerunPhase(requestIn("FAILED", ""))).isEqualTo(Rerun.PUBLISH);
+        assertThat(PipelinePhases.rerunPhase(requestIn("FAILED", version
+                + ",\"release\":{\"publishState\":\"FAILED\",\"deployState\":\"PENDING\"}")))
+                .isEqualTo(Rerun.PUBLISH);
+        for (String deploy : List.of(",\"retryable\":true",
+                ",\"release\":{\"publishState\":\"PASSED\",\"deployState\":\"FAILED\"}")) {
+            for (String state : List.of("FAILED", "RELEASED")) {
+                assertThat(PipelinePhases.rerunPhase(requestIn(state, version + deploy)))
+                        .as(state + deploy).isEqualTo(Rerun.DEPLOY);
+            }
+        }
+        assertThat(PipelinePhases.rerunPhase(requestIn("FAILED", ",\"retryable\":true"))).isNull();
+        assertThat(PipelinePhases.rerunPhase(requestIn("REJECTED",
+                ",\"approvalState\":\"DECLINED\""))).isNull();
+        assertThat(PipelinePhases.rerunPhase(requestIn("RELEASED", version
+                + ",\"retryable\":true,\"deployHold\":true"))).isNull();
+        for (String state : List.of("CONFLICTED", "SOURCE_MISSING", "WITHDRAWN", "OBSOLETE",
+                "PENDING", "FOLDED", "READY", "RELEASED", "FINALIZED")) {
+            assertThat(PipelinePhases.rerunPhase(requestIn(state, ""))).as(state).isNull();
+        }
+    }
+
+    /**
+     * <b>What a stopped request leaves a person with</b> (qits-4849): commands for this server, each
+     * with the bootstrap's own client out of the state file, and no secret in any of them.
+     */
+    @Test
+    void aStoppedRequestNamesCommandsThatNeedNoWebApp() {
+        String url = "http://prod-qits-release:8080/release/api/repositories/s-1/release-requests/rr-1";
+        String rejected = help(requestIn("REJECTED", ",\"buildVerdict\":{\"stepRunId\":104}"), url);
+
+        assertThat(rejected).contains("sed -n 's/^IDP_SECRET_")
+                .contains("  /srv/qits/.qits-bootstrap.env \\")
+                .contains("--network qits-private curlimages/curl -sS -K - \\\n                 "
+                        + url + "\n")
+                .contains(url + "/steps/104/log \\\n                 | sed 's/\\\\n/\\n/g'")
+                .contains("-X POST " + url + "/pipeline/QA/rerun")
+                .contains("start the bootstrap again").doesNotContain("/steps\n");
+        // No failed step is named: the list of them comes first.
+        assertThat(help(requestIn("FAILED", ""), url)).contains(url + "/steps\n")
+                .contains(url + "/steps/<id>/log").contains("/pipeline/PUBLISH/rerun");
+        // A DEPLOY rerun alone deploys nothing, so only the bootstrap's is offered.
+        assertThat(help(requestIn("FAILED", ",\"retryable\":true,\"version\":\"1\""), url))
+                .contains("reruns the DEPLOY phase").doesNotContain("-X POST");
+        assertThat(help(requestIn("CONFLICTED", ""), url)).contains("-X POST " + url + "/withdraw");
+        assertThat(help(requestIn("OBSOLETE", ""), url)).contains("it opens a new request")
+                .doesNotContain("-X POST");
+        assertThat(help(requestIn("FOLDED", ",\"approvalRequired\":true"), url))
+                .contains("qits release-request approve --project=qits --request=r")
+                .contains("IDP_REGISTER_TOKEN").doesNotContain("-X POST");
+    }
+
+    private static String help(com.fasterxml.jackson.databind.JsonNode request, String url) {
+        return PipelinePhases.requestHelp(request, url, "prod", "/srv/qits/.qits-bootstrap.env");
+    }
+
+    /** What an earlier run released and did not finish is taken up; a finished one goes first. */
+    @Test
+    void theRequestThatReleasedABranchIsFound() {
+        String sources = "\"sources\":[{\"name\":\"b\"}]";
+        String rows = "{\"id\":\"1\",\"state\":\"OBSOLETE\",\"version\":\"1\"," + sources + "},"
+                + "{\"id\":\"2\",\"state\":\"FAILED\",\"version\":null," + sources + "},"
+                + "{\"id\":\"3\",\"state\":\"FAILED\",\"version\":\"2\",\"sources\":[]}";
+        assertThat(PipelinePhases.releasedIn(json("[" + rows + "]"), "b")).isEmpty();
+        for (String state : List.of("FAILED", "RELEASED")) {
+            String released = rows + ",{\"id\":\"4\",\"state\":\"" + state
+                    + "\",\"version\":\"3\"," + sources + "}";
+            assertThat(PipelinePhases.releasedIn(json("[" + released + "]"), "b").orElseThrow()
+                    .path("id").asText()).isEqualTo("4");
+            assertThat(PipelinePhases.releasedIn(json("[" + released
+                    + ",{\"id\":\"5\",\"state\":\"FINALIZED\"," + sources + "}]"), "b")
+                    .orElseThrow().path("id").asText()).isEqualTo("5");
+        }
     }
 
     /** A failed deploy leaves the request RELEASED and retryable: that is a stop too. */
@@ -210,7 +303,7 @@ class PipelinePhasesTest {
     void aReleasedRequestWhoseDeployFailedStops() {
         assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\",\"state\":\"RELEASED\","
                 + "\"detail\":\"deployment FAILED\",\"retryable\":true}")).stop())
-                .contains("deploy failed: deployment FAILED").contains("DEPLOY rerun");
+                .contains("deploy failed: deployment FAILED").contains("not retried by itself");
         assertThat(PipelinePhases.requestVerdict(json("{\"qualifiedId\":\"r\","
                 + "\"state\":\"RELEASED\",\"deployHold\":true,\"deployHoldBy\":\"ada\","
                 + "\"deployHoldReason\":\"qits-12\"}")).stop())
@@ -980,18 +1073,21 @@ class PipelinePhasesTest {
                 // qits-dns writes the zone (qits-3256, D6).
                 "qits-dns/prod/QITS_DNS_ZONE_MODE",
                 // No bump request of its own during the train (qits-4838).
-                "qits-maintenance-goservice/prod/" + PipelinePhases.BUMP_QUIET_HOURS)) {
+                "qits-maintenance-goservice/prod/" + PipelinePhases.BUMP_QUIET_HOURS,
+                // No clean-up during the train (qits-4849).
+                "qits-orchestrator-goservice/prod/" + PipelinePhases.CLEANUP_ENABLED)) {
             http.answer("PUT " + base + row, 200, "{}");
         }
-        http.answer("GET " + base.substring(0, base.length() - 1)
-                + "?application=qits-maintenance-goservice&environment=prod", 200,
-                "{\"settings\":[]}");
+        for (String held : List.of("qits-maintenance-goservice", "qits-orchestrator-goservice")) {
+            http.answer("GET " + base.substring(0, base.length() - 1) + "?application=" + held
+                    + "&environment=prod", 200, "{\"settings\":[]}");
+        }
         Ctx ctx = new Ctx();
 
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(16).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(17).allMatch(call -> call.startsWith("PUT " + base));
         BootstrapState recorded = new BootstrapState(temp.resolve(BootstrapState.FILE_NAME));
         recorded.read();
         String sealingKey = recorded.value(BootstrapState.RELEASE_SEALING_KEY).orElseThrow();
@@ -1020,6 +1116,9 @@ class PipelinePhasesTest {
         assertThat(http.bodies.get("PUT " + base + "qits-maintenance-goservice/prod/"
                 + PipelinePhases.BUMP_QUIET_HOURS))
                 .isEqualTo("{\"value\":\"00:00-12:00,12:00-00:00\",\"secret\":false}");
+        assertThat(http.bodies.get("PUT " + base + "qits-orchestrator-goservice/prod/"
+                + PipelinePhases.CLEANUP_ENABLED))
+                .isEqualTo("{\"value\":\"F\",\"secret\":false}");
         // No row for the postgres server itself: the deployer injects its password (qits-4323).
         assertThat(puts).noneMatch(call -> call.contains("/qits-oci-postgresql"));
         assertThat(http.bodies.get("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN"))
@@ -1033,10 +1132,32 @@ class PipelinePhasesTest {
         assertThat(ctx.note).isEqualTo("15 settings");
 
         // A rerun writes the same sealing key: a different one would leave the sealed signing
-        // key unreadable.
+        // key unreadable. What a stopped run held back is held still: its row is there, and it is
+        // not written again.
+        for (String held : List.of("qits-maintenance-goservice|" + PipelinePhases.BUMP_QUIET_HOURS,
+                "qits-orchestrator-goservice|" + PipelinePhases.CLEANUP_ENABLED)) {
+            String[] row = held.split("\\|");
+            http.answer("GET " + base.substring(0, base.length() - 1) + "?application=" + row[0]
+                    + "&environment=prod", 200, "{\"settings\":[{\"key\":\"" + row[1]
+                    + "\",\"value\":\"x\",\"secret\":false}]}");
+        }
+        http.calls.clear();
         new PipelinePhases(boot).deploymentSettings().action().run(new Ctx());
+        assertThat(http.calls.stream().filter(call -> call.startsWith("PUT "))).hasSize(15);
         assertThat(http.bodies.get("PUT " + base + "qits-release/prod/QITS_RELEASE_SEALING_KEY"))
                 .contains(sealingKey);
+
+        // Both services deployed: the platform is through its train, and nothing is held.
+        http.calls.clear();
+        Boot whole = runnerBoot(deployDocker(List.of()), http, Map.of("QITS_DOMAIN", "qits-dev.eu",
+                "QITS_PUBLIC_IP", "203.0.113.7"));
+        whole.state.pgSuperuserPassword = "pg-superuser-secret";
+        for (String held : List.of("qits-maintenance-goservice", "qits-orchestrator-goservice")) {
+            http.answer("GET " + base.substring(0, base.length() - 1) + "?application=" + held
+                    + "&environment=prod", 200, "{\"settings\":[]}");
+        }
+        new PipelinePhases(whole).deploymentSettings().action().run(new Ctx());
+        assertThat(http.calls.stream().filter(call -> call.startsWith("PUT "))).hasSize(15);
     }
 
     /**
@@ -1517,6 +1638,24 @@ class PipelinePhasesTest {
         assertThatThrownBy(() -> new PipelinePhases(boot).qitsProject().action().run(new Ctx()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("503");
         assertThat(http.calls).noneMatch(call -> call.startsWith("POST " + base));
+    }
+
+    /**
+     * <b>The registry's credential is asked for as the one client the state file holds</b>
+     * (qits-4849): the seed services' secrets are in qits-deployments' registry alone, and no secret
+     * is on a command line.
+     */
+    @Test
+    void theRegistryLoginNamesTheOneClientTheStateFileHolds() {
+        String lines = String.join("\n", PipelinePhases.registryLoginLines(
+                "http://prod-qits-idp-goservice:8080/idp", "registry.qits.qits-dev.eu", "prod",
+                "/srv/qits/.qits-bootstrap.env"));
+
+        assertThat(lines).contains("prod-qits-bootstrap").contains("/srv/qits/.qits-bootstrap.env")
+                .contains("sed -n 's/^IDP_SECRET_").contains("curlimages/curl -sS -K - \\")
+                .contains("http://prod-qits-idp-goservice:8080/idp/api/clients")
+                .contains("docker login registry.qits.qits-dev.eu -u <clientId>\n")
+                .doesNotContain("artifacts").doesNotContain("<secret>").doesNotContain(" -p ");
     }
 
     /**
@@ -2376,9 +2515,10 @@ class PipelinePhasesTest {
     void aServiceAlreadyLiveAtItsReleaseIsNotDeployedAgain() throws Exception {
         for (String task : List.of("prod-qits-system-go.1.abc|Up 3 hours (healthy)",
                 "prod-qits-system-go-other.1.abc|Up 3 hours (healthy)")) {
-            CannedHttp http = new CannedHttp().answer(DEPLOYMENTS, 200, deployments(deploymentRow(
-                    "d-0", "qits-system-go", RELEASE, "ACTIVE", "prod-qits-system-go")).body())
-                    .answer(DOOR, 202, "");
+            CannedHttp http = new CannedHttp().answer(DOOR, 202, "");
+            http.answer(DEPLOYMENTS, () -> deployments(deploymentRow(
+                    http.calls.contains(DOOR) ? "d-1" : "d-0", "qits-system-go", RELEASE, "ACTIVE",
+                    "prod-qits-system-go")));
             Boot boot = deployBoot(deployDocker(List.of(task)), http, Map.of());
 
             new PipelinePhases(boot).seedDeploy("system").action().run(new Recorder());
@@ -2400,6 +2540,29 @@ class PipelinePhasesTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-system-go " + RELEASE)
                 .hasMessageContaining("403");
+    }
+
+    /**
+     * <b>A seed that does not go live stops the boot there</b> (qits-4849), with the deployer's reason
+     * and the way on. It used to warn, and a later phase then stopped for a reason of its own.
+     */
+    @Test
+    void aSeedDeploymentThatDoesNotLandStopsTheBoot() throws Exception {
+        for (String status : List.of("FAILED", "DEPLOYING")) {
+            CannedHttp http = new CannedHttp().answer(DOOR, 202, "");
+            http.answer(DEPLOYMENTS, () -> http.calls.contains(DOOR) ? deployments(
+                    deploymentRow("d-1", "qits-system-go", RELEASE, status, "c.1")) : deployments());
+            Boot boot = deployBoot(deployDocker(List.of()), http, Map.of("QITS_DEPLOY_TIMEOUT",
+                    "PT0.05S"));
+
+            assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("system").action()
+                    .run(new Recorder())).as(status)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("the seed deployment of qits-system-go " + RELEASE)
+                    .hasMessageContaining(status.equals("FAILED") ? "DEPLOY FAILED"
+                            : "QITS_DEPLOY_TIMEOUT")
+                    .hasMessageContaining("Start the bootstrap again to resume");
+        }
     }
 
     /** A rerun after the train: a newer release is live, and the seed does not replace it. */
@@ -2489,6 +2652,67 @@ class PipelinePhasesTest {
             assertThatThrownBy(() -> new PipelinePhases(boot).bumpsOn().action().run(new Recorder()))
                     .isInstanceOf(eu.wohlben.qits.cli.bootstrap.engine.PhaseSkipped.class);
             assertThat(http.calls).containsOnly(BUMP_ROWS, "FORM http://prod-qits-idp-goservice:8080/idp/token");
+        }
+    }
+
+    private static final String CLEANUP_ROWS =
+            "GET " + SETTINGS + "?application=qits-orchestrator-goservice&environment=prod";
+    private static final String CLEANUP_ROW = SETTINGS + "/qits-orchestrator-goservice/prod/"
+            + PipelinePhases.CLEANUP_ENABLED;
+
+    private Boot cleanupBoot(CannedHttp http, String value, String outcome) throws Exception {
+        http.answer(CLEANUP_ROWS, 200, value == null ? "{\"settings\":[]}" : "{\"settings\":[{\"key\":\""
+                + PipelinePhases.CLEANUP_ENABLED + "\",\"value\":\"" + value
+                + "\",\"secret\":false}]}");
+        http.answer(DEPLOYMENTS, () -> http.calls.contains(DOOR)
+                ? deployments(deploymentRow("d-2", "qits-orchestrator-goservice", RELEASE, outcome, "c.2"))
+                : deployments(deploymentRow("d-1", "qits-orchestrator-goservice", RELEASE, "ACTIVE", "c.1")));
+        http.answer(DOOR, 202, "").answer("PUT " + CLEANUP_ROW, 200, "{}")
+                .answer("DELETE " + CLEANUP_ROW, 204, "");
+        Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
+        boot.state.repositoryIds.put("qits-orchestrator-goservice", "s-orchestrator");
+        return boot;
+    }
+
+    /**
+     * <b>After the train the clean-up runs again</b> (qits-4849), from the held value and from the one
+     * a stopped run left. A deployment that fails keeps the row for the next run.
+     */
+    @Test
+    void theHeldCleanupBeginsWithANewDeploymentOfTheVersionThatRuns() throws Exception {
+        for (String left : List.of(PipelinePhases.CLEANUP_HELD, PipelinePhases.CLEANUP_OPEN)) {
+            CannedHttp http = new CannedHttp();
+
+            new PipelinePhases(cleanupBoot(http, left, "ACTIVE")).cleanupOn().action()
+                    .run(new Recorder());
+
+            assertThat(http.calls).containsSubsequence("PUT " + CLEANUP_ROW, DOOR, DEPLOYMENTS,
+                    "DELETE " + CLEANUP_ROW);
+            assertThat(http.bodies.get("PUT " + CLEANUP_ROW))
+                    .isEqualTo("{\"value\":\"T\",\"secret\":false}");
+            assertThat(http.bodies.get(DOOR))
+                    .contains("\"application\":\"qits-orchestrator-goservice\"")
+                    .contains("\"version\":\"" + RELEASE + "\"");
+        }
+        CannedHttp http = new CannedHttp();
+        Recorder ctx = new Recorder();
+        new PipelinePhases(cleanupBoot(http, PipelinePhases.CLEANUP_HELD, "FAILED")).cleanupOn()
+                .action().run(ctx);
+        assertThat(ctx.logs).anyMatch(line -> line.startsWith("!! ")
+                && line.contains("still starts no clean-up"));
+        assertThat(http.calls).doesNotContain("DELETE " + CLEANUP_ROW);
+    }
+
+    /** A clean-up a person switched off stays off, and none held back is nothing to do. */
+    @Test
+    void anInstallationsOwnCleanupSettingStays() throws Exception {
+        for (String value : java.util.Arrays.asList("false", "true", null)) {
+            CannedHttp http = new CannedHttp();
+            Boot boot = cleanupBoot(http, value, "ACTIVE");
+
+            assertThatThrownBy(() -> new PipelinePhases(boot).cleanupOn().action()
+                    .run(new Recorder())).isInstanceOf(PhaseSkipped.class);
+            assertThat(http.calls).doesNotContain("PUT " + CLEANUP_ROW, "DELETE " + CLEANUP_ROW, DOOR);
         }
     }
 
@@ -2635,15 +2859,181 @@ class PipelinePhasesTest {
     @Test
     void aRejectedRequestStopsTheBootWithItsWords() throws Exception {
         CannedHttp http = releasing(new int[] {0});
-        http.answer(READ, 200, "{\"request\":"
-                + request("REJECTED", ",\"detail\":\"Rejected: its build failed.\"") + "}");
+        String rejected = request("REJECTED", ",\"detail\":\"Rejected: its build failed.\"");
+        http.answer(READ, 200, "{\"request\":" + rejected + "}");
+        http.answer(OPEN, 200, "{\"request\":" + rejected
+                + ",\"placement\":{\"outcome\":\"CREATED\"}}");
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
         assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system-go").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("qits-system-goservice: qcs-rr-1 is REJECTED: Rejected: its build "
-                        + "failed..");
+                .hasMessageStartingWith("qits-system-goservice: qcs-rr-1 is REJECTED: Rejected: its "
+                        + "build failed..\n")
+                .hasMessageContaining(REQUESTS + "/rr-1/steps");
+        // It failed during this run: the next one reruns it.
+        assertThat(http.calls).noneMatch(call -> call.startsWith(RERUN));
+    }
+
+    private static final String RERUN = "POST " + REQUESTS + "/rr-1/pipeline/";
+
+    /** A wait that a fault in the rerun would make endless ends soon. */
+    private static final Map<String, String> SOON = Map.of("QITS_RELEASE_TIMEOUT", "PT5S");
+
+    private static String rejected(String at, int step) {
+        return request("REJECTED", ",\"detail\":\"red\",\"updatedAt\":\"" + at
+                + "\",\"buildVerdict\":{\"state\":\"RED\",\"stepRunId\":" + step
+                + ",\"updatedAt\":\"" + at + "\"}");
+    }
+
+    /** An open that finds {@code found}, and reads that go through {@code reads} to the last one. */
+    private static CannedHttp finding(String found, String... reads) {
+        CannedHttp http = releasing(new int[] {0});
+        http.answer(OPEN, 200, "{\"request\":" + found
+                + ",\"placement\":{\"outcome\":\"PRESENT\",\"detail\":\"already a source\"}}");
+        java.util.ArrayDeque<String> left = new java.util.ArrayDeque<>(List.of(reads));
+        http.answer(READ, () -> new Http.Response(200, "{\"request\":"
+                + (left.size() > 1 ? left.removeFirst() : left.getFirst()) + "}"));
+        return http;
+    }
+
+    /**
+     * <b>A rejection an earlier run left is rerun, once</b> (qits-4849). The answer to the rerun and
+     * the reads after it still show the old rejection, which is no answer to the rerun.
+     */
+    @Test
+    void aRejectionFoundIsRerunOnceAndWaitedFor() throws Exception {
+        String old = rejected("2026-12-22T00:00:00Z", 104);
+        CannedHttp http = finding(old, old, old, request("PENDING", ""),
+                request("FINALIZED", ",\"version\":\"2026.1217.90000\""));
+        http.answer(RERUN + "QA/rerun", 200, "{\"request\":" + old + "}");
+        Recorder ctx = new Recorder();
+
+        new PipelinePhases(trainBoot(trainGit(), http, SOON)).deploy("system", "qits-system-go")
+                .action().run(ctx);
+
+        assertThat(http.calls.stream().filter(call -> call.startsWith(RERUN))).hasSize(1);
+        assertThat(http.calls).doesNotContain(DOOR);
+        assertThat(ctx.logs).anyMatch(line -> line.contains("2026.1217.90000 FINALIZED"));
+    }
+
+    /** The rerun fails too: the run stops, and does not ask a second time. */
+    @Test
+    void aRerunThatFailsAgainStopsTheBoot() throws Exception {
+        String old = rejected("2026-12-22T00:00:00Z", 104);
+        CannedHttp http = finding(old, old, request("PENDING", ""),
+                rejected("2026-12-23T00:00:00Z", 110));
+        http.answer(RERUN + "QA/rerun", 200, "{\"request\":" + old + "}");
+        Boot boot = trainBoot(trainGit(), http, SOON);
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system-go").action()
+                .run(new Recorder()))
+                .hasMessageContaining("qcs-rr-1 is REJECTED")
+                .hasMessageContaining("/steps/110/log");
+        assertThat(http.calls.stream().filter(call -> call.startsWith(RERUN))).hasSize(1);
+    }
+
+    /** A rerun that never begins ends the wait like any request that stands still. */
+    @Test
+    void aRerunThatNeverBeginsTimesOut() throws Exception {
+        String old = rejected("2026-12-22T00:00:00Z", 104);
+        CannedHttp http = finding(old, old);
+        http.answer(RERUN + "QA/rerun", 200, "{\"request\":" + old + "}");
+        Boot boot = trainBoot(trainGit(), http, Map.of("QITS_RELEASE_TIMEOUT", "PT0.05S"));
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system-go").action()
+                .run(new Recorder()))
+                .hasMessageContaining("was not FINALIZED")
+                .hasMessageContaining("its rerun has not begun yet");
+    }
+
+    /** A 409 did nothing: it is asked again, unless the request has moved on meanwhile. */
+    @Test
+    void aRerunThatIsRefusedForAMomentIsAskedAgain() throws Exception {
+        String old = rejected("2026-12-22T00:00:00Z", 104);
+        String done = request("FINALIZED", ",\"version\":\"2026.1217.90000\"");
+        int[] asked = {0};
+        CannedHttp again = finding(old, old, done);
+        again.answer(RERUN + "QA/rerun", () -> ++asked[0] == 1
+                ? new Http.Response(409, "{\"message\":\"ask again in a moment\"}")
+                : new Http.Response(200, "{\"request\":" + old + "}"));
+        new PipelinePhases(trainBoot(trainGit(), again, SOON)).release("system").action()
+                .run(new Recorder());
+        assertThat(asked[0]).isEqualTo(2);
+
+        CannedHttp moved = finding(old, request("PENDING", ""), done);
+        moved.answer(RERUN + "QA/rerun", 409, "{\"message\":\"not now\"}");
+        new PipelinePhases(trainBoot(trainGit(), moved, SOON)).release("system").action()
+                .run(new Recorder());
+        assertThat(moved.calls.stream().filter(call -> call.startsWith(RERUN))).hasSize(1);
+
+        CannedHttp refused = finding(old, old);
+        refused.answer(RERUN + "QA/rerun", 403, "{\"message\":\"no\"}");
+        Boot boot = trainBoot(trainGit(), refused, SOON);
+        assertThatThrownBy(() -> new PipelinePhases(boot).release("system").action()
+                .run(new Recorder())).hasMessageContaining("refused the QA rerun")
+                .hasMessageContaining("403");
+    }
+
+    /**
+     * <b>A failed deploy an earlier run left</b>: the request has its version, so it is taken from the
+     * list and not opened again, and nothing is pushed. The deployer gets the version first, because
+     * the rerun alone deploys nothing.
+     */
+    @Test
+    void aFailedDeployFoundIsHandedToTheDeployerAndRerun() throws Exception {
+        String failed = request("FAILED", ",\"version\":\"2026.1217.90000\",\"retryable\":true,"
+                + "\"updatedAt\":\"2026-12-22T00:00:00Z\"");
+        CannedHttp http = finding(failed, request("RELEASED", ",\"version\":\"2026.1217.90000\""),
+                request("FINALIZED", ",\"version\":\"2026.1217.90000\""));
+        http.answer(LIST, 200, "{\"requests\":[" + failed + "]}");
+        http.answer(DOOR, 202, "").answer(RERUN + "DEPLOY/rerun", 200, "{}");
+        ScriptedRunner runner = trainGit();
+
+        new PipelinePhases(trainBoot(runner, http, SOON)).deploy("system", "qits-system-go")
+                .action().run(new Recorder());
+
+        assertThat(http.calls).containsSubsequence(DOOR, RERUN + "DEPLOY/rerun", READ)
+                .doesNotContain(OPEN);
+        assertThat(http.bodies.get(DOOR)).contains("\"version\":\"2026.1217.90000\"");
+        assertThat(runner.lines()).noneMatch(line -> line.contains(" push "));
+    }
+
+    /** What needs a person is not rerun, found or not. */
+    @Test
+    void aConflictFoundIsNotRerun() throws Exception {
+        String conflict = request("CONFLICTED", ",\"detail\":\"a.txt\"");
+        CannedHttp http = finding(conflict, conflict);
+        Boot boot = trainBoot(trainGit(), http, SOON);
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).release("system").action()
+                .run(new Recorder())).hasMessageContaining("is CONFLICTED: a.txt")
+                .hasMessageContaining("/withdraw");
+        assertThat(http.calls).noneMatch(call -> call.startsWith(RERUN));
+    }
+
+    /**
+     * <b>A release that is tried again and again gets QITS_RELEASE_TIMEOUT for all of it</b>: its
+     * states change twice a minute, and none of that is progress.
+     */
+    @Test
+    void aReleaseRepeatedWithoutEndTimesOut() throws Exception {
+        Duration hour = Duration.ofHours(1);
+        PipelinePhases.RequestProgress progress = new PipelinePhases.RequestProgress(hour);
+        for (int minute = 0; minute <= 61; minute++) {
+            progress.read(minute % 2 == 0
+                    ? requestIn("FAILED", ",\"retryable\":true,\"release\":{\"stage\":\"FAILED\"}")
+                    : requestIn("READY", ",\"release\":{\"stage\":\"CUTTING\"}"),
+                    1 + Duration.ofMinutes(minute).toMillis());
+            if (minute <= 60) {
+                progress.check("x", 1 + Duration.ofMinutes(minute).toMillis());
+            }
+        }
+        assertThatThrownBy(() -> progress.check("x", 1 + Duration.ofMinutes(61).toMillis()))
+                .hasMessageContaining("QITS_RELEASE_TIMEOUT");
+        // It got through: a new state, and the time begins again.
+        progress.read(requestIn("RELEASED", ",\"version\":\"1\""), Duration.ofMinutes(62).toMillis());
+        progress.check("x", Duration.ofMinutes(120).toMillis());
     }
 
     /** An approval wait stops the boot and names what it waits for. */
@@ -3960,6 +4350,33 @@ class PipelinePhasesTest {
         }
     }
 
+    /**
+     * <b>A 409 is a gateway that has not reported its tunnel yet, and is asked again</b> (qits-4849).
+     * Another refusal is final at once.
+     */
+    @Test
+    void aJoinRefusedAsTooEarlyIsRepeatedAndNoOther() throws Exception {
+        for (int status : List.of(409, 403)) {
+            int[] joins = {0};
+            ScriptedRunner base = hostDocker(false, ScriptedRunner.ok(), REACHED, "401");
+            ScriptedRunner runner = new ScriptedRunner(command ->
+                    String.join(" ", command).contains(" join --url ") && ++joins[0] < 3
+                            ? ScriptedRunner.failed("qits-network-access refused the join: " + status
+                                    + " no edge has reported itself")
+                            : base.run(Cmd.of(command), null));
+            Phase join = new PipelinePhases(joinBoot(runner)).hostJoin();
+
+            if (status == 409) {
+                join.action().run(new Recorder());
+                assertThat(runner.lines()).anyMatch(line -> line.contains("printf"));
+            } else {
+                assertThatThrownBy(() -> join.action().run(new Recorder()))
+                        .hasMessageContaining("refused the join: 403");
+            }
+            assertThat(joins[0]).isEqualTo(status == 409 ? 3 : 1);
+        }
+    }
+
     /** A helper that cannot be fetched fails the phase too, and the forward goes with it. */
     @Test
     void aHelperThatCannotBeFetchedFailsAndRemovesTheForward() throws Exception {
@@ -4695,6 +5112,22 @@ class PipelinePhasesTest {
                 .containsEntry("Authorization", "Bearer bootstrap-bearer")
                 .doesNotContainKey("X-Qits-User")
                 .doesNotContainKey("X-Qits-Roles");
+    }
+
+    /** <b>A slow start is waited out like its neighbours'</b> (qits-4849): not QITS_HEALTH_TIMEOUT. */
+    @Test
+    void aTargetHasTheEdgesTimeToConnect() throws Exception {
+        int[] reads = {0};
+        CannedHttp http = new CannedHttp().answer("GET " + TARGETS, () -> new Http.Response(200,
+                tgListing(tgRow(RUNNER_ID, "localhost", true, ++reads[0] > 3, "2026-10-23T10:00:00Z",
+                        "\"quarantined\":false"))));
+        Boot boot = runnerPhaseBoot(docker(List.of(), true, true), http, Map.of("QITS_HEALTH_TIMEOUT",
+                "PT0S", "QITS_POLL_INTERVAL", "PT0.001S", "QITS_EDGE_READY_TIMEOUT", "PT5S"));
+        boot.state.targetId = RUNNER_ID;
+
+        new PipelinePhases(boot).localhostTargetConnected().action().run(new Recorder());
+
+        assertThat(reads[0]).isEqualTo(4);
     }
 
     /** A target already in service is not greenlit again: its health is qits-system's to keep. */

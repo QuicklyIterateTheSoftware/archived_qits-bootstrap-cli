@@ -368,6 +368,164 @@
         "references": {
           "qits-call": {
             "app": "qits-release-service",
+            "operationId": "rerunReleasePipelinePhase"
+          },
+          "qits-trigger": {
+            "app": "qits-bootstrap-cli",
+            "command": "qits-bootstrap bootstrap: release-<repository>, deploy-<application> (a failed request found)",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "qits-bootstrap bootstrap: release-<repository>, deploy-<application> (a failed request found): rerunReleasePipelinePhase",
+      "key": "5da11e63",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a mirrored release request whose build failed",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoId": "00000000-0000-4000-8000-000000000002",
+            "requestId": "00000000-0000-4000-8000-000000000011",
+            "stepRunId": "104"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/release/api/repositories/${repoId}/release-requests/${requestId}/pipeline/QA/rerun",
+            "type": "ProviderState"
+          }
+        },
+        "method": "POST",
+        "path": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/pipeline/QA/rerun"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "request": {
+              "buildVerdict": {
+                "stepRunId": 104,
+                "updatedAt": "2026-01-01T00:00:00Z"
+              },
+              "state": "REJECTED",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.request.buildVerdict.stepRunId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.request.buildVerdict.updatedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.request.state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.request.updatedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-release-service",
+            "operationId": "rerunReleasePipelinePhase"
+          },
+          "qits-trigger": {
+            "app": "qits-bootstrap-cli",
+            "command": "qits-bootstrap bootstrap: release-<repository>, deploy-<application> (a rerun refused)",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "qits-bootstrap bootstrap: release-<repository>, deploy-<application> (a rerun refused): rerunReleasePipelinePhase",
+      "key": "543ed333",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a folded release request with two branches",
+          "params": {
+            "branch": "ticket/qits-12",
+            "mergedSha": "0000000000000000000000000000000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "csa-rr-1",
+            "repoId": "00000000-0000-4000-8000-000000000002",
+            "requestId": "00000000-0000-4000-8000-000000000011"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/release/api/repositories/${repoId}/release-requests/${requestId}/pipeline/PUBLISH/rerun",
+            "type": "ProviderState"
+          }
+        },
+        "method": "POST",
+        "path": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/pipeline/PUBLISH/rerun"
+      },
+      "response": {
+        "status": 409
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-release-service",
             "operationId": "listRepositoryReleaseRequests"
           },
           "qits-trigger": {

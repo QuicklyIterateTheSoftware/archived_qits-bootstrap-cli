@@ -10,6 +10,7 @@ import eu.wohlben.qits.cli.bootstrap.config.PublicIp;
 import eu.wohlben.qits.cli.bootstrap.engine.Phase;
 import eu.wohlben.qits.cli.bootstrap.engine.PhaseEngine;
 import eu.wohlben.qits.cli.bootstrap.engine.RunResult;
+import eu.wohlben.qits.cli.bootstrap.host.DockerLogin;
 import eu.wohlben.qits.cli.bootstrap.host.HostLauncher;
 import eu.wohlben.qits.cli.bootstrap.phases.Boot;
 import eu.wohlben.qits.cli.bootstrap.phases.BootstrapPlan;
@@ -218,6 +219,7 @@ public class BootstrapCommand implements Callable<Integer> {
         if (!effective.inContainer()) {
             return HostLauncher.run(effective, List.of(args), true, System.out);
         }
+        DockerLogin.adopt(System.getenv("HOME"));
 
         try (RunLog log = new RunLog(Path.of(effective.logFile()))) {
             log.section("bootstrap");

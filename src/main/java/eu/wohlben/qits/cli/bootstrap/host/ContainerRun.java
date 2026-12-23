@@ -115,6 +115,8 @@ public final class ContainerRun {
         for (Path mount : mounts(plan)) {
             run.volume(mount + ":" + mount);
         }
+        DockerLogin.file(plan.environment()).ifPresent(login ->
+                run.volume(login + ":" + DockerLogin.MOUNTED + ":ro"));
 
         // The directory the launcher stood in, so `.env` is the same file, and so a relative
         // QITS_SRC or QITS_LOG_FILE resolves to the same place it would have on the host.

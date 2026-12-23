@@ -63,6 +63,19 @@ class ContainerRunTest {
                 IMAGE, "bootstrap");
     }
 
+    /** The host's docker login goes in read-only; without one there is no such mount (qits-4849). */
+    @Test
+    void theHostsDockerLoginIsMountedReadOnly(@org.junit.jupiter.api.io.TempDir Path home)
+            throws Exception {
+        Path login = home.resolve(".docker/config.json");
+        java.nio.file.Files.createDirectories(login.getParent());
+        java.nio.file.Files.writeString(login, "{}");
+
+        assertThat(ContainerRun.command(plan(TestConfig.from(Map.of()),
+                Map.of("HOME", home.toString()), WRAPPER, WRAPPER.resolve("src"), true,
+                List.of("bootstrap")))).containsSequence("-v", login + ":/run/qits/docker-config.json:ro");
+    }
+
     @Test
     void theArgumentsAreRelayedVerbatim() {
         List<String> args = List.of("unwrap", "--with-data-volumes", "--dry-run");

@@ -8,6 +8,7 @@ import eu.wohlben.qits.cli.bootstrap.api.Http;
 import eu.wohlben.qits.cli.bootstrap.api.HttpProbe;
 import eu.wohlben.qits.cli.bootstrap.api.PlatformTrust;
 import eu.wohlben.qits.cli.bootstrap.api.Json;
+import eu.wohlben.qits.cli.bootstrap.api.ReleaseApi;
 import eu.wohlben.qits.cli.bootstrap.api.SystemApi;
 import eu.wohlben.qits.cli.bootstrap.config.Acme;
 import eu.wohlben.qits.cli.bootstrap.config.BootstrapConfig;
@@ -513,6 +514,32 @@ public class PipelinePhases {
                 "           Another register token, when this one is lost. Run on this server; each "
                         + "one makes an admin:"));
         lines.addAll(mint);
+        return List.copyOf(lines);
+    }
+
+    /**
+     * A credential for this workstation, to pull from the registry and read the git host with. It is
+     * commissioned as the bootstrap's own client, the one client whose secret the state file holds:
+     * those of the seed services are in qits-deployments' registry alone.
+     */
+    static List<String> registryLoginLines(String idpUrl, String registry, String envName,
+            String stateFile) {
+        List<String> lines = new ArrayList<>(List.of(
+                "login:     a PULL needs a credential as much as a PUSH does, and the idp issues one "
+                        + "per workstation.",
+                "           Ask for yours on this server, as " + PlatformModel.bootstrapClientId(envName)
+                        + ", the one client whose secret is in",
+                "           " + stateFile + ":"));
+        lines.addAll(clientCurl(envName, stateFile, "-H 'Content-Type: application/json' \\",
+                "-d '{\"contextKind\":\"workstation\",\"contextId\":\"<hostname>\"}' \\",
+                idpUrl + "/api/clients"));
+        lines.addAll(List.of(
+                "           The answer's clientId and secret are the credential. It pulls; only a "
+                        + "release publishes.",
+                "           docker asks for the secret:",
+                "             docker login " + registry + " -u <clientId>",
+                "           Hand it back when the workstation is done with it: DELETE "
+                        + "/idp/api/clients/<clientId>."));
         return List.copyOf(lines);
     }
 
@@ -1423,8 +1450,10 @@ public class PipelinePhases {
      *       released earlier in this train ({@link #awaitMaintenance});
      *   <li>the request is opened for that branch, and the phase waits for {@code FINALIZED}.
      * </ol>
-     * A request that needs a person stops the boot with the request's own words. A rerun finds its
-     * request again: a {@code FINALIZED} one is passed by, and an open one is joined.
+     * A request that needs a person stops the boot with the request's own words and with the commands
+     * to look into it ({@link #requestHelp}). A rerun finds its request again: a {@code FINALIZED}
+     * one is passed by, one that is released and not finished is taken up, and an open one is
+     * joined. One that had already failed is rerun once ({@link #rerunFailed}).
      */
     public Phase release(String name) {
         return releaseRequest("release-", name, null);
@@ -1454,25 +1483,39 @@ public class PipelinePhases {
             String branch = bootstrapBranch(mainSha);
             // A rerun: the request of this branch may be released already. Asked before any push,
             // because qits-release merged it into main and this checkout's main is now behind.
-            Optional<JsonNode> done = finalizedRequest(repoId, branch);
-            if (done.isPresent()) {
-                String version = Json.text(done.get(), "version");
+            Optional<JsonNode> released = releasedRequest(repoId, branch);
+            if (released.isPresent() && "FINALIZED".equals(Json.text(released.get(), "state"))) {
+                String version = Json.text(released.get(), "version");
                 recordRelease(name, version);
                 ctx.skip(repo + " " + version + " is released from " + branch + " ("
-                        + Json.text(done.get(), "qualifiedId") + ")");
+                        + Json.text(released.get(), "qualifiedId") + ")");
             }
-            pushMain(ctx, name, src);
-            String commit = boot.git.commitAddingFile(src, mainSha, BOOTSTRAP_FILE,
-                    bootstrapNote(mainSha), bootstrapMessage(mainSha));
-            boot.push(ctx, repo + " " + branch, src, boot.gitUrl(name),
-                    List.of("qits.token=" + boot.config.pushToken()),
-                    commit + ":refs/heads/" + branch);
-            ctx.log("  " + branch + " pushed: " + SeedPhases.shortSha(commit) + " adds "
-                    + BOOTSTRAP_FILE);
-            awaitMaintenance(ctx, name);
-            JsonNode request = openRequest(ctx, repo, repoId, branch);
+            JsonNode request;
+            boolean found;
+            if (released.isPresent()) {
+                // Tagged already, and not opened again: qits-release puts nothing new into a tagged
+                // request, so it would open a second one and give this one up.
+                request = released.get();
+                found = true;
+            } else {
+                pushMain(ctx, name, src);
+                String commit = boot.git.commitAddingFile(src, mainSha, BOOTSTRAP_FILE,
+                        bootstrapNote(mainSha), bootstrapMessage(mainSha));
+                boot.push(ctx, repo + " " + branch, src, boot.gitUrl(name),
+                        List.of("qits.token=" + boot.config.pushToken()),
+                        commit + ":refs/heads/" + branch);
+                ctx.log("  " + branch + " pushed: " + SeedPhases.shortSha(commit) + " adds "
+                        + BOOTSTRAP_FILE);
+                awaitMaintenance(ctx, name);
+                JsonNode opened = openRequest(ctx, repo, repoId, branch);
+                request = opened.path("request");
+                found = "PRESENT".equals(Json.text(opened.path("placement"), "outcome"));
+            }
             String requestId = Json.text(request, "id");
             ctx.log("  " + Json.text(request, "qualifiedId") + " carries " + branch);
+            // Read before the wait: only a failure an earlier run left behind is rerun. One that
+            // happens from here on stops the run.
+            String rerunOf = found ? rerunFailed(ctx, name, repoId, request, application) : null;
             DeployLogStream pdLog = deploys
                     ? new DeployLogStream(boot.docker, ctx, application,
                             PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, boot.config.envName()),
@@ -1497,20 +1540,27 @@ public class PipelinePhases {
                     // The answer is {"request": {...}, "checkout": {...}}.
                     JsonNode read = Json.parse(answer.body()).path("request");
                     RequestVerdict verdict = requestVerdict(read);
-                    if (verdict.stop() != null) {
-                        throw new IllegalStateException(repo + ": " + verdict.stop());
+                    // The rerun is accepted at once and the old failure stands until qits-release
+                    // begins it.
+                    boolean old = failure(read).equals(rerunOf);
+                    if (verdict.stop() != null && !old) {
+                        throw new IllegalStateException(repo + ": " + verdict.stop()
+                                + requestHelp(read, repoId));
                     }
                     if (verdict.version() != null) {
                         return Waiter.Poll.done(verdict.version(), "FINALIZED");
                     }
+                    String waiting = old ? Json.text(read, "qualifiedId") + " "
+                            + Json.text(read, "state") + " — its rerun has not begun yet"
+                            : verdict.waiting();
                     progress.read(read, now);
-                    progress.check(verdict.waiting(), now);
-                    return Waiter.Poll.pending(verdict.waiting());
+                    progress.check(waiting, now);
+                    return Waiter.Poll.pending(waiting);
                 });
             } catch (TimeoutException e) {
                 throw new IllegalStateException(repo + "'s release request was not FINALIZED. "
                         + e.getMessage() + ". Rerun to wait again: the request is found by its "
-                        + "branch", e);
+                        + "branch." + requestHelp(request, repoId), e);
             }
             recordRelease(name, version);
             if (pdLog != null) {
@@ -1539,9 +1589,13 @@ public class PipelinePhases {
      * build several images, each with a limit of its own at qits-release, so the time of the whole
      * says nothing. What counts is the time since something last changed: its state, its release
      * stage, or the step it is at. A step that runs is left to qits-release, which ends it.
+     * <p>
+     * A release that qits-release tries again by itself goes round between its states, twice a
+     * minute and without an end. So all of that is one standing still (qits-4849).
      */
     static final class RequestProgress {
         private final Duration timeout;
+        private boolean repeating;
         private String seen;
         private long since;
         private Duration limit;
@@ -1561,6 +1615,12 @@ public class PipelinePhases {
                     Json.text(request.path("buildVerdict"), "state"),
                     placement.path("stepRunId").asText(), Json.text(placement, "phase"),
                     Json.text(placement, "step"), Json.text(placement, "since"));
+            // READY is where the next try begins.
+            repeating = repeatsItself(request)
+                    || repeating && "READY".equals(Json.text(request, "state"));
+            if (repeating) {
+                at = "repeating";
+            }
             boolean running = !Json.text(placement, "step").isBlank()
                     && Json.text(placement, "wait").isBlank();
             limit = running && STEP_LIMIT.compareTo(timeout) > 0 ? STEP_LIMIT : timeout;
@@ -1589,19 +1649,36 @@ public class PipelinePhases {
                 && compareRelease(live, seed) > 0;
     }
 
-    /** A request of this repository that carries {@code branch} and is FINALIZED, if there is one. */
-    private Optional<JsonNode> finalizedRequest(String repoId, String branch) {
+    /** The request that released {@code branch}, if there is one: {@link #releasedIn}. */
+    private Optional<JsonNode> releasedRequest(String repoId, String branch) {
         Http.Response answer = boot.release.requests(repoId);
         if (!answer.ok()) {
             throw new IllegalStateException("qits-release did not list the requests of " + repoId
                     + ": " + answer.describe());
         }
-        for (JsonNode request : Json.parse(answer.body()).path("requests")) {
-            if ("FINALIZED".equals(Json.text(request, "state")) && carries(request, branch)) {
+        return releasedIn(Json.parse(answer.body()).path("requests"), branch);
+    }
+
+    /**
+     * The request among these that released {@code branch}: the FINALIZED one, or else one that has
+     * its version and is not finished, which is RELEASED, or FAILED at its publish or its deploy.
+     */
+    static Optional<JsonNode> releasedIn(JsonNode requests, String branch) {
+        JsonNode unfinished = null;
+        for (JsonNode request : requests) {
+            if (!carries(request, branch)) {
+                continue;
+            }
+            String state = Json.text(request, "state");
+            if ("FINALIZED".equals(state)) {
                 return Optional.of(request);
             }
+            if (unfinished == null && !Json.text(request, "version").isBlank()
+                    && ("RELEASED".equals(state) || "FAILED".equals(state))) {
+                unfinished = request;
+            }
         }
-        return Optional.empty();
+        return Optional.ofNullable(unfinished);
     }
 
     /** Whether one of the request's sources is {@code branch}. */
@@ -1616,8 +1693,9 @@ public class PipelinePhases {
 
     /**
      * Opens the request, or finds the open one that already carries the branch (placement
-     * {@code PRESENT}). A 409 {@code NO_SHORT_SLUG} is a git host that has not named the
-     * repository yet: asked again, for {@link #SHORT_SLUG_WAIT}.
+     * {@code PRESENT}), and returns the whole answer: the request and its placement. A
+     * 409 {@code NO_SHORT_SLUG} is a git host that has not named the repository yet: asked again, for
+     * {@link #SHORT_SLUG_WAIT}.
      */
     private JsonNode openRequest(PhaseContext ctx, String repo, String repoId, String branch)
             throws Exception {
@@ -1636,7 +1714,7 @@ public class PipelinePhases {
                 JsonNode body = Json.parse(answer.body());
                 ctx.log("  " + Json.text(body.path("placement"), "outcome") + ": "
                         + Json.text(body.path("placement"), "detail"));
-                return Waiter.Poll.done(body.path("request"), "opened");
+                return Waiter.Poll.done(body, "opened");
             });
         } catch (TimeoutException e) {
             throw new IllegalStateException(repo + " got no short slug from the git host in "
@@ -1668,17 +1746,16 @@ public class PipelinePhases {
             return new RequestVerdict(Json.text(request, "version"), null, null);
         }
         if (STOP_STATES.contains(state)) {
-            String retry = "FAILED".equals(state)
-                    ? (request.path("retryable").asBoolean()
-                            ? " qits-release tries the release again by itself; rerun to wait for it."
-                            : " It is not retried by itself: a new push or a rerun of the request is needed.")
-                    : "";
-            return new RequestVerdict(null, id + " is " + state + words(request) + "." + retry,
-                    null);
+            if (repeatsItself(request)) {
+                return new RequestVerdict(null, null, id + " is FAILED" + words(request)
+                        + " — qits-release tries the release again by itself");
+            }
+            return new RequestVerdict(null, id + " is " + state + words(request) + "."
+                    + ("FAILED".equals(state) ? " It is not retried by itself." : ""), null);
         }
         if ("RELEASED".equals(state) && request.path("retryable").asBoolean()) {
             return new RequestVerdict(null, id + " is RELEASED but its deploy failed"
-                    + words(request) + ". A DEPLOY rerun of the request is needed.", null);
+                    + words(request) + ". It is not retried by itself.", null);
         }
         if (request.path("deployHold").asBoolean()) {
             return new RequestVerdict(null, id + "'s deploy is held by "
@@ -1694,6 +1771,168 @@ public class PipelinePhases {
         String reason = Json.text(request.path("queue"), "reason");
         return new RequestVerdict(null, null, id + " " + state
                 + (reason.isBlank() ? "" : " — " + reason));
+    }
+
+    /**
+     * Whether qits-release repeats this failed release by itself: it does so until the release has
+     * its version. {@code retryable} beside a version is a failed deploy, which nothing repeats.
+     */
+    static boolean repeatsItself(JsonNode request) {
+        return "FAILED".equals(Json.text(request, "state"))
+                && request.path("retryable").asBoolean()
+                && Json.text(request, "version").isBlank();
+    }
+
+    /**
+     * <b>The phase whose rerun takes a failed request further</b> (qits-4849), by qits-release's
+     * names, or null when no rerun does. A REJECTED request is built again by QA, unless a person
+     * declined it. A FAILED one goes on with PUBLISH, which also makes the version when there is
+     * none yet, and one that is published with DEPLOY.
+     */
+    static ReleaseApi.Rerun rerunPhase(JsonNode request) {
+        String state = Json.text(request, "state");
+        if ("REJECTED".equals(state)) {
+            return "DECLINED".equals(Json.text(request, "approvalState")) ? null
+                    : ReleaseApi.Rerun.QA;
+        }
+        boolean failed = "FAILED".equals(state);
+        if (!failed && !"RELEASED".equals(state) || repeatsItself(request)) {
+            return null;
+        }
+        if (request.path("retryable").asBoolean()
+                || "FAILED".equals(Json.text(request.path("release"), "deployState"))) {
+            return request.path("deployHold").asBoolean() ? null
+                    : ReleaseApi.Rerun.DEPLOY;
+        }
+        return failed ? ReleaseApi.Rerun.PUBLISH : null;
+    }
+
+    /** Which failure of a request this is: another one has another time or another step. */
+    static String failure(JsonNode request) {
+        JsonNode build = request.path("buildVerdict");
+        return String.join("|", Json.text(request, "state"), Json.text(request, "updatedAt"),
+                Json.text(build, "updatedAt"), build.path("stepRunId").asText());
+    }
+
+    /** How long a rerun that qits-release cannot take right now is asked for again. */
+    static final Duration RERUN_WAIT = Duration.ofMinutes(2);
+
+    /**
+     * <b>The one rerun of a request that an earlier run left failed</b> (qits-4849). Opening it again
+     * starts nothing: it answers "present" and the old state. A 409 did nothing and is asked again
+     * for {@link #RERUN_WAIT}, because a release pass may hold the request for a moment.
+     * <p>
+     * A DEPLOY rerun only makes qits-release wait for a new verdict. The deployment itself is asked
+     * for at the deployer's manual door, as a seed's is, and BEFORE the rerun: a run that stops
+     * between the two then leaves a failed request that the next one takes up again.
+     *
+     * @return {@link #failure} of what was rerun, or null when there was nothing to rerun
+     */
+    private String rerunFailed(PhaseContext ctx, String name, String repoId, JsonNode request,
+                               String application) throws Exception {
+        ReleaseApi.Rerun phase = rerunPhase(request);
+        if (phase == null) {
+            return null;
+        }
+        String repo = PlatformModel.repo(name);
+        String id = Json.text(request, "qualifiedId");
+        String failed = failure(request);
+        ctx.log("  " + id + " was " + Json.text(request, "state") + " before this run"
+                + words(request) + " — its " + phase + " phase is rerun, once");
+        if (phase == ReleaseApi.Rerun.DEPLOY && application != null) {
+            String version = Json.text(request, "version");
+            Http.Response handed = boot.pd.softwareReleased(repoId, boot.state.projectId, repo,
+                    application, version);
+            if (!handed.ok()) {
+                throw new IllegalStateException("the deployer refused " + application + " "
+                        + version + " at its manual door: " + handed.describe());
+            }
+        }
+        String requestId = Json.text(request, "id");
+        try {
+            Waiter.await(ctx, "qits-release to rerun " + phase + " of " + id, RERUN_WAIT,
+                    boot.config.pollInterval(), () -> {
+                Http.Response answer = boot.release.rerun(repoId, requestId, phase);
+                if (answer.ok()) {
+                    return Waiter.Poll.done(Boolean.TRUE, "accepted");
+                }
+                if (answer.status() != 409) {
+                    throw new IllegalStateException(repo + ": qits-release refused the " + phase
+                            + " rerun of " + id + ": " + answer.describe()
+                            + requestHelp(request, repoId));
+                }
+                Http.Response now = boot.release.request(repoId, requestId);
+                if (now.ok() && !failure(Json.parse(now.body()).path("request")).equals(failed)) {
+                    return Waiter.Poll.done(Boolean.TRUE, "it moved on by itself");
+                }
+                return Waiter.Poll.pending(answer.describe());
+            });
+        } catch (TimeoutException e) {
+            throw new IllegalStateException(repo + ": qits-release did not take the " + phase
+                    + " rerun of " + id + ". " + e.getMessage() + requestHelp(request, repoId), e);
+        }
+        return failed;
+    }
+
+    /** {@link #requestHelp(JsonNode, String, String, String)} for this installation. */
+    private String requestHelp(JsonNode request, String repoId) {
+        return requestHelp(request, boot.config.releaseUrl() + "/release/api/repositories/" + repoId
+                + "/release-requests/" + Json.text(request, "id"), boot.config.envName(),
+                boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME).toString());
+    }
+
+    /**
+     * <b>What a person on this server can do about a request that stopped the boot</b> (qits-4849):
+     * no web app is there yet, and no {@code qits} CLI is signed in. Each command presents the
+     * bootstrap's own client ({@link #clientCurl}). It holds no role that approves or lifts a hold,
+     * so for those this names who does.
+     *
+     * @param url the request at qits-release
+     */
+    static String requestHelp(JsonNode request, String url, String envName, String stateFile) {
+        String id = Json.text(request, "qualifiedId");
+        List<String> lines = new ArrayList<>(List.of("",
+                "To look into it on this server, without the web app and the qits CLI:"));
+        lines.add("  the request:");
+        lines.addAll(clientCurl(envName, stateFile, url));
+        String step = request.path("buildVerdict").path("stepRunId").asText("");
+        if (step.isBlank() || "null".equals(step)) {
+            step = "<id>";
+            lines.add("  its steps, each with its id, its state and its detail:");
+            lines.addAll(clientCurl(envName, stateFile, url + "/steps"));
+        }
+        lines.add("  the log of " + ("<id>".equals(step) ? "one of them" : "the failed step")
+                + " (while \"truncated\" is true, more follows at ?after=<next>):");
+        lines.addAll(clientCurl(envName, stateFile, url + "/steps/" + step + "/log \\",
+                "| sed 's/\\\\n/\\n/g'"));
+        ReleaseApi.Rerun phase = rerunPhase(request);
+        String state = Json.text(request, "state");
+        String approval = Json.text(request, "approvalState");
+        if (phase != null) {
+            lines.add("Correct the cause, then start the bootstrap again: it reruns the " + phase
+                    + " phase of " + id + " once and waits for it.");
+            if (phase != ReleaseApi.Rerun.DEPLOY) {
+                lines.add("  To rerun it yourself first:");
+                lines.addAll(clientCurl(envName, stateFile, "-X POST " + url + "/pipeline/" + phase
+                        + "/rerun"));
+            }
+        } else if ("CONFLICTED".equals(state) || "SOURCE_MISSING".equals(state)
+                || "DECLINED".equals(approval)) {
+            lines.add("  To give the request up, so that the next start of the bootstrap opens a new "
+                    + "one:");
+            lines.addAll(clientCurl(envName, stateFile, "-X POST " + url + "/withdraw"));
+        } else if (request.path("deployHold").asBoolean()) {
+            lines.add("Only a person or an agent lifts the hold. Then start the bootstrap again.");
+        } else if (request.path("approvalRequired").asBoolean() && !"APPROVED".equals(approval)) {
+            lines.add("Only a signed-in person or an agent approves it. For the first login see "
+                    + "README, \"The first login\"; its token is IDP_REGISTER_TOKEN in " + stateFile
+                    + ".");
+            lines.add("Then: qits release-request approve --project=" + PlatformModel.PROJECT
+                    + " --request=" + id + ", and start the bootstrap again.");
+        } else if (STOP_STATES.contains(state)) {
+            lines.add("Start the bootstrap again: it opens a new request.");
+        }
+        return String.join("\n", lines);
     }
 
     /** The request's detail, as {@code ": <detail>"}, or nothing. */
@@ -1987,7 +2226,8 @@ public class PipelinePhases {
                 }
                 ctx.log("  " + setting);
             }
-            holdBumps(ctx, env);
+            holdBack(ctx, env, BUMPS);
+            holdBack(ctx, env, CLEANUP);
             ctx.note(settings.size() + " settings");
         });
     }
@@ -2002,79 +2242,128 @@ public class PipelinePhases {
     static final String BUMPS_OPEN = " ";
 
     /**
+     * <b>No clean-up of qits-orchestrator while the train runs</b> (qits-4849), neither the nightly
+     * one nor the one after a deployment: this one switch is asked by both. The clean-up keeps what
+     * qits-deployments, qits-maintenance, qits-projects and qits-workspaces name as in use, and
+     * deletes nothing where one of them does not answer. But a version that the bootstrap put into
+     * the store, and that a repository still to be released will build from, is named by
+     * qits-maintenance alone, from the manifests it has scanned by then. That this covers every one
+     * of them is not proven, and the store itself only keeps a version for its first six hours, and
+     * the newest two of each package.
+     */
+    static final String CLEANUP_ENABLED = "QITS_ORCHESTRATOR_GC_ENABLED";
+
+    /** Off, in the spelling Go reads and no person writes, so a person's own "false" is not ours. */
+    static final String CLEANUP_HELD = "F";
+
+    static final String CLEANUP_OPEN = "T";
+
+    /**
+     * Something a service does by itself and must not do while the train runs.
+     *
+     * @param model  the application, by its model name
+     * @param held   the setting's value while the train runs
+     * @param open   its value once the train is through, until the row goes
+     * @param stands what the service does not do while it is held, after its name
+     */
+    private record HeldBack(String model, String key, String held, String open, String stands) {
+
+        /** Whether the row is this program's: a held one, or one a stopped run left open. */
+        boolean wrote(String value) {
+            return value.equals(held) || value.strip().equals(open.strip());
+        }
+    }
+
+    private static final HeldBack BUMPS = new HeldBack(PlatformModel.MAINTENANCE, BUMP_QUIET_HOURS,
+            BUMPS_HELD, BUMPS_OPEN, "opens no bump request by itself");
+
+    private static final HeldBack CLEANUP = new HeldBack(PlatformModel.ORCHESTRATOR,
+            CLEANUP_ENABLED, CLEANUP_HELD, CLEANUP_OPEN, "starts no clean-up");
+
+    /**
      * <b>No bump request of its own while the train runs</b> (qits-4838): one takes the release
      * memory a request of the train needs, and holds later ones back. Quiet hours and no other
      * switch, because qits-maintenance still joins an owed bump to an open request in them, and the
-     * train's consumers need that. A setting reaches a service with its next deployment, so this is
-     * written before qits-maintenance is deployed at all. One that is deployed keeps what it has:
-     * on a rerun of a whole platform there is no train to protect. {@link #bumpsOn} ends it.
+     * train's consumers need that. {@link #CLEANUP_ENABLED} says why the clean-up is held too.
+     * <p>
+     * A setting reaches a service with its next deployment, so this is written before the service is
+     * deployed at all. One that is deployed keeps what it has: on a rerun of a whole platform there
+     * is no train to protect, and on a rerun of a stopped one the row is there already.
+     * {@link #startAgain} ends it.
      */
-    private void holdBumps(PhaseContext ctx, String env) {
-        String application = PlatformModel.application(PlatformModel.MAINTENANCE);
+    private void holdBack(PhaseContext ctx, String env, HeldBack what) {
+        String application = PlatformModel.application(what.model());
         if (new PrivateEdgeResolvers(boot.docker).vip(application).address() != null
-                || boot.pd.setting(application, env, BUMP_QUIET_HOURS).isPresent()) {
+                || boot.pd.setting(application, env, what.key()).isPresent()) {
             return;
         }
-        putBumpHours(application, env, BUMPS_HELD);
-        ctx.log("  " + application + " opens no bump request by itself until the train is through");
+        putHeldBack(application, env, what, what.held());
+        ctx.log("  " + application + " " + what.stands() + " until the train is through");
     }
 
-    private void putBumpHours(String application, String env, String value) {
-        Http.Response answer = boot.pd.putSetting(application, env, BUMP_QUIET_HOURS, value, false);
+    private void putHeldBack(String application, String env, HeldBack what, String value) {
+        Http.Response answer = boot.pd.putSetting(application, env, what.key(), value, false);
         if (!answer.ok()) {
             throw new IllegalStateException("the deployer refused the setting " + application + " "
-                    + BUMP_QUIET_HOURS + " in " + env + ": HTTP " + answer.status());
+                    + what.key() + " in " + env + ": HTTP " + answer.status());
         }
+    }
+
+    /** <b>The bumps the train held back begin</b> (qits-4838): {@link #startAgain}. */
+    public Phase bumpsOn() {
+        return new Phase("bumps-on", "let qits-maintenance open bump requests again",
+                ctx -> startAgain(ctx, BUMPS, "bump requests start by themselves from now on"));
+    }
+
+    /** <b>The clean-up the train held back begins</b> (qits-4849): {@link #startAgain}. */
+    public Phase cleanupOn() {
+        return new Phase("cleanup-on", "let qits-orchestrator clean up again",
+                ctx -> startAgain(ctx, CLEANUP, "the clean-up runs by itself from now on"));
     }
 
     /**
-     * <b>The bumps the train held back begin</b> (qits-4838): the setting {@link #holdBumps} wrote
-     * is opened, and qits-maintenance is deployed again at the version it runs, which is what brings
-     * the setting into effect. The row goes last. So a run that stops anywhere in here leaves it,
-     * and the next one does the whole of it again. A person's own quiet hours are left alone.
+     * The setting {@link #holdBack} wrote is opened, and the service is deployed again at the version
+     * it runs, which is what brings the setting into effect. The row goes last. So a run that stops
+     * anywhere in here leaves it, and the next one does the whole of it again. A person's own value
+     * is left alone.
      * <p>
      * <b>A failure here only warns</b>: the platform is up, and the summary after this phase holds
      * the way to the first login.
      */
-    public Phase bumpsOn() {
-        return new Phase("bumps-on", "let qits-maintenance open bump requests again", ctx -> {
-            String env = boot.config.envName();
-            String application = PlatformModel.application(PlatformModel.MAINTENANCE);
-            String hours = boot.pd.setting(application, env, BUMP_QUIET_HOURS).orElse(null);
-            if (hours == null || !hours.equals(BUMPS_HELD) && !hours.isBlank()) {
-                ctx.skip(hours == null ? "nothing holds them back"
-                        : "quiet hours of this installation: " + hours);
-            }
-            JsonNode live = boot.pd.activeDeployment(boot.state.environmentId, application)
-                    .orElse(null);
-            if (live == null) {
-                ctx.warn(application + " is not live, so its bump requests stay held back. Rerun "
-                        + "once it is");
-                return;
-            }
-            String version = Json.text(live, "version");
-            putBumpHours(application, env, BUMPS_OPEN);
-            Http.Response answer = boot.pd.softwareReleased(
-                    boot.storageId(PlatformModel.MAINTENANCE), boot.state.projectId,
-                    PlatformModel.repo(PlatformModel.MAINTENANCE), application, version);
-            if (!answer.ok()) {
-                ctx.warn("the deployer refused " + application + " " + version + " at its manual "
-                        + "door: " + answer.describe() + ". It still opens no bump request. Rerun "
-                        + "to try again");
-                return;
-            }
-            if (!awaitDeployment(ctx, application, version, Json.text(live, "id"))) {
-                ctx.warn(application + " " + version + " was not deployed again, so it still opens "
-                        + "no bump request. Rerun to try again");
-                return;
-            }
-            Http.Response gone = boot.pd.deleteSetting(application, env, BUMP_QUIET_HOURS);
-            if (!gone.ok() && gone.status() != 404) {
-                ctx.warn("the deployer kept the setting " + application + " " + BUMP_QUIET_HOURS
-                        + ": HTTP " + gone.status() + ". It is open, so nothing is held back");
-            }
-            ctx.note("bump requests start by themselves from now on");
-        });
+    private void startAgain(PhaseContext ctx, HeldBack what, String note) {
+        String env = boot.config.envName();
+        String application = PlatformModel.application(what.model());
+        String value = boot.pd.setting(application, env, what.key()).orElse(null);
+        if (value == null || !what.wrote(value)) {
+            ctx.skip(value == null ? "nothing holds it back"
+                    : what.key() + " is this installation's own: " + value);
+        }
+        JsonNode live = boot.pd.activeDeployment(boot.state.environmentId, application)
+                .orElse(null);
+        if (live == null) {
+            ctx.warn(application + " is not live, so it still " + what.stands() + ". Rerun once it is");
+            return;
+        }
+        String version = Json.text(live, "version");
+        putHeldBack(application, env, what, what.open());
+        Http.Response answer = boot.pd.softwareReleased(boot.storageId(what.model()),
+                boot.state.projectId, PlatformModel.repo(what.model()), application, version);
+        if (!answer.ok()) {
+            ctx.warn("the deployer refused " + application + " " + version + " at its manual door: "
+                    + answer.describe() + ". It still " + what.stands() + ". Rerun to try again");
+            return;
+        }
+        if (!awaitDeployment(ctx, application, version, Json.text(live, "id"))) {
+            ctx.warn(application + " " + version + " was not deployed again, so it still "
+                    + what.stands() + ". Rerun to try again");
+            return;
+        }
+        Http.Response gone = boot.pd.deleteSetting(application, env, what.key());
+        if (!gone.ok() && gone.status() != 404) {
+            ctx.warn("the deployer kept the setting " + application + " " + what.key() + ": HTTP "
+                    + gone.status() + ". It is open, so nothing is held back");
+        }
+        ctx.note(note);
     }
 
     /** Orders asked for by one {@code certificate-ready}, each by a restart. Let's Encrypt allows
@@ -2427,7 +2716,17 @@ public class PipelinePhases {
             }
             ctx.log("  " + application + " " + version + " handed to the deployer — the seed "
                     + "image, until the train replaces it with its release run's");
-            awaitDeployment(ctx, application, version, baselineRowId);
+            // Not awaitDeployment, which only warns: every phase after this one needs the service,
+            // and would stop for a reason of its own that says nothing of this.
+            String missed = missedDeployment(ctx, application, version, baselineRowId);
+            if (missed != null) {
+                throw new IllegalStateException("the seed deployment of " + missed + ". Start the "
+                        + "bootstrap again to resume: it passes by what is done and hands this image "
+                        + "over again. The deployer's own account: docker service logs --tail 100 "
+                        + Docker.stackService(Docker.STACK,
+                                PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS,
+                                        boot.config.envName())));
+            }
             seedRecord(ctx, name, application);
         });
     }
@@ -2795,10 +3094,9 @@ public class PipelinePhases {
      * goes on. Kept pure so the deployer's status vocabulary can be read without a deployer.
      * <p>
      * The shape of the answer carries its meaning: the wait notes an outcome that starts with
-     * ACTIVE and WARNS about every other one, so a terminal row reads
-     * {@code DEPLOY <status>: <detail>} and ends the boot's wait as a warning. That is this
-     * program's posture — a deployment that did not land does not abandon the applications behind
-     * it — and it is the same answer for all five terminal words.
+     * ACTIVE, and every other one, {@code DEPLOY <status>: <detail>}, is a deployment that did not
+     * land. What follows from that is the caller's: a seed deployment stops the boot, and the last
+     * redeployments after the train only warn.
      */
     static String deploymentVerdict(String status, String containerName, String detail) {
         if ("ACTIVE".equals(status)) {
@@ -2811,14 +3109,29 @@ public class PipelinePhases {
     }
 
     /**
-     * The wait for the deployer's row of this version: ACTIVE, or another terminal word, which is
-     * warned. {@code baselineRowId} is the newest row before the hand-over, which belongs to an
-     * earlier deployment and never ends the wait.
+     * {@link #missedDeployment} where a deployment that does not land is a warning on an otherwise
+     * finished boot.
      *
      * @return whether the deployment landed ACTIVE; every other ending has been warned here
      */
     boolean awaitDeployment(PhaseContext ctx, String application, String version,
                             String baselineRowId) {
+        String missed = missedDeployment(ctx, application, version, baselineRowId);
+        if (missed != null) {
+            ctx.warn(missed);
+        }
+        return missed == null;
+    }
+
+    /**
+     * The wait for the deployer's row of this version: ACTIVE, or another terminal word.
+     * {@code baselineRowId} is the newest row before the hand-over, which belongs to an earlier
+     * deployment and never ends the wait.
+     *
+     * @return null once the deployment is ACTIVE, or how it ended otherwise
+     */
+    private String missedDeployment(PhaseContext ctx, String application, String version,
+                                    String baselineRowId) {
         DeployLogStream pdLog = new DeployLogStream(boot.docker, ctx, application,
                 PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, boot.config.envName()),
                 PlatformModel.pdNamePrefix(PlatformModel.DEPLOYMENTS, boot.config.envName()));
@@ -2857,16 +3170,13 @@ public class PipelinePhases {
             if (outcome.startsWith("ACTIVE")) {
                 ctx.log("  " + application + " " + outcome);
                 ctx.note(outcome);
-                return true;
+                return null;
             }
-            ctx.warn(application + " " + outcome);
-            return false;
+            return application + " " + version + " ended: " + outcome;
         } catch (TimeoutException e) {
-            // A deployment that never lands is a warning on an otherwise finished boot, not a
-            // reason to abandon the applications behind it.
-            ctx.warn(application + ": no terminal deployment after "
-                    + boot.config.deployTimeout().toSeconds() + "s");
-            return false;
+            return application + " " + version + " did not end in "
+                    + boot.config.deployTimeout().toSeconds() + "s (QITS_DEPLOY_TIMEOUT). "
+                    + e.getMessage();
         } catch (Exception e) {
             throw new IllegalStateException("waiting for " + application + " failed: " + e, e);
         }
@@ -4198,7 +4508,7 @@ public class PipelinePhases {
     }
 
     /** The forward, the helper, the join and the record — the forward removed whatever happens. */
-    private void joinHost(PhaseContext ctx, String id) {
+    private void joinHost(PhaseContext ctx, String id) throws Exception {
         String name = HostJoin.shortName(boot.docker.hostName());
         if (name.isBlank()) {
             throw new IllegalStateException("the docker daemon named no host, so this host has no "
@@ -4217,7 +4527,7 @@ public class PipelinePhases {
             Boot.must(boot.docker.run(withToken(HostJoin.fetchHelper(), token), ctx::log),
                     "fetching qits-node-tunnel from " + HostJoin.helperUrl() + " failed");
             ctx.status("joining as target " + id + " under the name " + name);
-            Boot.must(boot.docker.run(withToken(HostJoin.join(id, name), token), ctx::log),
+            Boot.must(joinRun(ctx, id, name),
                     "qits-node-tunnel join did not join this host — a 409 is no tunnel holder "
                             + "(qits-gateway) reported to qits-network-access yet, and the helper "
                             + "names a missing /dev/net/tun or systemd itself");
@@ -4226,6 +4536,31 @@ public class PipelinePhases {
             ctx.log("  joined the private network as target " + id + " (" + name + ")");
         } finally {
             boot.docker.removeContainer(HostJoin.FORWARD_CONTAINER, ctx::log);
+        }
+    }
+
+    /** The longest a join is repeated: the gateway reports itself a moment after its start. */
+    static final Duration JOIN_WAIT = Duration.ofMinutes(10);
+
+    /**
+     * The join, repeated while qits-network-access answers 409 (qits-4849): qits-gateway has just
+     * been deployed and has not reported its tunnel yet. Every other refusal is final at once, and
+     * a 409 that lasts is returned as the refusal it is.
+     */
+    private ProcessResult joinRun(PhaseContext ctx, String id, String name) throws Exception {
+        Duration wait = boot.config.edgeReadyTimeout().compareTo(JOIN_WAIT) < 0
+                ? boot.config.edgeReadyTimeout() : JOIN_WAIT;
+        ProcessResult[] last = new ProcessResult[1];
+        try {
+            return Waiter.await(ctx, "qits-network-access to take this host's join", wait,
+                    boot.config.pollInterval(), () -> {
+                last[0] = boot.docker.run(withToken(HostJoin.join(id, name),
+                        boot.bootstrapToken()), ctx::log);
+                return HostJoin.tooEarly(last[0]) ? Waiter.Poll.pending(last[0].tailText(1).strip())
+                        : Waiter.Poll.done(last[0], "exit " + last[0].exitCode());
+            });
+        } catch (TimeoutException still) {
+            return last[0];
         }
     }
 
@@ -4333,8 +4668,9 @@ public class PipelinePhases {
     /**
      * <b>The target, CONNECTED and IN SERVICE — the one fact that says this platform can execute a
      * run.</b> A container that started is not that fact: qits-system is the party a CI lease
-     * depends on, so this asks it, with the patience every other health wait here has. A new target
-     * starts quarantined until its first health check passes, and the bootstrap does not wait on
+     * depends on, so this asks it, bounded by {@code QITS_EDGE_READY_TIMEOUT} as its neighbours are:
+     * the runner of a new host has just been pulled, and registers itself first. A new target starts
+     * quarantined until its first health check passes, and the bootstrap does not wait on
      * that check — the first release request is the proof it would have been; it lifts it through
      * the greenlight with this run's own bearer ({@code qits:system}, which the door admits since
      * qits-1333 — no forwarded identity pair), and a target already in service is not greenlit
@@ -4361,7 +4697,7 @@ public class PipelinePhases {
             try {
                 target = Waiter.await(ctx, "target " + LOCALHOST_RUNNER
                                 + " connected to qits-system",
-                        boot.config.healthTimeout(), Duration.ofSeconds(5),
+                        boot.config.edgeReadyTimeout(), boot.config.pollInterval(),
                         () -> targetConnection(boot.system.targets(), id));
             } catch (TimeoutException gaveUp) {
                 throw new IllegalStateException(gaveUp.getMessage() + "\n" + targetEvidence(id));
@@ -4762,32 +5098,8 @@ public class PipelinePhases {
             report.add("registry:  " + registry
                     + " — the platform's OWN images and packages ("
                     + PlatformModel.wireAlias(PlatformModel.ARTIFACTS, env) + ")");
-            report.add("login:     a PULL needs a credential now as much as a PUSH, and a person's "
-                    + "is COMMISSIONED —");
-            report.add("           the idp issues one per context, so no static pair is handed "
-                    + "out. Ask for yours");
-            report.add("           from a container, because the idp is private and answers at "
-                    + "its alias on " + Boot.PRIVATE_NETWORK + ":");
-            report.add("             docker run --rm --network " + Boot.PRIVATE_NETWORK
-                    + " curlimages/curl -s -u <client>:<secret> \\");
-            report.add("               -H 'Content-Type: application/json' \\");
-            report.add("               -d '{\"contextKind\":\"workstation\",\"contextId\":\""
-                    + "<hostname>\"}' \\");
-            report.add("               " + boot.config.idpDialUrl() + "/api/clients");
-            report.add("           <client>:<secret> is a service client out of "
-                    + ".qits-bootstrap.env, and a commissioned");
-            report.add("           credential inherits ITS access — so name "
-                    + PlatformModel.wireAlias(PlatformModel.ARTIFACTS, env)
-                    + ", the one that may write.");
-            report.add("           The answer's clientId and secret are the credential:");
-            // The public name, over its real certificate: the one every puller of the
-            // platform presents its credential for.
-            report.add("             docker login "
-                    + publicRegistryHost(boot.config.requiredDomain())
-                    + " -u <clientId> -p <secret>");
-            report.add("           Hand it back when the workstation is done with it: DELETE "
-                    + "/idp/api/clients/<clientId>.");
             String stateFile = boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME).toString();
+            report.addAll(registryLoginLines(boot.config.idpDialUrl(), registry, env, stateFile));
             report.addAll(registerLines(idp + "/idp/register", door,
                     "https://" + EdgeAddresses.host("public", apex) + "/onboarding",
                     PublicIp.of(boot.config), boot.state.registerToken,
@@ -4885,16 +5197,15 @@ public class PipelinePhases {
             report.add("           /git/<repoId> is the storage scheme, and the git host serves it "
                     + "to its storage client alone.");
             report.add("           EVERY method needs a bearer here, reads included — as on the "
-                    + "two registry names");
-            report.add("           since the flip. Mint one and clone with it:");
-            report.add("             curl -u <client>:<secret> " + githost
+                    + "two registry names.");
+            report.add("           Mint one with the credential of the login: lines, which curl asks "
+                    + "for, and clone with it:");
+            report.add("             curl -u <clientId> " + githost
                     + "/token        (the access_token is in the answer)");
             report.add("             git -c http.extraHeader=\"Authorization: Bearer <token>\" "
                     + "clone \\");
             report.add("               " + githost + "/git/"
                     + PlatformModel.PROJECT + "/qits-qits.git");
-            report.add("           The clients and where their secrets are recorded are on the "
-                    + "machines: line below.");
             report.add("           The first segment is the SLUG above or the project's id, and "
                     + "both always resolve.");
             report.add("           On qits-net it is " + boot.config.gitHostUrl() + "/" + project
@@ -4938,6 +5249,14 @@ public class PipelinePhases {
                     + "qits-<app> a platform");
             report.add("           service used to answer to is not a name on this platform "
                     + "any more.");
+            report.add("trial:     while this is a trial, do not merge anything to main of any "
+                    + "repository. The next start of");
+            report.add("           the bootstrap reads the mains again, and a changed main is "
+                    + "another commit to release.");
+            report.add("android:   a release of the Android app runs an emulator and needs /dev/kvm "
+                    + "on this server, which a");
+            report.add("           virtual machine has with nested virtualisation only. Nothing "
+                    + "else needs it.");
             report.add("main:      finalized by the release AFTER its deployment lands — "
                     + "qits-release merges the release");
             report.add("           tag back. A direct push needs -o qits.token="

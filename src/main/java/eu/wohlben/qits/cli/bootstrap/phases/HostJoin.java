@@ -2,6 +2,7 @@ package eu.wohlben.qits.cli.bootstrap.phases;
 
 import eu.wohlben.qits.cli.bootstrap.platform.Docker;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
+import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.containers.driver.spec.HostRunSpec;
 
 import java.util.List;
@@ -171,6 +172,14 @@ final class HostJoin {
                         "--url", baseUrl(), "--target", requireTargetId(targetId),
                         "--name", name)
                 .build());
+    }
+
+    /** The helper's words for a join that qits-network-access answered with a 409 (join.go). */
+    private static final String CONFLICT = "refused the join: 409";
+
+    /** Whether this join came before the tunnel's holder reported itself, so it is worth repeating. */
+    static boolean tooEarly(ProcessResult join) {
+        return !join.ok() && join.tailText(20).contains(CONFLICT);
     }
 
     /** Records which target this host joined as — see {@link #TARGET_FILE}. */

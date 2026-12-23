@@ -495,6 +495,31 @@ final class BootstrapContract {
                     },
                     "params repoId, requestId; a REJECTED request with its detail"),
 
+            // Rerun once when an earlier run left the request failed (qits-4849).
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application> (a failed request found)"),
+                    "a mirrored release request whose build failed", "rerunReleasePipelinePhase",
+                    Request.post("/release/api/repositories/{repoId}/release-requests/{requestId}"
+                            + "/pipeline/QA/rerun"),
+                    200, List.of("$.request.state", "$.request.updatedAt",
+                            "$.request.buildVerdict.updatedAt", "$.request.buildVerdict.stepRunId"),
+                    (base, params, recorded, op) -> {
+                        Http.Response answer = release(base).rerun(params.get("repoId"),
+                                params.get("requestId"), ReleaseApi.Rerun.QA);
+                        assertThat(answer.status()).isEqualTo(200);
+                        // The old rejection still stands in the answer: the phase waits it out.
+                        assertThat(PhaseReads.rerunPhase(answer)).isEqualTo(ReleaseApi.Rerun.QA);
+                    },
+                    "params repoId, requestId; a QA rerun of a REJECTED request answers 200 with it"),
+            new Case(RELEASE, Trigger.phase("release-<repository>, deploy-<application> (a rerun refused)"),
+                    "a folded release request with two branches", "rerunReleasePipelinePhase",
+                    Request.post("/release/api/repositories/{repoId}/release-requests/{requestId}"
+                            + "/pipeline/PUBLISH/rerun"),
+                    409, List.of(),
+                    (base, params, recorded, op) -> assertThat(release(base).rerun(
+                            params.get("repoId"), params.get("requestId"), ReleaseApi.Rerun.PUBLISH).status())
+                            .isEqualTo(409),
+                    "params repoId, requestId; a phase that cannot run again now answers 409"),
+
             // qits-release, the Android signing key (qits-2397) -----------------------------------
             new Case(RELEASE, Trigger.phase("android-signing-key (new, a key is stored)"),
                     "a generated android signing key", "getSigningKey",

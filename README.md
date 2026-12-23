@@ -348,7 +348,7 @@ the same names the shell port, `qits-local-up.sh`, read:
 | `QITS_RELEASE_TIMEOUT` | `3600` | seconds a qits-release request may stand still before the run stops. It is not a limit on the whole request: that is waited for, up to 12 hours, while its state or its step changes. A running step has 125 minutes, because qits-release ends one after at most two hours |
 | `QITS_MAINTENANCE_TIMEOUT` | `900` | seconds a consumer's request waits for qits-maintenance to list what its producers released earlier in the train |
 | `QITS_HEALTH_TIMEOUT` | `120` | seconds to wait per seed service |
-| `QITS_EDGE_READY_TIMEOUT` | `1800` | seconds the `names-ready` gate waits for qits-dns and then for the platform's names to serve what this host's runner dials — over the certificate qits-certificates orders; `target-localhost` waits for qits-dns with the same bound, and `host-join` for this host's `qits0` tunnel to reach the tunnel's resolver |
+| `QITS_EDGE_READY_TIMEOUT` | `1800` | seconds the `names-ready` gate waits for qits-dns and then for the platform's names to serve what this host's runner dials — over the certificate qits-certificates orders; `target-localhost` waits for qits-dns with the same bound, `host-join` for this host's `qits0` tunnel to reach the tunnel's resolver, and `target-connected` for the target to connect |
 | `QITS_POLL_INTERVAL` | `10` | seconds between polls |
 | `QITS_ENV_NAME` | `prod` | the environment. It is the **platform environment** — the one tier every release enters at, and the one the platform plane is deployed into — and it is inside every wire alias, every deployed container name and every idp client id. There is no deploy ref beside it. `--platform-env` is the same knob for one run |
 | `QITS_IDP_CLIENT_<ID>_SECRET` | generated | pin the BOOTSTRAP's own idp client secret instead of generating it — `<ID>` is `<env>-qits-bootstrap`, the one credential this program still holds. Every other client is created against the running idp and its secret is kept in qits-deployments' registry, so there is nothing here to pin |
@@ -918,15 +918,25 @@ workspaces and, after the desk cutover, the desks of this host are all leases on
 | 83–93 | **one qits-release request per publisher the platform pins** (`release-<repository>`, qits-4061), libraries and images before the deployables that consume them. Per repository: push `main`; push a branch `bootstrap/<main sha>` holding ONE commit on main that adds `BOOTSTRAP.md` and nothing else (written with a temporary index, with main's own date, so a rerun writes the same commit); for a consumer, wait (`QITS_MAINTENANCE_TIMEOUT`) until qits-maintenance lists, for each pin of a producer released earlier in this train, a `latest` at least that version; then `POST /release/api/repositories/{repoId}/release-requests` with `{"branch":"bootstrap/<sha>"}` and wait (`QITS_RELEASE_TIMEOUT`) for `FINALIZED`. A `409 NO_SHORT_SLUG` is asked again for up to ten minutes. The consumer's owed pin bump is not the bootstrap's: qits-maintenance joins it to the open request (qits-4064). Older pinned versions are not rebuilt any more |
 | 94–110 | **the same, one request per deployable** (`deploy-<application>`), in `CutoverRules` order: a deployable's request also deploys it, so `FINALIZED` means it runs at the released version. The postgres server is no deploy (`BootOrder.SEED_HELD_RESOURCES`). The seed-deployed applications are deployed AGAIN here, from the release's own image; their `SEED_DEPLOYED_<APP>` record goes when the request is `FINALIZED` |
 | — | **qits-maintenance opens bump requests by itself again** (`bumps-on`, qits-4838). `deployment-settings` gave it quiet hours for the whole day (`QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS`), so no bump request of its own took the train's release memory; it still joined owed bumps to the train's open requests. This phase opens the setting, deploys the version that runs once more so that it is read, and then removes the row. A run that stops before it leaves the row, and the next run ends it. Quiet hours a person set are left alone, and a platform that already runs qits-maintenance is not given any |
+| — | **qits-orchestrator cleans up by itself again** (`cleanup-on`, qits-4849). `deployment-settings` switched its clean-up off (`QITS_ORCHESTRATOR_GC_ENABLED`), the nightly one and the one 10 to 30 minutes after a deployment: it could have deleted, from the store, a version that a repository still to be released builds from. It works as `bumps-on` does, and a run that stops before it leaves the clean-up off for the next run to end. A person's own `true` or `false` is left alone |
 | 111 | the closing report — it names the target's runner container this run started or found |
 | 112 | **reclaim the bootstrap's build plane, minus the part the platform now owns.** `docker buildx rm` for every `qits-bootstrap-builder*` a host still carries from the buildx era — the container and its state volume, 13.7 GB measured on wohlben.eu — then `qits-maven-seed` and the `qits-maven-cache` download cache when nothing holds them. **`qits-buildkitd` and `qits-buildkitd-state` are LEFT STANDING**, so a rerun's seed builds find the warm cache (the retired container orchestrator used to re-ensure that container; nothing does now). Last because nothing above it may build after it, and because the phase above only BUILDS the closing account — it is printed once every phase has run. `QITS_KEEP_BUILDER=1` skips it: a re-bootstrap without the warm seed caches re-fetches Maven Central, which is the dev loop's price and not a server's. It removes no IMAGES — a dangling image carries no record of the tag it held, so nothing here can tell one of ours from one of somebody else's; attributed image deletion is each target's own host cleanup, driven by qits-orchestrator through qits-system with the pin set in hand (epic qits-3745) |
 
 **A request that needs a person stops the boot, in the request's own words** (qits-4061):
-`REJECTED`, `CONFLICTED`, `SOURCE_MISSING`, `WITHDRAWN`, `OBSOLETE` and `FAILED` (saying whether
-qits-release tries again by itself), a `RELEASED` request whose deploy failed or is held, and a
-request that waits for an approval, naming each requirement not yet met. A person acts on the
-request; a rerun then finds it again by its branch: a `FINALIZED` one is passed by, an open one is
-joined (placement `PRESENT`). A `main` the git host has moved past — qits-release merged the last
+`REJECTED`, `CONFLICTED`, `SOURCE_MISSING`, `WITHDRAWN`, `OBSOLETE` and `FAILED`, a `RELEASED`
+request whose deploy failed or is held, and a request that waits for an approval, naming each
+requirement not yet met. A `FAILED` release that qits-release tries again by itself is waited for,
+within `QITS_RELEASE_TIMEOUT` for all of its tries. The message prints commands for this server that
+need neither the web app nor the `qits` CLI (qits-4849): they show the request, its steps and the
+failed step's log, and act on it where the bootstrap's own client may.
+
+**A rerun finds the request again by its branch.** A `FINALIZED` one is passed by, an open one is
+joined (placement `PRESENT`), and one that has its version is taken up without opening it again. One
+that had already failed is **rerun once** (qits-4849) and then waited for: a `REJECTED` one from its
+build (`QA`), a `FAILED` one from its publish (`PUBLISH`), and one whose deploy failed from there
+(`DEPLOY`, after the version is handed to the deployer again). When it fails again, the run stops. A
+request that fails during a run stops it at once, and starting again reruns it. Conflicts, missing
+sources, declined or missing approvals and held deploys need a person. A `main` the git host has moved past — qits-release merged the last
 request — is not pushed over.
 
 While a deploy phase waits it also talks: each poll prints the request's state and queue reason,
@@ -1259,6 +1269,8 @@ and writes into the zone of the other.
 - 8 CPUs; fewer than 4 are refused. 32 GB of memory; under 15 GiB is refused.
 - About 200 GB of free disk. This is an estimate, not a measurement; less only gives a warning.
 - `/dev/net/tun`. Virtual machines have it. An LXC container needs it passed through.
+- `/dev/kvm` only to release the Android app afterwards: that release runs an emulator. A virtual
+  machine has it with nested virtualisation. The bootstrap itself does not need it.
 - A public IPv4 address. Open to the internet: TCP 80 and 443, with nothing else listening on them,
   and UDP 47812, through which computers and phones join the platform's private network.
 - Outgoing, it must reach these addresses, some of which send a download on to another host:
@@ -1288,6 +1300,9 @@ and writes into the zone of the other.
   `/etc/systemd/resolved.conf` and run `sudo systemctl restart systemd-resolved`.
 - Docker CE with the buildx plugin, from Docker's own packages, and a user who may run `docker`.
   If Docker was there before systemd-resolved, run `sudo systemctl restart docker`.
+- Docker Hub limits how many images one address may pull without an account, and the first builds
+  pull many. With a Docker Hub account, run `docker login` as the same user before the run: the run
+  takes that login over for its own builds. It takes no login that a credential helper keeps.
 - The server must not belong to a Docker swarm; the run makes its own. With several addresses, run
   `docker swarm init --advertise-addr <the public IPv4>` yourself.
 
@@ -1368,8 +1383,10 @@ command that mints another.
 
 **Running again.** After a failure, correct the cause and run the same command. It goes through all
 phases again. Finished ones are skipped or end quickly: images come from Docker's build cache, and
-releases that are done are not repeated.
+releases that are done are not repeated. A release request that had failed is rerun once.
 
+- Do not merge anything to `main` of any repository, on GitHub or on the platform, while a trial
+  goes on. Each start reads the mains again, and a changed one is another commit to release.
 - Never delete `qits-qits/.qits-bootstrap.env`: it holds the platform's passwords and the key that
   seals the signing key.
 - Never delete the volume `qits-certificates-ca`. Let's Encrypt gives only about 5 certificates a
@@ -1409,7 +1426,7 @@ after the arrow are what to look at if it does not.
 | `images-publish`, `seed-images-publish` | every push succeeds from the host's dockerd | the phase log; `x509` errors mean the anchor is missing |
 | `deployment-settings` | qits-certificates' writer, mode and e-mail rows are written; no `qits-edge` row | `qits deployments settings` |
 | `certificate-ready` | qits-certificates holds a Let's Encrypt certificate for the platform's names | `docker service logs qits_<env>-qits-certificates-goservice`: `public certificate ACME order failed` and its `err=` |
-| `seed-deploy-*` | each seed service runs as a deployment at its release tag; `seed-deploy-certificates` keeps the CA (the anchor is unchanged) | `docker service ls` |
+| `seed-deploy-*` | each seed service runs as a deployment at its release tag, or the run stops there with the deployer's reason; `seed-deploy-certificates` keeps the CA (the anchor is unchanged) | `docker service ls` |
 | `host-join` | `qits-node-tunnel` is active and reaches `100.96.0.1:53` | `journalctl -u qits-node-tunnel` |
 | `seed-deploy-artifacts-goservice` | the seed registry twin is gone and the deployed registry (qits-artifacts-goservice) runs | `docker service ls` |
 | `registry-tunnel` | `registry.qits.<domain>/v2/` answers 401 through the tunnel's resolver | the phase log; a 000 means qits-artifacts is not `ingress: direct` yet |

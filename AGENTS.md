@@ -92,7 +92,10 @@ forced. Add to that list rather than deviating quietly.
   commit on main adding `BOOTSTRAP.md`, made by `Git.commitAddingFile` with main's date so a rerun
   makes the same commit), wait for qits-maintenance to list what the producers released earlier in
   the train (a consumer only), open the request and wait for `FINALIZED`. A request that needs a
-  person stops the boot with its own words (`PipelinePhases.requestVerdict`); never work around one.
+  person stops the boot with its own words (`PipelinePhases.requestVerdict`) and with commands that
+  work on that server (`requestHelp`); never work around one. The one exception is a failure an
+  EARLIER run left (qits-4849): `rerunFailed` reruns it once, never in a loop, and never one that
+  happened in the same run.
   The consumer's owed pin bump is qits-maintenance's to join to the open request (qits-4064), not
   this program's. Older pinned versions are not rebuilt.
 - **After `edge-ready`, the bearer-only APIs go through the edge, latched** (qits-1430, epic
@@ -715,8 +718,13 @@ forced. Add to that list rather than deviating quietly.
   the first phase. The launcher mounts **only paths that already exist** for the same family of
   reason — docker creates a missing bind source as root, and the run is a plain uid — so an absent
   wrapper is not mounted and is cloned inside the working directory, which is.
-- **Failure stops the boot** (exit 2). A deployment that never landed is a warning (`ctx.warn`,
-  exit 1) — the script's `overall=1` — because the applications behind it still deserve their turn.
+- **Failure stops the boot** (exit 2). A seed deployment that does not land is one (qits-4849):
+  every phase after it needs the service. Only the redeployments after the train (`bumps-on`,
+  `cleanup-on`) warn (`ctx.warn`, exit 1), because the platform is up by then.
+- **What a service must not do by itself during the train is held back by a deployment setting**
+  (`PipelinePhases.HeldBack`): `deployment-settings` writes it before the service is first deployed,
+  and a phase after the train opens it, redeploys the service and deletes the row last. The value
+  must be one no person writes, or a rerun takes a person's own setting for this program's.
 - **Secrets never reach the screen or the log.** Put them through `Cmd.mask`. The browser view
   shows the same lines the screen does, so that one rule covers it too.
 - **The displays are fed, never asked.** A new display implements `Ui` and is added to the

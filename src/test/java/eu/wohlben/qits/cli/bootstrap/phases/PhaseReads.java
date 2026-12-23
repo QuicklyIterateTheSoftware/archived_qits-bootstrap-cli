@@ -32,6 +32,12 @@ public final class PhaseReads {
         return new String[] {verdict.version(), verdict.stop(), verdict.waiting()};
     }
 
+    /** {@code release-*}: the phase the train reruns of a request found failed, or null. */
+    public static eu.wohlben.qits.cli.bootstrap.api.ReleaseApi.Rerun rerunPhase(Http.Response answer) {
+        return PipelinePhases.rerunPhase(
+                eu.wohlben.qits.cli.bootstrap.api.Json.parse(answer.body()).path("request"));
+    }
+
     /** {@code release-*}: whether a listed request carries the branch. */
     public static boolean carries(JsonNode request, String branch) {
         return PipelinePhases.carries(request, branch);

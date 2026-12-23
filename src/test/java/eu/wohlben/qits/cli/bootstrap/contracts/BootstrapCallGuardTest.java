@@ -348,6 +348,9 @@ class BootstrapCallGuardTest {
         if (type == boolean.class || type == Boolean.class) {
             return true;
         }
+        if (type.isEnum()) {
+            return type.getEnumConstants()[0];
+        }
         if (type == Path.class) {
             Path file = Files.createTempFile("qits-guard", "");
             Files.writeString(file, "x");

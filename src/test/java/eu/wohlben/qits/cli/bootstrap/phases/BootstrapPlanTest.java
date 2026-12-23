@@ -118,7 +118,7 @@ class BootstrapPlanTest {
         assertThat(ids(phases)).noneMatch(id -> id.equals("seed-image-edge")
                 || id.equals("seed-deploy-edge") || id.equals("deploy-edge")
                 || id.equals("edge-cert") || id.equals("certificates-writer"));
-        assertThat(ids(phases)).endsWith("deploy-deployments-goservice", "bumps-on", "summary",
+        assertThat(ids(phases)).endsWith("deploy-deployments-goservice", "bumps-on", "cleanup-on", "summary",
                 "teardown-bootstrap-builder");
         assertThat(phases).allSatisfy(phase -> assertThat(phase.title()).isNotBlank());
     }
