@@ -1923,7 +1923,84 @@ public class PipelinePhases {
                 }
                 ctx.log("  " + setting);
             }
+            holdBumps(ctx, env);
             ctx.note(settings.size() + " settings");
+        });
+    }
+
+    /** qits-maintenance's setting for the hours in which it opens no bump request by itself. */
+    static final String BUMP_QUIET_HOURS = "QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS";
+
+    /** The whole day, in the two halves the setting can say. */
+    static final String BUMPS_HELD = "00:00-12:00,12:00-00:00";
+
+    /** No quiet hours: the deployer takes no empty value, and qits-maintenance trims this one. */
+    static final String BUMPS_OPEN = " ";
+
+    /**
+     * <b>No bump request of its own while the train runs</b> (qits-4838): one takes the release
+     * memory a request of the train needs, and holds later ones back. Quiet hours and no other
+     * switch, because qits-maintenance still joins an owed bump to an open request in them, and the
+     * train's consumers need that. A setting reaches a service with its next deployment, so this is
+     * written before qits-maintenance is deployed at all. One that is deployed keeps what it has:
+     * on a rerun of a whole platform there is no train to protect. {@link #bumpsOn} ends it.
+     */
+    private void holdBumps(PhaseContext ctx, String env) {
+        String application = PlatformModel.application(PlatformModel.MAINTENANCE);
+        if (new PrivateEdgeResolvers(boot.docker).vip(application).address() != null
+                || boot.pd.setting(application, env, BUMP_QUIET_HOURS).isPresent()) {
+            return;
+        }
+        putBumpHours(application, env, BUMPS_HELD);
+        ctx.log("  " + application + " opens no bump request by itself until the train is through");
+    }
+
+    private void putBumpHours(String application, String env, String value) {
+        Http.Response answer = boot.pd.putSetting(application, env, BUMP_QUIET_HOURS, value, false);
+        if (!answer.ok()) {
+            throw new IllegalStateException("the deployer refused the setting " + application + " "
+                    + BUMP_QUIET_HOURS + " in " + env + ": HTTP " + answer.status());
+        }
+    }
+
+    /**
+     * <b>The bumps the train held back begin</b> (qits-4838): the setting {@link #holdBumps} wrote
+     * is opened, and qits-maintenance is deployed again at the version it runs, which is what brings
+     * the setting into effect. The row goes last. So a run that stops anywhere in here leaves it,
+     * and the next one does the whole of it again. A person's own quiet hours are left alone.
+     */
+    public Phase bumpsOn() {
+        return new Phase("bumps-on", "let qits-maintenance open bump requests again", ctx -> {
+            String env = boot.config.envName();
+            String application = PlatformModel.application(PlatformModel.MAINTENANCE);
+            String hours = boot.pd.setting(application, env, BUMP_QUIET_HOURS).orElse(null);
+            if (hours == null || !hours.equals(BUMPS_HELD) && !hours.isBlank()) {
+                ctx.skip(hours == null ? "nothing holds them back"
+                        : "quiet hours of this installation: " + hours);
+            }
+            JsonNode live = boot.pd.newestDeployment(boot.state.environmentId, application)
+                    .filter(row -> "ACTIVE".equals(Json.text(row, "status")))
+                    .orElseThrow(() -> new IllegalStateException(application + " is not live, so "
+                            + "its bumps stay held back. Rerun once it is"));
+            String version = Json.text(live, "version");
+            putBumpHours(application, env, BUMPS_OPEN);
+            Http.Response answer = boot.pd.softwareReleased(
+                    boot.storageId(PlatformModel.MAINTENANCE), boot.state.projectId,
+                    PlatformModel.repo(PlatformModel.MAINTENANCE), application, version);
+            if (!answer.ok()) {
+                throw new IllegalStateException("the deployer refused " + application + " "
+                        + version + " at its manual door: " + answer.describe());
+            }
+            if (!awaitDeployment(ctx, application, version, Json.text(live, "id"))) {
+                throw new IllegalStateException(application + " " + version + " was not deployed "
+                        + "again, so it still opens no bump request. Rerun to try again");
+            }
+            Http.Response gone = boot.pd.deleteSetting(application, env, BUMP_QUIET_HOURS);
+            if (!gone.ok() && gone.status() != 404) {
+                throw new IllegalStateException("the deployer kept the setting " + application + " "
+                        + BUMP_QUIET_HOURS + ": HTTP " + gone.status());
+            }
+            ctx.note("bump requests start by themselves from now on");
         });
     }
 

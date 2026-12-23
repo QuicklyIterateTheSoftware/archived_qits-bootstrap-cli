@@ -933,15 +933,20 @@ class PipelinePhasesTest {
                 // The sealing key, made on this first run and recorded (qits-2397).
                 "qits-release/prod/QITS_RELEASE_SEALING_KEY",
                 // qits-dns writes the zone (qits-3256, D6).
-                "qits-dns/prod/QITS_DNS_ZONE_MODE")) {
+                "qits-dns/prod/QITS_DNS_ZONE_MODE",
+                // No bump request of its own during the train (qits-4838).
+                "qits-maintenance-goservice/prod/" + PipelinePhases.BUMP_QUIET_HOURS)) {
             http.answer("PUT " + base + row, 200, "{}");
         }
+        http.answer("GET " + base.substring(0, base.length() - 1)
+                + "?application=qits-maintenance-goservice&environment=prod", 200,
+                "{\"settings\":[]}");
         Ctx ctx = new Ctx();
 
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(14).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(15).allMatch(call -> call.startsWith("PUT " + base));
         BootstrapState recorded = new BootstrapState(temp.resolve(BootstrapState.FILE_NAME));
         recorded.read();
         String sealingKey = recorded.value(BootstrapState.RELEASE_SEALING_KEY).orElseThrow();
@@ -967,6 +972,9 @@ class PipelinePhasesTest {
         assertThat(http.bodies.get("PUT " + base
                 + "qits-deployments-goservice/prod/QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD"))
                 .isEqualTo("{\"value\":\"pg-superuser-secret\",\"secret\":true}");
+        assertThat(http.bodies.get("PUT " + base + "qits-maintenance-goservice/prod/"
+                + PipelinePhases.BUMP_QUIET_HOURS))
+                .isEqualTo("{\"value\":\"00:00-12:00,12:00-00:00\",\"secret\":false}");
         // No row for the postgres server itself: the deployer injects its password (qits-4323).
         assertThat(puts).noneMatch(call -> call.contains("/qits-oci-postgresql"));
         assertThat(http.bodies.get("PUT " + base + "qits-deployments-goservice/prod/QITS_DOMAIN"))
@@ -2324,6 +2332,77 @@ class PipelinePhasesTest {
 
         assertThat(http.calls).doesNotContain(DOOR);
         assertThat(recordedState()).doesNotContain("SEED_DEPLOYED_");
+    }
+
+    // --- the bumps qits-maintenance opens by itself (qits-4838) ---------------------------------
+
+    private static final String SETTINGS =
+            "http://prod-qits-deployments-goservice:8080/deployments/api/settings";
+    private static final String BUMP_ROWS =
+            "GET " + SETTINGS + "?application=qits-maintenance-goservice&environment=prod";
+    private static final String BUMP_ROW = SETTINGS + "/qits-maintenance-goservice/prod/"
+            + "QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS";
+
+    private static String bumpRow(String value) {
+        return "{\"settings\":[{\"key\":\"QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS\",\"value\":\""
+                + value + "\",\"secret\":false}]}";
+    }
+
+    /** qits-maintenance live at {@link #RELEASE}, and {@code outcome} once it is handed over again. */
+    private Boot bumpsBoot(CannedHttp http, String outcome) throws Exception {
+        http.answer(DEPLOYMENTS, () -> http.calls.contains(DOOR)
+                ? deployments(deploymentRow("d-2", "qits-maintenance-goservice", RELEASE, outcome, "c.2"))
+                : deployments(deploymentRow("d-1", "qits-maintenance-goservice", RELEASE, "ACTIVE", "c.1")));
+        http.answer(DOOR, 202, "").answer("PUT " + BUMP_ROW, 200, "{}")
+                .answer("DELETE " + BUMP_ROW, 204, "");
+        Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
+        boot.state.repositoryIds.put("qits-maintenance-goservice", "s-maintenance");
+        return boot;
+    }
+
+    /**
+     * <b>After the train the held bumps begin</b>: the setting is opened, the version that runs is
+     * deployed again so that it is read, and only then the row goes. The second value is what a run
+     * that stopped between the two leaves behind.
+     */
+    @Test
+    void theHeldBumpsBeginWithANewDeploymentOfTheVersionThatRuns() throws Exception {
+        for (String left : List.of(PipelinePhases.BUMPS_HELD, PipelinePhases.BUMPS_OPEN)) {
+            CannedHttp http = new CannedHttp().answer(BUMP_ROWS, 200, bumpRow(left));
+
+            new PipelinePhases(bumpsBoot(http, "ACTIVE")).bumpsOn().action().run(new Recorder());
+
+            assertThat(http.calls).containsSubsequence("PUT " + BUMP_ROW, DOOR, DEPLOYMENTS,
+                    "DELETE " + BUMP_ROW);
+            assertThat(http.bodies.get("PUT " + BUMP_ROW))
+                    .isEqualTo("{\"value\":\" \",\"secret\":false}");
+            assertThat(http.bodies.get(DOOR)).contains("\"application\":\"qits-maintenance-goservice\"")
+                    .contains("\"version\":\"" + RELEASE + "\"");
+        }
+    }
+
+    /** A deployment that fails keeps the row, so a rerun does it again. */
+    @Test
+    void aFailedDeploymentKeepsTheBumpsRowForTheNextRun() throws Exception {
+        CannedHttp http = new CannedHttp().answer(BUMP_ROWS, 200, bumpRow(PipelinePhases.BUMPS_HELD));
+        Boot boot = bumpsBoot(http, "FAILED");
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).bumpsOn().action().run(new Recorder()))
+                .hasMessageContaining("Rerun to try again");
+        assertThat(http.calls).doesNotContain("DELETE " + BUMP_ROW);
+    }
+
+    /** Quiet hours a person set, and none at all: nothing is written and nothing is deployed. */
+    @Test
+    void anInstallationsOwnQuietHoursStay() throws Exception {
+        for (String rows : List.of(bumpRow("22:00-06:00"), "{\"settings\":[]}")) {
+            CannedHttp http = new CannedHttp().answer(BUMP_ROWS, 200, rows);
+            Boot boot = bumpsBoot(http, "ACTIVE");
+
+            assertThatThrownBy(() -> new PipelinePhases(boot).bumpsOn().action().run(new Recorder()))
+                    .isInstanceOf(eu.wohlben.qits.cli.bootstrap.engine.PhaseSkipped.class);
+            assertThat(http.calls).containsOnly(BUMP_ROWS, "FORM http://prod-qits-idp-goservice:8080/idp/token");
+        }
     }
 
     // --- step four: one qits-release request per repository (qits-4061) -------------------------

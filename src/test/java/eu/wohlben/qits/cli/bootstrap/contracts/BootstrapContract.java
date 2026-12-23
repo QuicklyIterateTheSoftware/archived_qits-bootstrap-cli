@@ -675,6 +675,24 @@ final class BootstrapContract {
                             params.get("key"), "debug", false).ok()).isTrue(),
                     "params application, environment and key; the upsert of a plain setting"
                             + " answers 200"),
+            new Case(DEPLOYMENTS, Trigger.phase("deployment-settings, bumps-on"),
+                    "an application with settings in an environment", "listSettings",
+                    Request.get("/deployments/api/settings", "application", "{application}",
+                            "environment", "{environment}"),
+                    200, List.of("$.settings[*].key", "$.settings[*].value"),
+                    (base, params, recorded, op) -> assertThat(pd(base).setting(
+                            params.get("application"), params.get("environment"),
+                            "API_TOKEN")).isPresent(),
+                    "params application and environment; the listing's first row is the secret"
+                            + " API_TOKEN"),
+            new Case(DEPLOYMENTS, Trigger.phase("bumps-on"),
+                    "an application with settings in an environment", "deleteSetting",
+                    Request.delete("/deployments/api/settings/{application}/{environment}/{key}"),
+                    204, List.of(),
+                    (base, params, recorded, op) -> assertThat(pd(base).deleteSetting(
+                            params.get("application"), params.get("environment"),
+                            params.get("key")).status()).isEqualTo(204),
+                    "params application, environment and key; the delete answers 204"),
             new Case(DEPLOYMENTS, Trigger.phase("deploy-<application>, seed-deploy-<application>"),
                     "an application deployed in an environment", "listDeployments",
                     Request.get("/deployments/api/deployments", "environmentId", "{environmentId}"),

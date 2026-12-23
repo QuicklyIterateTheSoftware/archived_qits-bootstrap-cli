@@ -168,6 +168,32 @@ public class PdApi {
                 headers());
     }
 
+    /**
+     * One plain row's value, or empty when there is no such row. A secret's value is never answered.
+     *
+     * @throws IllegalStateException when the deployer does not list the rows
+     */
+    public Optional<String> setting(String application, String environment, String key) {
+        Http.Response response = http.get(base() + "/api/settings?application=" + application
+                + "&environment=" + environment, headers());
+        if (!response.ok()) {
+            throw new IllegalStateException("the deployer did not list the settings of "
+                    + application + ": " + response.describe());
+        }
+        for (JsonNode row : Json.parse(response.body()).path("settings")) {
+            if (key.equals(Json.text(row, "key"))) {
+                return Optional.of(Json.text(row, "value"));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Removes one row: the next deployment of the application starts without it. */
+    public Http.Response deleteSetting(String application, String environment, String key) {
+        return http.delete(base() + "/api/settings/" + application + "/" + environment + "/" + key,
+                headers());
+    }
+
     /** The newest deployment row of an application in an environment. */
     public Optional<JsonNode> newestDeployment(String environmentId, String applicationName) {
         Http.Response response = http.get(base() + "/api/deployments?environmentId=" + environmentId,

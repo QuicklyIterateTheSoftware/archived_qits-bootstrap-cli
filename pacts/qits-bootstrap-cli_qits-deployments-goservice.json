@@ -8,6 +8,49 @@
         "references": {
           "qits-call": {
             "app": "qits-deployments-goservice",
+            "operationId": "deleteSetting"
+          },
+          "qits-trigger": {
+            "app": "qits-bootstrap-cli",
+            "command": "qits-bootstrap bootstrap: bumps-on",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "qits-bootstrap bootstrap: bumps-on: deleteSetting",
+      "key": "d60c38c4",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an application with settings in an environment",
+          "params": {
+            "application": "contract-app-00000001",
+            "environment": "contract-00000001",
+            "key": "LOG_LEVEL"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "dataType": "RAW",
+            "expression": "/deployments/api/settings/${application}/${environment}/${key}",
+            "type": "ProviderState"
+          }
+        },
+        "method": "DELETE",
+        "path": "/deployments/api/settings/contract-app-00000001/contract-00000001/LOG_LEVEL"
+      },
+      "response": {
+        "status": 204
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
             "operationId": "listDeployments"
           },
           "qits-trigger": {
@@ -120,6 +163,124 @@
               "matchers": [
                 {
                   "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
+            "operationId": "listSettings"
+          },
+          "qits-trigger": {
+            "app": "qits-bootstrap-cli",
+            "command": "qits-bootstrap bootstrap: deployment-settings, bumps-on",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "qits-bootstrap bootstrap: deployment-settings, bumps-on: listSettings",
+      "key": "d1faa89b",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an application with settings in an environment",
+          "params": {
+            "application": "contract-app-00000001",
+            "environment": "contract-00000001",
+            "key": "LOG_LEVEL"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "query": {
+            "application": {
+              "dataType": "RAW",
+              "expression": "${application}",
+              "type": "ProviderState"
+            },
+            "environment": {
+              "dataType": "RAW",
+              "expression": "${environment}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/deployments/api/settings",
+        "query": {
+          "application": [
+            "contract-app-00000001"
+          ],
+          "environment": [
+            "contract-00000001"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "settings": [
+              {
+                "key": "API_TOKEN",
+                "value": "info"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.settings": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.settings[*].key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.settings[*].value": {
+              "combine": "OR",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "null"
                 }
               ]
             }
