@@ -242,18 +242,18 @@ public final class ComposeTemplate {
                   # SPELLED HERE, AND ONLY HERE. This container is started by the seed stack before any deployer
                   # exists, so the bootstrap creates the role and the database over JDBC and hands the
                   # credential over itself. Every deployment after this one gets the same six variables
-                  # from qits-platform-deployments, which reads `resources: postgresql:db:qits_platform_idp,
-                  # postgresql:eventstream:qits_idp_eventstream, idp:client` in this repository's
+                  # from qits-deployments, which reads `resources: postgresql:db,
+                  # postgresql:eventstream:qits_idp_goservice_eventstream, idp:client` in the idp's
                   # deployments.yml — which is why the deployer's settings carry no datasource env at all.
-                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_IDP}:5432/qits_platform_idp
-                  QITS_RESOURCE_DB_USERNAME: qits_platform_idp
+                  QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_IDP}:5432/qits_idp_goservice
+                  QITS_RESOURCE_DB_USERNAME: qits_idp_goservice
                   QITS_RESOURCE_DB_PASSWORD: "${PG_PLATFORM_IDP_PASSWORD}"
                   # THE OUTBOX, beside the store above — the idp joined the event bus for qits-1977:
                   # it is a consumer of qits-eventstream now, which keeps its own Flyway lineage in a
                   # second database, exactly the pair the deployer, the git host and qits-system
                   # already carry.
-                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_IDP}:5432/qits_idp_eventstream
-                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_idp_eventstream
+                  QITS_RESOURCE_EVENTSTREAM_URL: jdbc:postgresql://${PG_HOST_IDP}:5432/qits_idp_goservice_eventstream
+                  QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_idp_goservice_eventstream
                   QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_PLATFORM_IDP_EVENTSTREAM_PASSWORD}"
                   # Nothing is spelled for the token issuer here (qits-730). The idp derives its own `iss` —
                   # https://idp.qits.<domain> — from QITS_DOMAIN in code and reads no environment
@@ -266,6 +266,19 @@ public final class ComposeTemplate {
                   # and sign-in broke. The domain is stated ONCE now, as QITS_DOMAIN at the foot
                   # of this block, and the idp derives its own names from it under the same
                   # right-to-left grammar everything else reads.
+                  # THE BUS, AT ITS ALIAS. Unset, the Go service derives https://events.qits.<domain>,
+                  # which this seed container does not resolve.
+                  QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
+                  # WHERE ITS DISCOVERY DOCUMENT SENDS A SEED SERVICE FOR THE SIGNING KEYS. Unset, the
+                  # Go service answers https://idp.qits.<domain>/idp, which no seed container
+                  # resolves, so none of them could check a token. The deployer sets nothing here:
+                  # a deployed service resolves that name.
+                  QITS_IDP_ENDPOINT_BASE: ${IDP_DIAL}
+                  # NO QITS_RESOURCE_IDP_* TRIPLE, though its deployments.yml declares `idp:client`:
+                  # the idp mints its own tokens in the process, under the id it derives from
+                  # QITS_ENVIRONMENT, and no client can be created before it runs. The deployer
+                  # gives the successor its triple.
+                  #
                   # THE ONE CLIENT THIS FILE STILL NAMES, AND IT IS THE BOOTSTRAP'S OWN. The idp
                   # seeds it into idp_service_client the first time it comes up on an empty store,
                   # and from that credential this program creates every other client against the
@@ -289,14 +302,12 @@ public final class ComposeTemplate {
                   # browser names above rather than composed here. The binding itself has not
                   # moved — a credential asserts on the rp id AND its children — and the closing
                   # report is still what tells a person which host theirs is bound to.
-                  # WHERE TELEMETRY GOES, and it has to be spelled in every service below. The
-                  # images ship the bare qits-observability, and that name died with the
-                  # 2026-08-08 rename: observability is an environment service, so its alias
-                  # carries the tier. An OTLP exporter dialling a name that does not resolve drops
-                  # every trace and every log AND retries, so the whole platform goes dark while
-                  # each container fills its own log with the attempts — which is how it was found
-                  # on the first prod bootstrap.
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
+                  #
+                  # QITS_ENVIRONMENT names the clients it treats specially: qits-egress, which may
+                  # exchange a token, and qits-onboarding, which may mint a register token. Unset it
+                  # is `dev`, so on any other tier those two would be refused.
+                  #
+                  # No telemetry address: the Go service derives it from QITS_DOMAIN.${SEED_DOMAIN}${TIER_ENV_IDP}
                 # No volume: /data held the H2 and nothing else, and the image has no mount point for it
                 # any more.
                 #

@@ -747,6 +747,22 @@ class ComposeTemplateTest {
     }
 
     /**
+     * <b>What the Go idp needs while no platform name resolves</b> (qits-4785): the bus and its own
+     * endpoints at their aliases, for its discovery document sends every seed service to the
+     * signing keys, and its tier, which names the clients it lets exchange and mint.
+     */
+    @Test
+    void theSeedIdpIsTheGoServiceReachedAtItsAlias() {
+        String block = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-idp-goservice");
+
+        assertThat(block)
+                .contains("QITS_IDP_ENDPOINT_BASE: http://prod-qits-idp-goservice:8080/idp")
+                .contains("QITS_EVENTS_URL: http://prod-qits-events-goservice:8080")
+                .contains("QITS_ENVIRONMENT: prod").contains("QITS_DOMAIN: " + DOMAIN)
+                .doesNotContain("QITS_RESOURCE_IDP_CLIENT");
+    }
+
+    /**
      * <b>The seed deployer is pointed at no configuration service</b>: qits-configuration is retired
      * (qits-1396), and the deployer reads its own settings store. A seed deployer holding the old
      * url would refuse every deployment it could not resolve through a service nobody deploys.
@@ -1205,12 +1221,12 @@ class ComposeTemplateTest {
         // Two stores, two Flyway lineages for the idp too, since qits-1977: its own store and the
         // eventstream outbox it joined the bus with.
         assertThat(idp).contains("QITS_RESOURCE_DB_URL: "
-                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_platform_idp")
-                .contains("QITS_RESOURCE_DB_USERNAME: qits_platform_idp")
+                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_idp_goservice")
+                .contains("QITS_RESOURCE_DB_USERNAME: qits_idp_goservice")
                 .contains("QITS_RESOURCE_DB_PASSWORD: \"2222333344445555\"")
                 .contains("QITS_RESOURCE_EVENTSTREAM_URL: "
-                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_idp_eventstream")
-                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_idp_eventstream")
+                        + "jdbc:postgresql://prod-qits-oci-postgresql-private:5432/qits_idp_goservice_eventstream")
+                .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_idp_goservice_eventstream")
                 .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"4444555566667777\"");
         assertThat(idp).doesNotContain("QUARKUS_DATASOURCE_IDP_JDBC_URL")
                 .doesNotContain("QUARKUS_DATASOURCE_EVENTSTREAM_JDBC_URL")

@@ -3549,6 +3549,14 @@ public class SeedPhases {
     static final String DEPLOYMENTS_EVENTSTREAM_DATABASE = "qits_deployments_go_eventstream";
 
     /**
+     * <b>The Go idp's two databases</b> (qits-4785): the deployer's derivation from
+     * qits-idp-goservice, as its deployments.yml names them. Nothing of the Java service's two
+     * ({@code qits_platform_idp}, {@code qits_idp_eventstream}) is reused.
+     */
+    static final String IDP_DATABASE = "qits_idp_goservice";
+    static final String IDP_EVENTSTREAM_DATABASE = "qits_idp_goservice_eventstream";
+
+    /**
      * Every database {@link #seedPostgres} creates, in the order it creates them.
      * <p>
      * <b>It is here so a test can hold it against the generated seed stack.</b> A seed container is
@@ -3559,7 +3567,7 @@ public class SeedPhases {
      */
     public static final List<String> SEED_DATABASES = List.of(
             DEPLOYMENTS_DATABASE, DEPLOYMENTS_EVENTSTREAM_DATABASE,
-            "qits_platform_idp", "qits_idp_eventstream", EVENTS_DATABASE,
+            IDP_DATABASE, IDP_EVENTSTREAM_DATABASE, EVENTS_DATABASE,
             // The Go registry's two (qits-3560), as its deployments.yml names them.
             ARTIFACTS_DATABASE, ARTIFACTS_EVENTSTREAM_DATABASE,
             // The Go git host's two, as its deployments.yml names them today; the seed reads the
@@ -3737,9 +3745,9 @@ public class SeedPhases {
             Map<String, String> registry = PgAdmin.recordedPasswords(
                     "jdbc:postgresql://" + pg + ":5432/qits_deployments", "postgres",
                     superuser);
-            platformIdp = registry.getOrDefault("qits_platform_idp", platformIdp);
+            platformIdp = registry.getOrDefault(IDP_DATABASE, platformIdp);
             platformIdpEventstream =
-                    registry.getOrDefault("qits_idp_eventstream", platformIdpEventstream);
+                    registry.getOrDefault(IDP_EVENTSTREAM_DATABASE, platformIdpEventstream);
             events = registry.getOrDefault(EVENTS_DATABASE, events);
             artifacts = registry.getOrDefault(ARTIFACTS_DATABASE, artifacts);
             artifactsEventstream = registry.getOrDefault(ARTIFACTS_EVENTSTREAM_DATABASE,
@@ -3816,14 +3824,14 @@ public class SeedPhases {
                 // The core seed services. Created once and never altered again — from their
                 // first pipeline deployment the deployer's resource registry owns these passwords,
                 // and it rotates them when it has to. See PgAdmin.ensureRoleIfMissing.
-                provision(ctx, admin, "qits_platform_idp", platformIdp, false);
+                provision(ctx, admin, IDP_DATABASE, platformIdp, false);
                 // THE IDP'S OWN OUTBOX, since qits-1977: the idp joined the event bus and its
                 // deployments.yml declares `resources: postgresql:db,
-                // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair
+                // postgresql:eventstream:qits_idp_goservice_eventstream, idp:client`, the same pair
                 // the deployer, the git host and qits-system already carry. Created
                 // once here, never altered again — from the first pipeline deployment the
                 // deployer's registry owns it.
-                provision(ctx, admin, "qits_idp_eventstream",
+                provision(ctx, admin, IDP_EVENTSTREAM_DATABASE,
                         platformIdpEventstream, false);
                 // The BUS, on the same terms and for the same reason: it joined the seed on
                 // 2026-08-10, so it boots from the compose file before any deployer could have

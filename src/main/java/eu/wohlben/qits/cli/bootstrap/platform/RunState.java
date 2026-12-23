@@ -88,7 +88,7 @@ public class RunState {
     public String pgPlatformIdpPassword;
     /**
      * The idp's OUTBOX role, beside its own store above — it joined the event bus for qits-1977
-     * (`resources: postgresql:db:qits_platform_idp, postgresql:eventstream:qits_idp_eventstream,
+     * (`resources: postgresql:db, postgresql:eventstream:qits_idp_goservice_eventstream,
      * idp:client`), the same pair the deployer, the git host and qits-system already carry.
      */
     public String pgPlatformIdpEventstreamPassword;
