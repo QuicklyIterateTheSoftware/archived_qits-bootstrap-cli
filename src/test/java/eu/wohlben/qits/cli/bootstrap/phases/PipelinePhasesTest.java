@@ -1863,6 +1863,7 @@ class PipelinePhasesTest {
         Map<String, String> config = new java.util.HashMap<>(env);
         config.putAll(DOMAIN);
         Boot boot = runnerBoot(runner, http, config);
+        boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
         boot.addresses.ready(List.of(Boot.REGISTRY_LABEL));
         return boot;
     }
@@ -1961,7 +1962,7 @@ class PipelinePhasesTest {
                 .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("the registry holds all 8 images");
-        assertThat(runner.argv).isEmpty();
+        assertThat(runner.argv).allMatch(command -> command.getFirst().equals("git"));
     }
 
     /** Only the missing ones are pushed: a released {@code :latest} is never written over. */

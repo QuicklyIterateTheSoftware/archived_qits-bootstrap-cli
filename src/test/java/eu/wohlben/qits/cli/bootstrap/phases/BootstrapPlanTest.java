@@ -325,7 +325,7 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("seed-image-maintenance-goservice", "seed-image-release",
-                "step-image-ci-slot", "step-image-release-tools", "seed-stack", "images-publish");
+                "seed-image-release-pinned", "step-image-ci-slot", "step-image-release-tools", "seed-stack", "images-publish");
         assertThat(ids).containsSubsequence("target-connected", "seed-deploy-maintenance-goservice",
                 "seed-deploy-release", "plan-train");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
