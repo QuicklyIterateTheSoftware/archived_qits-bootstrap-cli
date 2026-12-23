@@ -3,6 +3,7 @@ package eu.wohlben.qits.cli.bootstrap.phases;
 import eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi;
 import eu.wohlben.qits.cli.bootstrap.api.BootstrapPublishCredential;
 import eu.wohlben.qits.cli.bootstrap.api.PdApi;
+import eu.wohlben.qits.cli.bootstrap.api.CertificatesApi;
 import eu.wohlben.qits.cli.bootstrap.api.EdgeAddresses;
 import eu.wohlben.qits.cli.bootstrap.api.GitHostApi;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
@@ -99,6 +100,8 @@ public class Boot {
     /** qits-system's targets doors, for this host's target. */
     public final SystemApi system;
     public final PdApi pd;
+    /** qits-certificates, on its alias: whether the real certificate is held (qits-4836). */
+    public final CertificatesApi certificates;
     public final IdpApi idp;
     /** The projects: where this run reads the {@code qits} project's id and slug. */
     public final ProjectsApi projects;
@@ -181,6 +184,8 @@ public class Boot {
         this.system = new SystemApi(http, config.systemUrl(), this::bootstrapToken);
         this.pd = new PdApi(http,
                 addresses.route(DEPLOYMENTS_LABEL, config.platformDeploymentsUrl()),
+                this::bootstrapToken);
+        this.certificates = new CertificatesApi(http, config.certificatesUrl(),
                 this::bootstrapToken);
         this.idp = new IdpApi(http, addresses.route(IDP_LABEL, config.idpDialUrl()));
         this.projects = new ProjectsApi(http,

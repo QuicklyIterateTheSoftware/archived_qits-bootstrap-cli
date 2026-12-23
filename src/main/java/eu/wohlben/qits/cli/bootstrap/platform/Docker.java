@@ -489,6 +489,16 @@ public class Docker {
                 out);
     }
 
+    /** {@code service logs --tail <n> <service>}: every task's lines, a replaced one's too. */
+    public List<String> serviceLogsTail(String service, int lines) {
+        return lines(runner.run(Cmd.of(SwarmArgv.serviceLogsTail(BIN, service, lines)), null));
+    }
+
+    /** {@code service update --force <service>}: a new task of the same spec, which is a restart. */
+    public ProcessResult serviceRestart(String service, Duration timeout, Consumer<String> out) {
+        return runner.run(Cmd.of(SwarmArgv.serviceForceUpdate(BIN, service)).timeout(timeout), out);
+    }
+
     /** {@code secret inspect <name>}: whether the swarm holds a secret by that name. */
     public ProcessResult secretInspect(String name, Consumer<String> out) {
         return runner.run(Cmd.of(SwarmArgv.secretInspect(BIN, name)), out);

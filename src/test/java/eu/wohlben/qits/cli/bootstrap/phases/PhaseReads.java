@@ -76,6 +76,11 @@ public final class PhaseReads {
         return PipelinePhases.targetConnection(listing, id).value();
     }
 
+    /** {@code certificate-ready}: what the certificate held lacks, or null; a recording's never ends. */
+    public static String certificateLacks(JsonNode status, List<String> names) {
+        return PipelinePhases.certificateLacks(status, names, java.time.Instant.EPOCH);
+    }
+
     /** {@code target-mirrors}: what a target's last health check says of its node mirror. */
     public static String nodeMirror(Http.Response health) {
         return PipelinePhases.nodeMirror(health, java.util.Set.of()).observed();

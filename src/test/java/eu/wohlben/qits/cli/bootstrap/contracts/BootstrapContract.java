@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi;
 import eu.wohlben.qits.cli.bootstrap.api.BootstrapPublishCredential;
+import eu.wohlben.qits.cli.bootstrap.api.CertificatesApi;
 import eu.wohlben.qits.cli.bootstrap.api.EventsApi;
 import eu.wohlben.qits.cli.bootstrap.api.GitHostApi;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
@@ -106,8 +107,11 @@ final class BootstrapContract {
     static final Provider ARTIFACTS = new Provider("qits-artifacts-goservice", "qits-artifacts");
     static final Provider SYSTEM = new Provider("qits-system-goservice", "qits-system");
 
+    static final Provider CERTIFICATES =
+            new Provider("qits-certificates-service", "qits-certificates");
+
     static final List<Provider> PROVIDERS = List.of(PROJECTS, EVENTS, RELEASE, MAINTENANCE, DEPLOYMENTS, IDP,
-            GITHOST, ARTIFACTS, SYSTEM);
+            GITHOST, ARTIFACTS, SYSTEM, CERTIFICATES);
 
     /**
      * What a row against a door that judges its caller sends: the credential the provider's state
@@ -585,6 +589,23 @@ final class BootstrapContract {
                             .repository(params.get("repoName")).status()).isEqualTo(404),
                     "param repoName; a repository not in the inventory answers 404"),
 
+            // qits-certificates -----------------------------------------------------------------
+            new Case(CERTIFICATES, Trigger.phase("certificate-ready"),
+                    "a public certificate is held", "getPublicCertificateStatus",
+                    Request.get("/certificates/api/public-certificate/status").asCaller(), 200,
+                    List.of("$.serial", "$.names[*]", "$.notAfter", "$.staging", "$.temporary"),
+                    (base, params, recorded, op) -> {
+                        JsonNode held = MAPPER.readTree(new CertificatesApi(new Http(),
+                                base + "/certificates",
+                                () -> params.get("authorization").substring("Bearer ".length()))
+                                .publicCertificateStatus().body());
+                        assertThat(PhaseReads.certificateLacks(held,
+                                List.of(held.path("names").path(0).asText()))).isNull();
+                        assertThat(PhaseReads.certificateLacks(held, List.of("x.other.test")))
+                                .contains("x.other.test");
+                    },
+                    "param authorization; a trusted certificate with its names and its end"),
+
             // qits-deployments ------------------------------------------------------------------
             new Case(DEPLOYMENTS, Trigger.phase("seed-health"), "the machine gate is on",
                     "softwareReleased",
@@ -1027,6 +1048,10 @@ final class BootstrapContract {
 
     static MaintenanceApi maintenance(String base) {
         return new MaintenanceApi(new Http(), () -> base, () -> "Bearer pact");
+    }
+
+    static CertificatesApi certificates(String base) {
+        return new CertificatesApi(new Http(), base + "/certificates", () -> "Bearer pact");
     }
 
     static PdApi pd(String base) {

@@ -41,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -1825,6 +1826,138 @@ public class PipelinePhases {
             }
             ctx.note(settings.size() + " settings");
         });
+    }
+
+    /** Orders asked for by one {@code certificate-ready}, each by a restart. Let's Encrypt allows
+     *  five failed validations of a name in an hour, and the service starts one or two itself. */
+    static final int CERTIFICATE_ORDERS = 2;
+
+    /** The service orders 30 s after its start; longer than this without one, it has none to make. */
+    static final Duration CERTIFICATE_IDLE = Duration.ofMinutes(3);
+
+    /** How long qits-certificates' order lease holds: an older order with no end was killed. */
+    static final Duration CERTIFICATE_LEASE = Duration.ofMinutes(30);
+
+    /** Far enough back for the last order between the lines of a service that waited for one. */
+    private static final int CERTIFICATE_LOG_LINES = 2000;
+
+    /**
+     * <b>THE LET'S ENCRYPT CERTIFICATE IS HELD BEFORE THE DEPLOYER STARTS ANYTHING</b> (qits-4836).
+     * <p>
+     * qits-certificates serves a temporary certificate of the platform CA until its order is
+     * through, and {@code registry-ready} accepts that one. Nothing after this phase does: the
+     * deployer reads the certificate over TLS and trusts public roots only, and so do the services
+     * it deploys, the runner and the node mirror. And the order has to be through before
+     * {@code seed-deploy-certificates-goservice}: the deployed service sends its Hetzner calls
+     * through qits-egress, which the train deploys much later. It finds this certificate on its
+     * volume and orders nothing.
+     * <p>
+     * <b>A certificate from an earlier run passes at once.</b> The service orders by itself 30 s
+     * after its start and then every 12 h, and has no door to order again. So after a failed order
+     * this restarts it, {@link #CERTIFICATE_ORDERS} times at most and never while an order runs.
+     * A failure another order cannot mend fails the phase at once. One from before this phase gets
+     * its new order all the same: the reason may be mended, and a rerun is how one says so.
+     */
+    public Phase certificateReady() {
+        return new Phase("certificate-ready",
+                "wait until qits-certificates holds the Let's Encrypt certificate", ctx -> {
+            String domain = boot.config.requiredDomain();
+            String refusal = Acme.edgeRunnerRefusal(Acme.mode(boot.config));
+            if (refusal != null) {
+                throw new IllegalStateException(refusal);
+            }
+            // The names every order starts from. Not QITS_ACME_EXTRA_SANS: a deployed service hears
+            // of a new one at its next deployment, and no seed deploy needs it.
+            List<String> names = List.of(domain, "*." + domain,
+                    "*." + PlatformModel.PROJECT + "." + domain);
+            Instant begun = Instant.now();
+            Instant[] since = {Instant.EPOCH};
+            int[] asked = {0};
+            try {
+                JsonNode held = Waiter.await(ctx, "the Let's Encrypt certificate for " + domain,
+                        boot.config.edgeReadyTimeout(), boot.config.pollInterval(), () -> {
+                    Http.Response answer = boot.certificates.publicCertificateStatus();
+                    if (!answer.ok()) {
+                        return Waiter.Poll.pending("qits-certificates: " + answer.describe());
+                    }
+                    JsonNode status = Json.parse(answer.body());
+                    String lacking = certificateLacks(status, names, Instant.now());
+                    if (lacking == null) {
+                        return Waiter.Poll.done(status, "held");
+                    }
+                    String service = certificatesService();
+                    CertificateOrders.Event last = CertificateOrders.last(
+                            boot.docker.serviceLogsTail(service, CERTIFICATE_LOG_LINES), since[0])
+                            .orElse(null);
+                    boolean failed = last != null && last.kind() == CertificateOrders.Kind.FAILED;
+                    if (failed && (asked[0] == CERTIFICATE_ORDERS
+                            || last.isFinal() && last.at().isAfter(begun))) {
+                        throw new IllegalStateException(certificateOrderFailed(last.text(), domain));
+                    }
+                    // Nothing in the log counts from when this began to look, or last asked.
+                    Instant from = last != null ? last.at() : asked[0] == 0 ? begun : since[0];
+                    boolean over = failed || from.plus(last == null ? CERTIFICATE_IDLE
+                            : CERTIFICATE_LEASE).isBefore(Instant.now());
+                    String seen = lacking + "; " + (last == null ? "no order yet" : last.text());
+                    if (over && asked[0] < CERTIFICATE_ORDERS) {
+                        ctx.log("  " + seen + " — restarting " + service + " for a new order ("
+                                + ++asked[0] + " of " + CERTIFICATE_ORDERS + ")");
+                        since[0] = Instant.now();
+                        Boot.must(boot.docker.serviceRestart(service, Duration.ofMinutes(2),
+                                ctx::log), "restarting " + service + " failed");
+                    }
+                    return Waiter.Poll.pending(seen);
+                });
+                ctx.log("  held: " + Json.text(held, "serial") + " for " + String.join(", ", names)
+                        + ", until " + Json.text(held, "notAfter"));
+                ctx.note("held until " + Json.text(held, "notAfter"));
+            } catch (TimeoutException gaveUp) {
+                throw new IllegalStateException(gaveUp.getMessage() + "\nNothing is deployed "
+                        + "before it is held. `docker service logs " + certificatesService()
+                        + "` says what became of the order; rerun once it can pass.");
+            }
+        });
+    }
+
+    /** What the certificate served lacks for the deploys to start, or null. */
+    static String certificateLacks(JsonNode status, List<String> names, Instant now) {
+        if (status.path("temporary").asBoolean() || Json.text(status, "serial").isBlank()) {
+            return "no Let's Encrypt certificate is held yet";
+        }
+        if (status.path("staging").asBoolean()) {
+            return "only a staging certificate is held";
+        }
+        List<String> covered = new ArrayList<>();
+        status.path("names").forEach(name -> covered.add(name.asText()));
+        List<String> missing = names.stream().filter(name -> !covered.contains(name)).toList();
+        if (!missing.isEmpty()) {
+            return "the certificate held does not name " + String.join(", ", missing);
+        }
+        // A day: the run is over by then, and the service renews 30 days ahead.
+        String until = Json.text(status, "notAfter");
+        return Instant.parse(until).isAfter(now.plus(Duration.ofDays(1))) ? null
+                : "the certificate held ends at " + until;
+    }
+
+    /** What the service said, and what a person can do about it. */
+    static String certificateOrderFailed(String said, String domain) {
+        String advice = said.contains("rateLimited")
+                ? "Let's Encrypt refuses more orders for " + domain + " until the time it names: "
+                        + "rerun after that, not before."
+                : said.contains("hetzner dns") ? "The challenge records are written with "
+                        + "QITS_DNS_HETZNER_TOKEN: it has to be a token of the project that holds "
+                        + "the zone " + domain + ", with write access. Correct it, then rerun."
+                : "The challenges are DNS records in " + domain + ", so its nameservers have to be "
+                        + "the zone's at Hetzner. Rerun once they answer.";
+        return "qits-certificates' order for the Let's Encrypt certificate failed: " + said + "\n"
+                + advice;
+    }
+
+    /** The seed's service until its seed deploy, the deployer's from then on. */
+    private String certificatesService() {
+        String alias = PlatformModel.wireAlias(PlatformModel.CERTIFICATES, boot.config.envName());
+        return boot.docker.serviceNames().contains(alias) ? alias
+                : Docker.stackService(Docker.STACK, alias);
     }
 
     private void reconcileEnvironmentOnce(PhaseContext ctx) throws Exception {

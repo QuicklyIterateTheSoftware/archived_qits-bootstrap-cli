@@ -74,6 +74,8 @@
              no pin any more: the bootstrap calls none of its doors since the target replaced its
              runner. -->
         <qits.system-golden-masters.version>2026.1223.5328</qits.system-golden-masters.version>
+        <!-- qits-certificates': certificate-ready asks what it holds (qits-4836). -->
+        <qits.certificates-golden-masters.version>2026.1218.144305</qits.certificates-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
              as the providers' verifiers and every other consumer on the estate. -->
         <pact-jvm.version>4.6.21</pact-jvm.version>
@@ -288,6 +290,12 @@
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-system-golden-masters</artifactId>
             <version>${qits.system-golden-masters.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-certificates-golden-masters</artifactId>
+            <version>${qits.certificates-golden-masters.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

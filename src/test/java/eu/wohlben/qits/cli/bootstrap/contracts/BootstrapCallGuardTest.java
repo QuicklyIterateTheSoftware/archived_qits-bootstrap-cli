@@ -128,6 +128,8 @@ class BootstrapCallGuardTest {
         Map<Class<?>, Supplier<Object>> factories = new LinkedHashMap<>();
         factories.put(eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi.class,
                 () -> BootstrapContract.artifacts(base));
+        factories.put(eu.wohlben.qits.cli.bootstrap.api.CertificatesApi.class,
+                () -> BootstrapContract.certificates(base));
         factories.put(EventsApi.class, () -> new EventsApi(new Http(), base + "/events"));
         factories.put(eu.wohlben.qits.cli.bootstrap.api.GitHostApi.class,
                 () -> BootstrapContract.githost(base));

@@ -291,6 +291,9 @@ public final class BootstrapPlan {
         // After `environment`, which proves the deployer answers writes.
         // The seed deployer itself needs none of it: it was started from the stack file.
         phases.add(pipeline.deploymentSettings());
+        // THE LET'S ENCRYPT CERTIFICATE, BEFORE THE FIRST DEPLOYMENT (qits-4836): the deployer hands
+        // it to every service it starts, and the runner and the node mirror trust no other.
+        phases.add(pipeline.certificateReady());
         // STEP TWO OF FOUR: THE PLATFORM, UP AS IT RUNS IN STEADY STATE, BEFORE ANYTHING IS BUILT.
         // Step one is everything above — the local builds, out of the qits-maven-seed volume, with
         // the bootstrap ingress serving the progress page. Here the deployer puts each seed image
