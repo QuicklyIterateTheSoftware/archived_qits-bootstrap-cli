@@ -900,9 +900,9 @@ class PipelinePhasesTest {
         for (String row : List.of("qits-deployments-goservice/prod/QITS_DOMAIN",
                 "qits-deployments-goservice/prod/QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                 "qits-deployments-goservice/prod/QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH",
-                "qits-certificates/prod/QITS_CERTIFICATES_ACME_WRITER",
-                "qits-certificates/prod/QITS_CERTIFICATES_ACME_MODE",
-                "qits-certificates/prod/QITS_CERTIFICATES_ACME_EMAIL",
+                "qits-certificates-goservice/prod/QITS_CERTIFICATES_ACME_WRITER",
+                "qits-certificates-goservice/prod/QITS_CERTIFICATES_ACME_MODE",
+                "qits-certificates-goservice/prod/QITS_CERTIFICATES_ACME_EMAIL",
                 // The Go registry copies nothing from the Java one (qits-3560).
                 "qits-artifacts-goservice/prod/QITS_ARTIFACTS_JAVA_ORIGIN",
                 "qits-githost-goservice/prod/QITS_REPOSITORIES_GIT_PUSH_TOKEN",
@@ -938,10 +938,10 @@ class PipelinePhasesTest {
                 + "qits-artifacts-goservice/prod/QITS_ARTIFACTS_JAVA_ORIGIN"))
                 .isEqualTo("{\"value\":\"off\",\"secret\":false}");
         assertThat(http.bodies.get("PUT " + base
-                + "qits-certificates/prod/QITS_CERTIFICATES_ACME_WRITER"))
+                + "qits-certificates-goservice/prod/QITS_CERTIFICATES_ACME_WRITER"))
                 .isEqualTo("{\"value\":\"true\",\"secret\":false}");
         assertThat(http.bodies.get("PUT " + base
-                + "qits-certificates/prod/QITS_CERTIFICATES_ACME_MODE"))
+                + "qits-certificates-goservice/prod/QITS_CERTIFICATES_ACME_MODE"))
                 .isEqualTo("{\"value\":\"staging\",\"secret\":false}");
         assertThat(http.bodies.get("PUT " + base + "qits-dns/prod/QITS_DNS_ZONE_MODE"))
                 .isEqualTo("{\"value\":\"write\",\"secret\":false}");

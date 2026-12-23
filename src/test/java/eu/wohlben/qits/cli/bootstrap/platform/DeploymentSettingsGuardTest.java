@@ -48,9 +48,9 @@ class DeploymentSettingsGuardTest {
                 "qits-deployments-goservice QITS_DOMAIN",
                 "qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD",
                 "qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH",
-                "qits-certificates QITS_CERTIFICATES_ACME_WRITER",
-                "qits-certificates QITS_CERTIFICATES_ACME_MODE",
-                "qits-certificates QITS_CERTIFICATES_ACME_EMAIL",
+                "qits-certificates-goservice QITS_CERTIFICATES_ACME_WRITER",
+                "qits-certificates-goservice QITS_CERTIFICATES_ACME_MODE",
+                "qits-certificates-goservice QITS_CERTIFICATES_ACME_EMAIL",
                 // The Hetzner token is qits-egress's route secret since qits-2618; the deployed
                 // qits-certificates and qits-dns call through it and hold none.
                 "qits-egress-goservice QITS_EGRESS_SECRET_HETZNER_DNS",
@@ -80,7 +80,7 @@ class DeploymentSettingsGuardTest {
         assertThat(value(settings, "qits-deployments-goservice", "QITS_DOMAIN")).isEqualTo("qits-dev.eu");
         assertThat(value(settings, "qits-deployments-goservice", "QITS_PLATFORM_DEPLOYMENTS_REGISTRY_AUTH"))
                 .isEqualTo("true");
-        assertThat(value(settings, "qits-certificates", "QITS_CERTIFICATES_ACME_EMAIL"))
+        assertThat(value(settings, "qits-certificates-goservice", "QITS_CERTIFICATES_ACME_EMAIL"))
                 .isEqualTo("hostmaster@qits-dev.eu");
         // The admin password the deployer provisions with IS the superuser's postgres password.
         assertThat(value(settings, "qits-deployments-goservice",
@@ -145,9 +145,9 @@ class DeploymentSettingsGuardTest {
                 "qits-ci QITS_ARTIFACTS_REGISTRY_HOST");
         // qits-certificates gets the extra names (qits-3273), and none when there are none;
         // qits-dns gets the node address only with the token.
-        assertThat(value(moved, "qits-certificates", "QITS_CERTIFICATES_ACME_ADDITIONAL_NAMES"))
+        assertThat(value(moved, "qits-certificates-goservice", "QITS_CERTIFICATES_ACME_ADDITIONAL_NAMES"))
                 .isEqualTo("status.support.qits-dev.eu");
-        assertThat(plain).doesNotContain("qits-certificates QITS_CERTIFICATES_ACME_ADDITIONAL_NAMES",
+        assertThat(plain).doesNotContain("qits-certificates-goservice QITS_CERTIFICATES_ACME_ADDITIONAL_NAMES",
                 "qits-dns QITS_EDGE_DNS_NODE_ADDRESS");
         assertThat(value(moved, "qits-dns", "QITS_EDGE_DNS_NODE_ADDRESS")).isEqualTo("203.0.113.7");
     }
@@ -183,9 +183,9 @@ class DeploymentSettingsGuardTest {
                             "pg", "push", "sealing-key-secret",
                         new SourceNames("qits.qits-dev.eu")));
 
-            assertThat(value(settings, "qits-certificates", "QITS_CERTIFICATES_ACME_MODE"))
+            assertThat(value(settings, "qits-certificates-goservice", "QITS_CERTIFICATES_ACME_MODE"))
                     .as(mode).isEqualTo(mode);
-            assertThat(value(settings, "qits-certificates", "QITS_CERTIFICATES_ACME_WRITER"))
+            assertThat(value(settings, "qits-certificates-goservice", "QITS_CERTIFICATES_ACME_WRITER"))
                     .as(mode).isEqualTo("true");
             // No edge is deployed, so no edge row is written (qits-3273).
             assertThat(keys(settings)).as(mode).noneMatch(key -> key.startsWith("qits-edge "));
@@ -212,6 +212,28 @@ class DeploymentSettingsGuardTest {
         assertThat(keys(DeploymentSettings.of(inputs(9090, List.of("x.qits-dev.eu"), "t"))))
                 .noneMatch(key -> key.contains(" QITS_RESOURCE_") || key.contains(" QITS_IDP_CLIENT")
                         || key.contains(" QITS_OIDC_CLIENT_") || key.contains(" QUARKUS_OIDC_CLIENT_"));
+    }
+
+    /**
+     * <b>Every row names an application a {@code deployments.yml} declares</b> (qits-4836). The
+     * deployer stores a row for any name and says nothing, so a row for {@code qits-certificates}
+     * left the deployed qits-certificates-goservice on its default, which orders nothing. The names
+     * are the estate fixture's; {@code SeedSiblingsTest} asks the siblings' real files the same.
+     */
+    @Test
+    void everyRowNamesAnApplicationADeploymentsYmlDeclares() {
+        Estate estate = EstateFixture.estate();
+        List<String> declared = estate.deploys().stream().map(estate::application).toList();
+        // Every optional row too: a port, extra names, a token, sources of another domain.
+        List<DeploymentSettings.Setting> settings = DeploymentSettings.of(
+                new DeploymentSettings.Inputs("prod", "qits-dev.eu", 9090, true, "production",
+                        "a@b", "t", "203.0.113.7", List.of("x.qits-dev.eu"), "pg", "push", "key",
+                        new SourceNames("qits.example.org")));
+
+        assertThat(settings).extracting(DeploymentSettings.Setting::key)
+                .contains("QITS_CERTIFICATES_ACME_ADDITIONAL_NAMES", SourceNames.GO_MODULE_PREFIX_KEY);
+        assertThat(settings).extracting(DeploymentSettings.Setting::application)
+                .isSubsetOf(declared);
     }
 
     /**

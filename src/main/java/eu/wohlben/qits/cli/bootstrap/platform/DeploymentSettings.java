@@ -94,7 +94,7 @@ public final class DeploymentSettings {
             settings.add(plain(deployments, "QITS_PORT", String.valueOf(in.port())));
         }
 
-        String certificates = PlatformModel.application("certificates");
+        String certificates = PlatformModel.application(PlatformModel.CERTIFICATES);
         // qits-certificates ORDERS THE PUBLIC CERTIFICATE, FROM ITS FIRST START (qits-3273): the
         // seed stack starts it as the writer, and its seed deploy keeps it the writer. No edge is
         // deployed, so no edge row is written.

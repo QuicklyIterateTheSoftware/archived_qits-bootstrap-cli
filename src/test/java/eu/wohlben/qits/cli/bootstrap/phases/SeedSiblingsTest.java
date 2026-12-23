@@ -4,6 +4,7 @@ import eu.wohlben.qits.cli.bootstrap.config.TestConfig;
 import eu.wohlben.qits.bootstrap.graph.manifest.DeploymentDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.CheckoutProjectSource;
 import eu.wohlben.qits.cli.bootstrap.platform.ComposeTemplate;
+import eu.wohlben.qits.cli.bootstrap.platform.DeploymentSettings;
 import eu.wohlben.qits.cli.bootstrap.platform.GitModules;
 import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
@@ -155,6 +156,8 @@ class SeedSiblingsTest {
                 this::workspaceModules));
         cases.add(check("deployment-settings", null, "the prefix of the platform's Go modules",
                 this::goModulePrefix));
+        cases.add(check("deployment-settings", null, "the application of every row",
+                this::settingsApplications));
         cases.add(check("store-seed", null, "the Go modules of every go.mod", this::goStore));
         cases.add(check("store-seed", null, "the @qits packages of every package-lock.json",
                 this::npmStore));
@@ -375,6 +378,26 @@ class SeedSiblingsTest {
         }
         if (!missing.isEmpty()) {
             throw new IllegalStateException(String.join("; ", missing));
+        }
+    }
+
+    /**
+     * <b>Every row of {@code deployment-settings} names an application a sibling's
+     * {@code deployments.yml} declares</b> (qits-4836): the deployer takes a row for any name, and
+     * one nobody deploys as is read by nobody.
+     */
+    private void settingsApplications() {
+        List<String> declared = boot.estate().deploys().stream()
+                .map(boot.estate()::application).toList();
+        List<String> unknown = DeploymentSettings.of(new DeploymentSettings.Inputs(
+                boot.config.envName(), boot.config.requiredDomain(), 9090, true, "production",
+                "a@b", "token", "203.0.113.7", List.of("x.example.org"), "pg", "push", "key",
+                boot.sourceNames())).stream()
+                .filter(setting -> !declared.contains(setting.application()))
+                .map(DeploymentSettings.Setting::toString).toList();
+        if (!unknown.isEmpty()) {
+            throw new IllegalStateException("no deployments.yml declares the application of "
+                    + String.join(", ", unknown));
         }
     }
 
