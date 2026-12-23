@@ -22,13 +22,16 @@ import java.util.stream.Collectors;
  */
 public record SourceNames(String goModulePrefix) {
 
-    /** The prefix in qits-artifacts, qits-release and qits-system, which have to agree on it. */
+    /**
+     * The prefix in qits-artifacts, qits-release and qits-system, which have to agree on it, and in
+     * qits-workspaces and qits-projects, which hand it to their containers (qits-4830).
+     */
     public static final String GO_MODULE_PREFIX_KEY = "QITS_GO_MODULE_PREFIX";
 
     /** qits-maintenance's list of the prefixes that are the platform's own. */
     public static final String MAINTENANCE_GO_PREFIXES_KEY = "QITS_MAINTENANCE_INTERNAL_GO_PREFIXES";
 
-    /** The rule of the three services: any other value stops their start. */
+    /** The rule of those services: any other value stops their start. */
     private static final Pattern GO_MODULE_PREFIX =
             Pattern.compile("qits(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){2,}");
 
@@ -75,6 +78,8 @@ public record SourceNames(String goModulePrefix) {
                 goModulePrefix(PlatformModel.ARTIFACTS, GO_MODULE_PREFIX_KEY),
                 goModulePrefix(PlatformModel.RELEASE, GO_MODULE_PREFIX_KEY),
                 goModulePrefix("system", GO_MODULE_PREFIX_KEY),
+                goModulePrefix(PlatformModel.WORKSPACES, GO_MODULE_PREFIX_KEY),
+                goModulePrefix(PlatformModel.PROJECTS, GO_MODULE_PREFIX_KEY),
                 goModulePrefix(PlatformModel.MAINTENANCE, MAINTENANCE_GO_PREFIXES_KEY));
     }
 

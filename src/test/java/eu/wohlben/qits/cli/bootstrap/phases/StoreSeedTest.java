@@ -194,7 +194,7 @@ class StoreSeedTest {
 
     /**
      * <b>On another domain than the sources', their prefix reaches the store and every service that
-     * has to know it</b> (qits-4823): the seed stack's two, and the deployer's rows of all four.
+     * has to know it</b> (qits-4823): the seed stack's four, and the deployer's rows of all six.
      */
     @Test
     void thePrefixOfTheSourcesReachesEveryServiceOfAnotherDomain() throws Exception {
@@ -210,11 +210,15 @@ class StoreSeedTest {
         assertThat(ctx.logs).noneMatch(line -> line.startsWith("!!"));
         assertThat(told(stack())).isEqualTo(Map.of(
                 "prod-qits-artifacts-goservice QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu",
-                "prod-qits-system-go QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu"));
+                "prod-qits-system-go QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu",
+                "prod-qits-workspaces-goservice QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu",
+                "prod-qits-projects-goservice QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu"));
         assertThat(told(settings)).isEqualTo(Map.of(
                 "qits-artifacts-goservice/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
                 "qits-release/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
                 "qits-system-go/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
+                "qits-workspaces-goservice/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
+                "qits-projects-goservice/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
                 "qits-maintenance-goservice/prod/QITS_MAINTENANCE_INTERNAL_GO_PREFIXES",
                 PREFIX_ROW));
     }
