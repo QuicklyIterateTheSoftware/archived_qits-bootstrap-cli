@@ -2371,7 +2371,7 @@ class PipelinePhasesTest {
         Boot boot = trainBoot(runner, http, Map.of());
         Recorder ctx = new Recorder();
 
-        new PipelinePhases(boot).deploy("system").action().run(ctx);
+        new PipelinePhases(boot).deploy("system", "qits-system").action().run(ctx);
 
         List<String> lines = runner.lines();
         int main = indexOf(lines, line -> line.endsWith("main:refs/heads/main"));
@@ -2410,7 +2410,7 @@ class PipelinePhasesTest {
         ScriptedRunner runner = trainGit();
         Boot boot = trainBoot(runner, http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system").action()
                 .run(new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
                 .hasMessageContaining("2026.1217.90000");
@@ -2430,7 +2430,7 @@ class PipelinePhasesTest {
                         + ",\"placement\":{\"outcome\":\"CREATED\"}}"));
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
-        new PipelinePhases(boot).deploy("system").action().run(new Recorder());
+        new PipelinePhases(boot).deploy("system", "qits-system").action().run(new Recorder());
 
         assertThat(opens[0]).isEqualTo(2);
     }
@@ -2443,7 +2443,7 @@ class PipelinePhasesTest {
                 + request("REJECTED", ",\"detail\":\"Rejected: its build failed.\"") + "}");
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("qits-system-service: qcs-rr-1 is REJECTED: Rejected: its build "
@@ -2459,7 +2459,7 @@ class PipelinePhasesTest {
                 + "\"reason\":\"a pact changed\",\"detail\":[],\"satisfied\":false}]") + "}");
         Boot boot = trainBoot(trainGit(), http, Map.of());
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("waits for approval")
@@ -2473,7 +2473,7 @@ class PipelinePhasesTest {
         http.answer(READ, 200, "{\"request\":" + request("PENDING", "") + "}");
         Boot boot = trainBoot(trainGit(), http, Map.of("QITS_RELEASE_TIMEOUT", "PT0.05S"));
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system").action()
+        assertThatThrownBy(() -> new PipelinePhases(boot).deploy("system", "qits-system").action()
                 .run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("was not FINALIZED")
@@ -2503,7 +2503,7 @@ class PipelinePhasesTest {
         PipelinePhases phases = new PipelinePhases(boot);
         phases.recordRelease("userflows", "2026.1217.50000");
 
-        phases.deploy("system").action().run(new Recorder());
+        phases.deploy("system", "qits-system").action().run(new Recorder());
 
         assertThat(asks[0]).isEqualTo(3);
         assertThat(http.calls.indexOf(OPEN))
@@ -2519,7 +2519,7 @@ class PipelinePhasesTest {
         PipelinePhases phases = new PipelinePhases(boot);
         phases.recordRelease("userflows", "2026.1217.50000");
 
-        assertThatThrownBy(() -> phases.deploy("system").action().run(new Recorder()))
+        assertThatThrownBy(() -> phases.deploy("system", "qits-system").action().run(new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("QITS_MAINTENANCE_TIMEOUT")
                 .hasMessageContaining("eu.wohlben.qits:qits-userflows 2026.1217.50000");

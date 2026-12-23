@@ -28,12 +28,38 @@ public record Estate(BootOrder order, CheckoutProjectSource source, ProjectGraph
 
     /**
      * @throws IllegalStateException naming every member when the declarations have a dependency
-     *                               cycle, or the deploy constraints do
+     *                               cycle, or the deploy constraints do; naming the repository when
+     *                               a seed service declares another application than the model's
      */
     public static Estate derive(CheckoutProjectSource.Checkouts checkouts) {
         CheckoutProjectSource source = CheckoutProjectSource.read(checkouts);
         ProjectGraph graph = ProjectGraph.of(source, CheckoutProjectSource.RESOURCE_PROVIDERS);
-        return new Estate(BootOrder.derive(graph, source), source, graph);
+        Estate estate = new Estate(BootOrder.derive(graph, source), source, graph);
+        // Only the seed: its stack, its idp clients and its hand-overs are written with the model's
+        // name before any deployer runs. Every other application is asked of its declaration.
+        for (String name : PlatformModel.CORE) {
+            String declared = estate.application(name);
+            if (!declared.equals(PlatformModel.application(name))) {
+                throw new IllegalStateException(PlatformModel.repo(name) + " declares the "
+                        + "application " + declared + ", and this program seeds it as "
+                        + PlatformModel.application(name) + ". Correct PlatformModel");
+            }
+        }
+        return estate;
+    }
+
+    /**
+     * <b>The application a repository deploys as</b> (qits-4789): what its {@code deployments.yml}
+     * declares, else the name the deployer derives, which is the repository's own. A name this
+     * estate has no declaration for keeps the model's.
+     */
+    public String application(String name) {
+        String repository = repository(name);
+        return repository == null ? PlatformModel.application(name)
+                : source.deployment(repository)
+                        .map(deployment -> deployment.application() == null ? repository
+                                : deployment.application())
+                        .orElseGet(() -> PlatformModel.application(name));
     }
 
     /** Every repository the boot hosts — the pushes and then the deploys, model names. */

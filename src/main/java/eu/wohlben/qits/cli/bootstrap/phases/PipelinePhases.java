@@ -1319,17 +1319,22 @@ public class PipelinePhases {
      * request again: a {@code FINALIZED} one is passed by, and an open one is joined.
      */
     public Phase release(String name) {
-        return releaseRequest("release-", name, false);
+        return releaseRequest("release-", name, null);
     }
 
-    /** {@link #release} for a deployable: the same request, which also deploys it. */
-    public Phase deploy(String name) {
-        return releaseRequest("deploy-", name, true);
+    /**
+     * {@link #release} for a deployable: the same request, which also deploys it.
+     *
+     * @param application what its {@code deployments.yml} declares — {@link Estate#application}
+     */
+    public Phase deploy(String name, String application) {
+        return releaseRequest("deploy-", name, application);
     }
 
-    private Phase releaseRequest(String idPrefix, String name, boolean deploys) {
+    /** @param application what the release deploys, or null for a repository that deploys nothing */
+    private Phase releaseRequest(String idPrefix, String name, String application) {
         String repo = PlatformModel.repo(name);
-        String application = PlatformModel.application(name);
+        boolean deploys = application != null;
         return new Phase(idPrefix + name, repo + ": release request through qits-release"
                 + (deploys ? ", deployed when FINALIZED" : ""), ctx -> {
             Path src = boot.state.repoDir(name);
@@ -2429,7 +2434,8 @@ public class PipelinePhases {
             List<Phase> train = new ArrayList<>();
             order.pushes().forEach(name -> train.add(push(name)));
             order.replays().forEach(name -> train.add(release(name)));
-            order.deploys().forEach(name -> train.add(deploy(name)));
+            order.deploys().forEach(name -> train.add(deploy(name,
+                    boot.estate().application(name))));
             ctx.log("  pushes:   " + String.join(", ", order.pushes()));
             ctx.log("  releases: " + String.join(", ", order.replays()));
             ctx.log("  deploys:  " + String.join(", ", order.deploys()));

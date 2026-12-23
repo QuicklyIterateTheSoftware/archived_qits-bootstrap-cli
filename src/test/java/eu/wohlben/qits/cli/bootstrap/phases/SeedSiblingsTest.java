@@ -105,6 +105,8 @@ class SeedSiblingsTest {
         }
         cases.add(check("sources", null, "the declarations of every repository",
                 () -> boot.estate()));
+        cases.add(check("applications", null, "the deployments.yml of every deployable",
+                this::applications));
         for (String library : SeedPhases.SEED_LIBRARIES) {
             cases.add(check("maven-seed", library, PinnedVersions.ROOT_POM, () -> library(library)));
         }
@@ -234,6 +236,24 @@ class SeedSiblingsTest {
         if (!boot.git.isCheckout(boot.state.wrapperCheckout(name))) {
             throw new IllegalStateException(repository + " is declared and "
                     + boot.state.wrapperCheckout(name) + " holds no checkout");
+        }
+    }
+
+    /**
+     * <b>Every deployable is seeded and waited for under the application it declares</b>
+     * (qits-4789). Every one that differs is named, not only the first.
+     */
+    private void applications() {
+        List<String> differing = new ArrayList<>();
+        for (String name : boot.estate().deploys()) {
+            String declared = boot.estate().application(name);
+            if (!declared.equals(PlatformModel.application(name))) {
+                differing.add(PlatformModel.repo(name) + " declares " + declared
+                        + " and the model says " + PlatformModel.application(name));
+            }
+        }
+        if (!differing.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", differing));
         }
     }
 

@@ -755,6 +755,8 @@ public final class PlatformModel {
             // And one more (qits-3493): qits-release-service declares the application
             // qits-release, so without an entry the train waited for qits-release-service.
             Map.entry("release", "qits-release-service"),
+            // So does qits-onboarding-goservice, with qits-onboarding (qits-4789).
+            Map.entry("onboarding", "qits-onboarding-goservice"),
 
             // What used to be the platform tier. Both halves of the plane have moved: these
             // repositories dropped the -platform- modifier and their applications dropped the
@@ -814,6 +816,9 @@ public final class PlatformModel {
      * <p>
      * qits-database-oci spells {@code qits-oci-postgresql-private}, its one server since the public
      * one went (qits-4323): {@code oci-postgresql} keeps naming the repository and its image.
+     * <p>
+     * {@code SeedSiblingsTest} compares every application of the model with the
+     * {@code deployments.yml} that declares it (qits-4789).
      */
     private static final Map<String, String> SPELLED_APPLICATIONS =
             Map.of("platform-access-monorepo", "qits-platform-access-mcp-service",
@@ -1145,10 +1150,9 @@ public final class PlatformModel {
                     Map.entry(NETWORK_ACCESS, "network-access"),
                     Map.entry(DEPLOYMENTS, "deployments"),
                     Map.entry(TOGGLES, "toggles"),
-                    // Two the train deploys. Their contracts are named after the host as well, and
+                    // One the train deploys. Its contracts are named after the host as well, and
                     // go.mod files of seed images pin their golden masters (qits-4728).
                     Map.entry("observability-goservice", "observability"),
-                    Map.entry("onboarding-goservice", "onboarding"),
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     Map.entry("platform-access-monorepo", "mcp"));
 

@@ -508,7 +508,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.contractProvider("events")).isEqualTo(PlatformModel.EVENTS);
         assertThat(PlatformModel.contractProvider("observability"))
                 .isEqualTo("observability-goservice");
-        assertThat(PlatformModel.contractProvider("onboarding")).isEqualTo("onboarding-goservice");
+        assertThat(PlatformModel.contractProvider("onboarding")).isEqualTo("onboarding");
         assertThat(PlatformModel.contractProvider("workspace-daemon"))
                 .isEqualTo(PlatformModel.WORKSPACE_DAEMON);
         assertThat(PlatformModel.contractProvider("projects-daemon"))
