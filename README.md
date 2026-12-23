@@ -1226,33 +1226,125 @@ Five additions:
 
 ## Trial: a cold boot on a spare machine
 
-The procedure for proving the cold boot end to end (qits-3273: first certificate from
-qits-certificates, no edge). Run it only on a machine you may wipe — **never on the live host**,
-whose data a bootstrap replaces.
+For a first run on a rented server with a spare domain. No bare machine has finished one yet.
+**Never use the server or the domain of a live platform**: a bootstrap replaces the data of the one
+and writes into the zone of the other.
 
-**Requirements.**
+**1. The server.**
 
-- A fresh Linux server, 8 CPU / 16 GB or more (each native build takes about 4 GB; under 15 GiB a
-  first boot is refused, because the largest release step would wait for ever), Docker CE with
-  swarm-capable `dockerd` and its buildx plugin, git, and ports 443 and 80 free and reachable from the internet. IPv4.
-- A domain whose zone exists at Hetzner DNS and holds no wildcard, and a Hetzner Cloud token with
-  write access to it. Nothing else may write that zone during the trial.
-- The org's repositories readable from the machine (public, or a token for git).
+- amd64 Linux with glibc and systemd: Debian or Ubuntu. Nothing else runs on it.
+- 8 CPUs; fewer than 4 are refused. 32 GB of memory; under 15 GiB is refused.
+- About 200 GB of free disk. This is an estimate, not a measurement; less only gives a warning.
+- `/dev/net/tun`. Virtual machines have it. An LXC container needs it passed through.
+- A public IPv4 address. Open to the internet: TCP 80 and 443, with nothing else listening on them,
+  and UDP 47812, through which computers and phones join the platform's private network.
+- Outgoing, it must reach GitHub, Docker Hub, quay.io, registry.access.redhat.com, Maven Central,
+  registry.npmjs.org, proxy.golang.org, api.hetzner.cloud, Let's Encrypt and the package mirrors of
+  its distribution.
 
-**Environment.**
+**2. Its software**, in this order.
 
-    QITS_DOMAIN=<domain>                 # required
-    QITS_PUBLIC_IP=<the host's IPv4>     # required, four octets
-    QITS_DNS_HETZNER_TOKEN=<token>       # required with ACME on; never printed
-    QITS_ACME_MODE=production            # required: anything else is refused at preflight
-    QITS_ACME_EMAIL=hostmaster@<domain>  # optional, this is the default
-    QITS_EDGE_READY_TIMEOUT=1800         # optional; bounds docker-anchor, registry-ready,
-                                         # registry-tunnel and names-ready
+- systemd-resolved. Ubuntu has it. On Debian:
 
-Then, in the directory that holds that `.env`:
+      sudo apt-get install -y systemd-resolved git
+      sudo systemctl enable --now systemd-resolved
+      sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+      resolvectl query github.com
+
+  If the last command finds nothing, write `DNS=<your provider's nameserver>` under `[Resolve]` in
+  `/etc/systemd/resolved.conf` and run `sudo systemctl restart systemd-resolved`.
+- Docker CE with the buildx plugin, from Docker's own packages, and a user who may run `docker`.
+  If Docker was there before systemd-resolved, run `sudo systemctl restart docker`.
+- The server must not belong to a Docker swarm; the run makes its own. With several addresses, run
+  `docker swarm init --advertise-addr <the public IPv4>` yourself.
+
+**3. The domain.**
+
+- In the Hetzner Cloud Console (`console.hetzner.cloud`), make a project with a DNS zone for the
+  domain, and point the domain to Hetzner's nameservers at your registrar. The zone holds no
+  wildcard and none of your own records.
+- In the same project, make an API token with read and write access. A token of the old DNS Console
+  (`dns.hetzner.com`) does not work.
+- Do not look up any name under the domain before the run has written it. A resolver remembers for
+  up to an hour that a name does not exist, and the run then waits.
+
+**4. The Android signing key.** The platform releases an Android app, and an app can only be updated
+with the key that signed it first. Make the key once, in a directory you keep, such as `~/qits-keys`
+(`keytool` is in the package `default-jre-headless`):
+
+    openssl rand -hex 32 > qits-android-signing.password
+    keytool -genkeypair -storetype PKCS12 -keystore qits-android-signing.p12 \
+      -storepass:file qits-android-signing.password \
+      -alias qits -keyalg RSA -keysize 4096 -validity 18250 -dname "CN=qits"
+    chmod 600 qits-android-signing.*
+
+Copy both files to a safe place outside the server.
+
+The other way is `QITS_ANDROID_SIGNING_KEY=new` with `QITS_ANDROID_SIGNING_KEY_OUT=<directory>`. The
+platform then makes the key, and the run stops on purpose after `seed-deploy-release`, hours in. Copy
+the two files away, set the two paths in `.env` as below, delete the `_OUT` line and run again. Avoid
+this way: see "Running again".
+
+**5. The settings.** Make a directory for the run and in it a file `.env`:
+
+    QITS_DOMAIN=<domain>
+    QITS_PUBLIC_IP=<the server's IPv4>
+    QITS_DNS_HETZNER_TOKEN=<token>
+    QITS_ACME_MODE=production
+    QITS_ANDROID_SIGNING_KEY=/home/<you>/qits-keys/qits-android-signing.p12
+    QITS_ANDROID_SIGNING_KEY_PASSWORD_FILE=/home/<you>/qits-keys/qits-android-signing.password
+
+`QITS_ACME_EMAIL` is optional; it is `hostmaster@<domain>` unless you set it.
+
+**6. The run**, in that directory:
 
     git clone https://github.com/QuicklyIterateTheSoftware/qits-bootstrap-cli.git
     ./qits-bootstrap-cli/bootstrap.sh bootstrap
+
+It first checks the CPUs, `/dev/net/tun`, systemd-resolved and the key, and names everything that is
+wrong at once. Memory is checked a few minutes later. Watch the progress at
+`http://<the server's IPv4>`, not at the domain's name.
+
+**7. The first login.** The login page, `https://idp.qits.<domain>/idp/register`, is private: it
+answers only inside the platform's network, and joining that needs an account. The server itself is
+inside, so go through it with SSH. The closing report prints these steps with your values:
+
+1. On your own computer, run `ssh -N -D 1080 <user>@<the server's IPv4>` and leave it open.
+2. Open a browser that sends its traffic and its name lookups through it:
+   `google-chrome --user-data-dir="$HOME/qits-first-login" --proxy-server=socks5://127.0.0.1:1080`.
+   In Firefox: Settings, Network Settings, Manual proxy, SOCKS Host `127.0.0.1`, Port `1080`,
+   SOCKS v5, and tick "Proxy DNS when using SOCKS v5".
+3. There, open the login page and register with the one-time token from the report. This user is an
+   admin. On a certificate warning, stop: the Let's Encrypt certificate is not there yet.
+4. Open `https://qits.<domain>/onboarding` in the same browser and mint a token for your computer or
+   phone. Redeeming it joins the private network. You then need neither SSH nor the proxy.
+
+The token does not expire. It is also `IDP_REGISTER_TOKEN` in `qits-qits/.qits-bootstrap.env`. If the
+run could not mint one, or it is lost, the report has the command that mints another.
+
+**Running again.** After a failure, correct the cause and run the same command. It goes through all
+phases again. Finished ones are skipped or end quickly: images come from Docker's build cache, and
+releases that are done are not repeated.
+
+- Never delete `qits-qits/.qits-bootstrap.env`: it holds the platform's passwords and the key that
+  seals the signing key.
+- Never delete the volume `qits-certificates-ca`. Let's Encrypt gives only about 5 certificates a
+  week for the same names.
+- A known gap, read in the code and not tried: once `seed-deploy-artifacts-goservice` has passed, the
+  seed registry is gone, and a new run may wait in `registry-ready` or `dns-records` for
+  `QITS_EDGE_READY_TIMEOUT` (30 minutes) and fail there. The stop of `new` comes after that point.
+
+**Starting over.** The simplest way is a freshly installed server and an empty zone; it costs one of
+those certificates. On the same server (not tried yet):
+
+1. `./qits-bootstrap-cli/bootstrap.sh unwrap --with-data-volumes`. It keeps the certificate;
+   `--with-volumes` deletes that too, and `--dry-run` only lists.
+2. `sudo systemctl disable --now qits-node-tunnel && sudo rm -rf /etc/qits/node-tunnel`. Otherwise the
+   dead tunnel goes on answering for the domain's names.
+3. Delete the records the platform wrote into the Hetzner zone.
+4. Now delete `qits-qits/.qits-bootstrap.env`. Keep the signing key.
+
+The clones and the host settings (swap, memory pressure, TCP) stay, and do no harm.
 
 **Pass criteria, per phase.** Each phase must pass (or skip with its stated reason); the checks
 after the arrow are what to look at if it does not.
@@ -1262,10 +1354,10 @@ after the arrow are what to look at if it does not.
 | `preflight` … `seed-image-*` | every seed image is built locally; no `seed-image-edge` phase exists | `docker images 'qits/*'` |
 | `idp-clients` | every seed service's client exists, qits-certificates among them, none for qits-edge | the phase log |
 | `acme-dns-secret` | a swarm secret `qits-dns-hetzner-token-<hash>` exists | `docker secret ls` |
-| `compose-file` | the stack file has a `<env>-qits-certificates` block with `QITS_CERTIFICATES_ACME_WRITER: "true"`, the artifacts block publishes 443 in host mode, and no service is named `*-qits-edge` | the generated `docker-compose.qits.yml` |
+| `compose-file` | the stack file has a `<env>-qits-certificates-goservice` block with `QITS_CERTIFICATES_ACME_WRITER: "true"`, the artifacts block publishes 443 in host mode, and no service is named `*-qits-edge` | the generated `docker-compose.qits.yml` |
 | `seed-tls` | the volume `qits-certificates-seed-tls` exists, owned by 1001 | `docker volume inspect` |
 | `registry-tls-handoff` | 443 is free for the seed registry | `ss -ltnp 'sport = 443'` |
-| `seed-stack`, `seed-health` | qits-certificates answers `/certificates/q/health/ready`; `current/tls.crt` appears on the seed TLS volume within a minute, issued by the platform CA | `docker service logs <env>-qits-certificates` |
+| `seed-stack`, `seed-health` | qits-certificates answers `/certificates/q/health/ready`; `current/tls.crt` appears on the seed TLS volume within a minute, issued by the platform CA | `docker service logs qits_<env>-qits-certificates-goservice` |
 | `dns-records` | `node.<domain>` A and `registry.qits.<domain>` CNAME are listed at Hetzner | the Hetzner console |
 | `docker-anchor` | `/etc/docker/certs.d/registry.qits.<domain>/ca.crt` holds the platform CA | `openssl x509 -noout -subject -in …` |
 | `registry-ready` | `/v2/` answers 401 over a trusted certificate, temporary or real | `curl -v --cacert <that file> https://registry.qits.<domain>/v2/` |
@@ -1280,9 +1372,9 @@ after the arrow are what to look at if it does not.
 | closing report | `tls: ISSUED … real Let's Encrypt certificate` once the order lands | `openssl s_client -connect registry.qits.<domain>:443` shows a Let's Encrypt issuer |
 
 **After the run.** `docker service ls` lists no `qits-edge`, `qits-edge-private` or
-`qits-edge-overlay`. Within the hour qits-certificates holds the Let's Encrypt certificate and the
-deployer has redeployed every `tls: wildcard` service on the new serial; a browser then accepts
-`https://registry.qits.<domain>`.
+`qits-edge-overlay`. Once qits-certificates holds the Let's Encrypt certificate and the deployer has
+redeployed the `tls: wildcard` services with it, a browser in the private network accepts
+`https://registry.qits.<domain>`. The report's `tls:` line says whether it is there.
 
 ## Status
 
