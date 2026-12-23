@@ -62,9 +62,9 @@
         <qits.events-golden-masters.version>2026.1210.191756</qits.events-golden-masters.version>
         <!-- qits-release's and qits-maintenance's (qits-4061): the train opens a release request
              per repository and waits for maintenance to take in what it released. -->
-        <qits.release-golden-masters.version>2026.1223.90845</qits.release-golden-masters.version>
-        <qits.maintenance-golden-masters.version>2026.1222.190332</qits.maintenance-golden-masters.version>
-        <qits.deployments-goservice-golden-masters.version>2026.1222.185525</qits.deployments-goservice-golden-masters.version>
+        <qits.release-golden-masters.version>2026.1223.112808</qits.release-golden-masters.version>
+        <qits.maintenance-golden-masters.version>2026.1223.105009</qits.maintenance-golden-masters.version>
+        <qits.deployments-goservice-golden-masters.version>2026.1223.104141</qits.deployments-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1222.193635</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1222.231753</qits.artifacts-goservice-golden-masters.version>
@@ -73,7 +73,7 @@
              because createTarget lost its ci reservation in that same release. qits-workspaces has
              no pin any more: the bootstrap calls none of its doors since the target replaced its
              runner. -->
-        <qits.system-golden-masters.version>2026.1223.70806</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1223.104417</qits.system-golden-masters.version>
         <!-- qits-certificates': certificate-ready asks what it holds (qits-4836). -->
         <qits.certificates-golden-masters.version>2026.1218.144305</qits.certificates-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
