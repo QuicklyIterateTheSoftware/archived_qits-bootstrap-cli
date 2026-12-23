@@ -322,7 +322,8 @@ forced. Add to that list rather than deviating quietly.
   `depends_on` for, and swarm made its second half necessary: a compose sibling stayed down once a
   cutover removed its container, while a SERVICE's task is restarted within seconds. So a rerun
   leaves a deployer-managed application out of the FILE (a stack deploy takes no service list) and
-  removes any seed service of it outright.
+  removes any seed service of it outright. The deployer itself is the exception: its release runs
+  under the seed's own service name, and only the label it writes tells the two apart.
 - **A bootstrap is FOUR STEPS, in the owner's order, and `BootstrapPlan` is built around them.**
   (1) Build locally everything the platform needs, out of the `qits-maven-seed`, `qits-npm-seed`
   and `qits-oci-seed` volumes and upstream sources only, with the temporary bootstrap ingress
@@ -464,7 +465,8 @@ forced. Add to that list rather than deviating quietly.
   honoured there, a seed boot mirrors the estate in from GitHub.
 - **Phases are rerun-safe**, the same way the script's were: 409s tolerated, existing networks
   adopted, an already-attached container accepted, up-to-date pushes no-ops, publishes probed
-  before they are made.
+  before they are made. Ask what runs now, never what this process did: from the registry's seed
+  deploy on, the seed's 443, its record and its place on qits-net are gone (`RerunTest`).
 - **Every push to the git host survives a bounded flux window** — `Boot.push`, retried every 5
   seconds for 90, through `Waiter` so each failed attempt is on the screen. The boot deploys the
   platform's own postgres mid-run and that cutover severs every connection pool for seconds:
