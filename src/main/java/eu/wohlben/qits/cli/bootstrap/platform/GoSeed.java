@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * <b>The platform's own Go modules a Go seed image resolves, and where the seed build finds them</b>
@@ -247,6 +248,24 @@ public final class GoSeed {
      */
     public static String declaredName(String path) {
         return path.substring(path.indexOf('/') + 1);
+    }
+
+    /** The name a {@code go.mod} gives its own module. */
+    private static final Pattern MODULE_LINE = Pattern.compile("(?m)^module\\s+\"?([^\\s\"]+)");
+
+    /**
+     * Every {@code qits.<domain>} that one {@code go.mod} spells platform modules with: in its own
+     * name and in its {@link #pins}.
+     */
+    public static Set<String> prefixes(String goMod, String goSum) {
+        Set<String> paths = new HashSet<>();
+        Matcher own = MODULE_LINE.matcher(goMod);
+        if (own.find() && platformModule(own.group(1))) {
+            paths.add(own.group(1));
+        }
+        pins(goMod, goSum).keySet().forEach(module -> paths.add(module.path()));
+        return paths.stream().map(path -> path.substring(0, path.indexOf('/')))
+                .collect(Collectors.toSet());
     }
 
     /** {@link #calver} for a platform Go version, the value unchanged for any other. */

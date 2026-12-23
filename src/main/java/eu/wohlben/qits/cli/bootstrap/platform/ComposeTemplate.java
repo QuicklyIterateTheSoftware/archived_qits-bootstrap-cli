@@ -586,7 +586,7 @@ public final class ComposeTemplate {
                   QITS_ARTIFACTS_JAVA_ORIGIN: "off"
                   # The bus, by its alias: its public name is not served yet.
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_ARTIFACTS_GOSERVICE}${REGISTRY_TLS}
+                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_ARTIFACTS_GOSERVICE}${SOURCE_NAMES_ARTIFACTS_GOSERVICE}${REGISTRY_TLS}
                 # THE SAME VOLUME THE DEPLOYED CONTAINER GETS: <application>-data from its
                 # `volumes: private:data:/data`. Every artifact this boot publishes is a file on
                 # it, so a cutover onto another volume would start the release with none. And the
@@ -806,7 +806,7 @@ public final class ComposeTemplate {
                   # public address a target is told from — system.qits.<domain>, registry.qits.<domain>
                   # — and QITS_ENVIRONMENT is the tier it belongs to. The addresses of qits-projects,
                   # qits-egress and qits-onboarding stay derived from the domain: only the deployed
-                  # service has targets, and it resolves those names.${SEED_DOMAIN}${TIER_ENV_SYSTEM}
+                  # service has targets, and it resolves those names.${SEED_DOMAIN}${TIER_ENV_SYSTEM}${SOURCE_NAMES_SYSTEM}
                 # Both `binds:` of its deployments.yml. The cgroup tree is what it samples every
                 # service container's memory from.
                 volumes:

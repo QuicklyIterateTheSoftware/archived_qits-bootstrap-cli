@@ -33,7 +33,8 @@ class DomainTokensTest {
     void theTokenIsQitsEgressesRouteSecretAndTheEdgeHasNone() {
         List<DeploymentSettings.Setting> settings = DeploymentSettings.of(
                 new DeploymentSettings.Inputs("prod", "wohlben.dev", 8080, true, "staging",
-                        "hostmaster@wohlben.dev", TOKEN, "198.51.100.4", List.of(), "pg", "push", "sealing-key-secret"));
+                        "hostmaster@wohlben.dev", TOKEN, "198.51.100.4", List.of(), "pg", "push", "sealing-key-secret",
+                        new SourceNames("qits.wohlben.dev")));
 
         assertThat(settings).filteredOn(s -> s.value().equals(TOKEN))
                 .singleElement()
@@ -52,7 +53,8 @@ class DomainTokensTest {
     void qitsDnsIsToldTheNodeAddress() {
         List<DeploymentSettings.Setting> settings = DeploymentSettings.of(
                 new DeploymentSettings.Inputs("prod", "wohlben.dev", 8080, true, "production",
-                        "hostmaster@wohlben.dev", TOKEN, "198.51.100.4", List.of(), "pg", "push", "sealing-key-secret"));
+                        "hostmaster@wohlben.dev", TOKEN, "198.51.100.4", List.of(), "pg", "push", "sealing-key-secret",
+                        new SourceNames("qits.wohlben.dev")));
         assertThat(settings).filteredOn(s -> s.key().equals("QITS_EDGE_DNS_NODE_ADDRESS"))
                 .singleElement()
                 .satisfies(s -> assertThat(s.application()).isEqualTo("qits-dns"))

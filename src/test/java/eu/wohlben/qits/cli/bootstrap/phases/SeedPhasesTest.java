@@ -188,6 +188,8 @@ class SeedPhasesTest {
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+        // And no go.mod, which is where a boot reads this one.
+        boot.nameSources(new eu.wohlben.qits.cli.bootstrap.platform.SourceNames("qits.qits-dev.eu"));
         return boot;
     }
 

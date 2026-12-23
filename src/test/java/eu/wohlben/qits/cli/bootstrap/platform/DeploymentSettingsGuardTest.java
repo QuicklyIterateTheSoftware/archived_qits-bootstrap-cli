@@ -29,7 +29,8 @@ class DeploymentSettingsGuardTest {
             String hetznerToken) {
         return new DeploymentSettings.Inputs("prod", "qits-dev.eu", port, true, "production",
                 "hostmaster@qits-dev.eu", hetznerToken, "203.0.113.7", extraSans, "pg-superuser-secret",
-                "push-token-secret", "sealing-key-secret");
+                "push-token-secret", "sealing-key-secret",
+                new SourceNames("qits.qits-dev.eu"));
     }
 
     private static List<String> keys(List<DeploymentSettings.Setting> settings) {
@@ -160,7 +161,8 @@ class DeploymentSettingsGuardTest {
         for (DeploymentSettings.Inputs in : List.of(inputs(8080, List.of(), "hetzner-secret"),
                 inputs(8080, List.of(), ""),
                 new DeploymentSettings.Inputs("prod", "qits-dev.eu", 8080, false, "off",
-                        "hostmaster@qits-dev.eu", "", "203.0.113.7", List.of(), "pg", "push", "sealing-key-secret"))) {
+                        "hostmaster@qits-dev.eu", "", "203.0.113.7", List.of(), "pg", "push", "sealing-key-secret",
+                        new SourceNames("qits.qits-dev.eu")))) {
             List<DeploymentSettings.Setting> settings = DeploymentSettings.of(in);
             assertThat(value(settings, "qits-dns", "QITS_DNS_ZONE_MODE")).isEqualTo("write");
             assertThat(settings).noneMatch(setting -> setting.application().equals("qits-edge"));
@@ -178,7 +180,8 @@ class DeploymentSettingsGuardTest {
             List<DeploymentSettings.Setting> settings = DeploymentSettings.of(
                     new DeploymentSettings.Inputs("prod", "qits-dev.eu", 8080, !"off".equals(mode),
                             mode, "hostmaster@qits-dev.eu", "token", "203.0.113.7", List.of(),
-                            "pg", "push", "sealing-key-secret"));
+                            "pg", "push", "sealing-key-secret",
+                        new SourceNames("qits.qits-dev.eu")));
 
             assertThat(value(settings, "qits-certificates", "QITS_CERTIFICATES_ACME_MODE"))
                     .as(mode).isEqualTo(mode);
@@ -193,7 +196,8 @@ class DeploymentSettingsGuardTest {
     @Test
     void aMissingRequiredValueStopsRatherThanWritingAnEmptyRow() {
         assertThatThrownBy(() -> DeploymentSettings.of(new DeploymentSettings.Inputs("prod",
-                "qits-dev.eu", 8080, true, "production", "a@b", "", "203.0.113.7", List.of(), null, "push", "sealing-key-secret")))
+                "qits-dev.eu", 8080, true, "production", "a@b", "", "203.0.113.7", List.of(), null, "push", "sealing-key-secret",
+                        new SourceNames("qits.qits-dev.eu"))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD")
                 .hasMessageNotContaining("push");

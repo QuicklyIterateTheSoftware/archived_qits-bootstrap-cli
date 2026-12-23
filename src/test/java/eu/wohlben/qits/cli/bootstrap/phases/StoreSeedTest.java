@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import eu.wohlben.qits.cli.bootstrap.api.Http;
 import eu.wohlben.qits.cli.bootstrap.api.Json;
 import eu.wohlben.qits.cli.bootstrap.config.TestConfig;
+import eu.wohlben.qits.cli.bootstrap.platform.ComposeTemplate;
 import eu.wohlben.qits.cli.bootstrap.platform.EstateFixture;
+import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.NpmSeed;
+import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.proc.Cmd;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner;
@@ -76,10 +79,17 @@ class StoreSeedTest {
     /** What the qits-npm-seed volume holds. */
     private final Map<String, byte[]> volume = new TreeMap<>();
 
+    /** Each setting sent to the deployer, by its place. */
+    private final Map<String, String> settings = new TreeMap<>();
+
     @BeforeEach
     void aBootWithAProviderAndALibrary() throws Exception {
+        aBootOn("qits-dev.eu");
+    }
+
+    private void aBootOn(String domain) throws Exception {
         ProcessRunner git = new ProcessRunner(null);
-        boot = new Boot(TestConfig.from(Map.of("QITS_DOMAIN", "qits-dev.eu",
+        boot = new Boot(TestConfig.from(Map.of("QITS_DOMAIN", domain,
                 "QITS_PUBLIC_IP", "203.0.113.7")), new RunLog(temp.resolve("run.log")),
                 new ScriptedRunner(command -> {
                     if (command.getFirst().equals("git")) {
@@ -111,12 +121,12 @@ class StoreSeedTest {
                     return command.contains("start")
                             ? ScriptedRunner.ok("store-seed: 6 uploaded, 0 already held")
                             : ScriptedRunner.ok("cid");
-                }), new Idp());
+                }), new Platform());
         boot.state.bootstrapSecret = "boot";
         boot.state.srcDir = Files.createDirectories(temp.resolve("src"));
         // The modules' repositories are looked up among the wrapper's submodules.
         Files.copy(Path.of("src/test/resources/estate/.gitmodules.fixture"),
-                temp.resolve(".gitmodules"));
+                temp.resolve(".gitmodules"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         boot.state.wrapperDir = temp;
         boot.deriveEstateFrom(EstateFixture.checkouts());
         repository("events-goservice", "2026.1220.101", Map.of("golden-masters/a.json", "{}\n",
@@ -178,20 +188,113 @@ class StoreSeedTest {
                 && line.contains("the go.sum of qits-idp-goservice/go.mod wants"));
     }
 
-    /** The store refuses modules of another domain, so they are not sent, and that is said once. */
+    /**
+     * <b>On another domain than the sources', their prefix reaches the store and every service that
+     * has to know it</b> (qits-4823): the seed stack's two, and the deployer's rows of all four.
+     */
     @Test
-    void modulesOfAnotherDomainAreNotSent() throws Exception {
-        repository("idp", "2026.1220.103", Map.of(
-                "go.mod", REQUIRES.replace("qits.qits-dev.eu", "qits.example.org"),
-                "go.sum", SUMS.replace("qits.qits-dev.eu", "qits.example.org")));
+    void thePrefixOfTheSourcesReachesEveryServiceOfAnotherDomain() throws Exception {
+        deleteCheckouts();
+        aBootOn("example.org");
+        repository("idp", "2026.1220.103", Map.of("go.mod", REQUIRES, "go.sum", SUMS));
 
         seed();
+        writeSettings();
 
-        assertThat(note).endsWith("; Go modules: none; npm packages: none");
-        assertThat(sent.keySet()).isEmpty();
-        assertThat(ctx.logs).filteredOn(line -> line.startsWith("!!")).singleElement().asString()
-                .contains("the store takes Go modules of qits.qits-dev.eu/ alone")
-                .contains("qits.example.org/qits-events-golden-masters v0.20261220.101");
+        assertThat(sent.keySet()).as(String.join("\n", ctx.logs)).hasSize(6)
+                .allMatch(file -> file.startsWith(QITS));
+        assertThat(ctx.logs).noneMatch(line -> line.startsWith("!!"));
+        assertThat(told(stack())).isEqualTo(Map.of(
+                "prod-qits-artifacts-goservice QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu",
+                "prod-qits-system-go QITS_GO_MODULE_PREFIX", "qits.qits-dev.eu"));
+        assertThat(told(settings)).isEqualTo(Map.of(
+                "qits-artifacts-goservice/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
+                "qits-release/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
+                "qits-system-go/prod/QITS_GO_MODULE_PREFIX", PREFIX_ROW,
+                "qits-maintenance-goservice/prod/QITS_MAINTENANCE_INTERNAL_GO_PREFIXES",
+                PREFIX_ROW));
+    }
+
+    private static final String PREFIX_ROW = "{\"value\":\"qits.qits-dev.eu\",\"secret\":false}";
+
+    /** On the sources' own domain every service derives the prefix, so none is told it. */
+    @Test
+    void nobodyIsToldThePrefixOnTheSourcesOwnDomain() throws Exception {
+        writeSettings();
+
+        assertThat(settings).isNotEmpty();
+        assertThat(told(settings)).isEmpty();
+        assertThat(told(stack())).isEmpty();
+    }
+
+    /** Two prefixes stop the boot with the files of each, whether a name or a pin carries one. */
+    @Test
+    void filesThatDisagreeOnThePrefixStopTheBootByName() throws Exception {
+        repository("idp", "2026.1220.103", Map.of("go.mod", "module qits.example.org/qits-idp\n"));
+        repository("system", "2026.1220.104", Map.of(
+                "go.mod", "module qits.qits-dev.eu/qits-system-goservice\n",
+                "go.sum", "qits.example.net/qits-x v0.20261220.1/go.mod h1:x=\n"));
+
+        assertThatThrownBy(() -> boot.sourceNames()).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("qits.example.org in qits-idp-goservice/go.mod;")
+                .hasMessageContaining("qits.example.net in qits-system-goservice/go.mod;")
+                .hasMessageEndingWith("qits.qits-dev.eu in qits-integrations-golib/contracts/go.mod, "
+                        + "qits-integrations-golib/go.mod, qits-system-goservice/go.mod");
+    }
+
+    @Test
+    void sourcesWithoutAPlatformModuleStopTheBoot() throws Exception {
+        deleteCheckouts();
+
+        assertThatThrownBy(() -> boot.sourceNames()).hasMessageContaining("no go.mod")
+                .hasMessageContaining("qits.<domain>/<repository>");
+    }
+
+    /** The three services refuse to start on a prefix of another shape. */
+    @Test
+    void aPrefixTheServicesRefuseStopsTheBoot() throws Exception {
+        deleteCheckouts();
+        repository("idp", "2026.1220.103", Map.of("go.mod", "module qits.Example.org/qits-idp\n"));
+
+        assertThatThrownBy(() -> boot.sourceNames()).hasMessageContaining("'qits.Example.org'");
+    }
+
+    private void deleteCheckouts() throws IOException {
+        try (Stream<Path> walk = Files.walk(boot.state.srcDir)) {
+            for (Path file : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.delete(file);
+            }
+        }
+    }
+
+    private void writeSettings() throws Exception {
+        boot.state.pgSuperuserPassword = "pg";
+        new PipelinePhases(boot).deploymentSettings().action().run(ctx);
+    }
+
+    /** Every environment variable of the stack file, as {@code <service> <name>}. */
+    private Map<String, String> stack() throws Exception {
+        Path declaration = boot.state.repoDir(PlatformModel.GITHOST).resolve(GithostDeclaration.PATH);
+        Files.createDirectories(declaration.getParent());
+        Files.writeString(declaration, "resources: postgresql:db, postgresql:eventstream:qits_e, "
+                + "idp:client\nvolumes: private:data:/data\n");
+        JsonNode services = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(
+                new org.yaml.snakeyaml.Yaml().<Map<String, Object>>load(
+                        ComposeTemplate.compose(new SeedPhases(boot).tokens())).get("services"));
+        Map<String, String> environment = new TreeMap<>();
+        services.properties().forEach(service -> service.getValue().path("environment").properties()
+                .forEach(variable -> environment.put(service.getKey() + " " + variable.getKey(),
+                        variable.getValue().asText())));
+        assertThat(environment).isNotEmpty();
+        return environment;
+    }
+
+    /** The entries that tell a service a Go module prefix. */
+    private static Map<String, String> told(Map<String, String> places) {
+        Map<String, String> told = new TreeMap<>(places);
+        told.keySet().removeIf(place -> !place.contains("GO_MODULE_PREFIX")
+                && !place.contains("GO_PREFIXES"));
+        return told;
     }
 
     /**
@@ -346,8 +449,14 @@ class StoreSeedTest {
         new SeedPhases(boot).storeSeed().action().run(ctx);
     }
 
-    /** The idp that commissions the publishing credential. */
-    private static final class Idp extends Http {
+    /** The idp that commissions the publishing credential, and the deployer's settings door. */
+    private final class Platform extends Http {
+        @Override
+        public Response putJson(String url, String json, Map<String, String> headers) {
+            settings.put(url.substring(url.indexOf("/settings/") + "/settings/".length()), json);
+            return new Response(200, "{}");
+        }
+
         @Override
         public Response get(String url, Map<String, String> headers) {
             return new Response(200, "");

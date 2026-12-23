@@ -1809,7 +1809,8 @@ public class PipelinePhases {
                             mode != Acme.Mode.OFF, mode.word(), Acme.email(boot.config, domain),
                             boot.config.dnsHetznerToken().map(String::strip).orElse(""),
                             PublicIp.of(boot.config), ExtraSans.of(boot.config, domain),
-                            boot.state.pgSuperuserPassword, boot.config.pushToken(), sealingKey));
+                            boot.state.pgSuperuserPassword, boot.config.pushToken(), sealingKey,
+                            boot.sourceNames()));
             for (DeploymentSettings.Setting setting : settings) {
                 ctx.status("writing " + setting + " in " + env);
                 Http.Response answer = boot.pd.putSetting(setting.application(), env,

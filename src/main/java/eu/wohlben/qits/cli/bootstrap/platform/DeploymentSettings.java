@@ -18,7 +18,8 @@ import java.util.List;
  * <b>Only what applies is stated.</b> {@code QITS_PORT} names only when the port is not the
  * images' default of 8080, the DNS token
  * (qits-egress's route secret) and qits-dns's node address beside it only when there is a token,
- * the additional certificate names only when there are any. A key a run has
+ * the additional certificate names only when there are any, and the names the sources carry
+ * ({@link SourceNames}) only on another domain than theirs. A key a run has
  * nothing to say about is left unwritten rather than written empty.
  * <p>
  * <b>Values are never printed.</b> {@link Setting#toString} names the place and the key alone,
@@ -63,7 +64,7 @@ public final class DeploymentSettings {
     public record Inputs(String envName, String domain, int port, boolean acmeEnabled,
             String acmeMode, String acmeEmail, String hetznerToken, String nodeAddress,
             List<String> extraSans, String postgresPassword, String pushToken,
-            String releaseSealingKey) {
+            String releaseSealingKey, SourceNames sourceNames) {
     }
 
     /**
@@ -160,6 +161,8 @@ public final class DeploymentSettings {
         // of qits-release's database alone opens nothing. Kept in .qits-bootstrap.env, because a
         // different one leaves the stored key unreadable.
         settings.add(secret(release, "QITS_RELEASE_SEALING_KEY", in.releaseSealingKey()));
+        // On another domain than the sources': what they call the platform (qits-4823).
+        settings.addAll(in.sourceNames().settings(in.domain()));
         return List.copyOf(settings);
     }
 

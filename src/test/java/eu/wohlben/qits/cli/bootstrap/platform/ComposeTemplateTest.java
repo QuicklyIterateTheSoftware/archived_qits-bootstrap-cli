@@ -91,7 +91,14 @@ class ComposeTemplateTest {
         // The domain is required, so the canonical fixture carries one, and every fragment is
         // filled.
         values.putAll(DomainTokens.of(DOMAIN));
+        values.putAll(sourceNames(new SourceNames("qits." + DOMAIN), DOMAIN));
         return values;
+    }
+
+    private static Map<String, String> sourceNames(SourceNames names, String domain) {
+        return Map.of("SOURCE_NAMES_ARTIFACTS_GOSERVICE",
+                names.stackLines(PlatformModel.ARTIFACTS, domain),
+                "SOURCE_NAMES_SYSTEM", names.stackLines("system", domain));
     }
 
     /** The same values with another domain. */

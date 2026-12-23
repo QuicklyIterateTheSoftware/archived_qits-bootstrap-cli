@@ -27,6 +27,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.PgAdmin;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.platform.SeedDockerfile;
+import eu.wohlben.qits.cli.bootstrap.platform.SourceNames;
 import eu.wohlben.qits.cli.bootstrap.platform.TargetSlots;
 import eu.wohlben.qits.cli.bootstrap.proc.Cmd;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
@@ -598,6 +599,8 @@ public class SeedPhases {
                             identity));
                 }
             }
+            ctx.log("  the platform's Go modules are " + boot.sourceNames().goModulePrefix()
+                    + "/<repository>");
             ctx.note(sourceRepos.size() + " repositories, " + restored
                     + " at their release");
         });
@@ -3778,14 +3781,12 @@ public class SeedPhases {
      * and not a failure, because the seed platform works without it; the release that needs it
      * stops in the train. SeedSiblingsTest finds it before that.
      * <p>
-     * <b>The store takes modules of its own {@code qits.<domain>/} alone</b> and answers any other a
-     * 403, so on another domain than the one the {@code go.mod} files spell nothing is sent.
+     * <b>The store takes modules of one prefix alone</b> and answers any other a 403. It is told
+     * the one all of these carry ({@link Boot#sourceNames}), whatever the platform's domain is.
      *
      * @return the phase's note
      */
     private String goStoreSeed(PhaseContext ctx, String authorization) throws IOException {
-        String domain = "qits." + boot.config.requiredDomain() + "/";
-        List<String> foreign = new ArrayList<>();
         Path staged = boot.state.srcDir.resolve(".exports").resolve("go-modules");
         if (Files.exists(staged)) {
             deleteTree(staged);
@@ -3795,10 +3796,6 @@ public class SeedPhases {
             int packed = 0;
             for (Map.Entry<GoSeed.Module, Map<String, GoSeed.Sums>> pin : goPins().entrySet()) {
                 GoSeed.Module module = pin.getKey();
-                if (!module.path().startsWith(domain)) {
-                    foreign.add(module.path() + " " + module.version());
-                    continue;
-                }
                 ctx.status("packing " + module.path() + " " + module.version());
                 try {
                     GoModuleZip zip = goModule(module, pin.getValue());
@@ -3811,11 +3808,6 @@ public class SeedPhases {
                     ctx.warn("not in the store, and a release that downloads it will fail: "
                             + e.getMessage());
                 }
-            }
-            if (!foreign.isEmpty()) {
-                ctx.warn("the store takes Go modules of " + domain + " alone, so these are not in "
-                        + "it and the release of every Go repository will fail: "
-                        + String.join(", ", foreign));
             }
             if (packed == 0) {
                 return "none";
@@ -3999,17 +3991,41 @@ public class SeedPhases {
      */
     Map<GoSeed.Module, Map<String, GoSeed.Sums>> goPins() {
         Map<GoSeed.Module, Map<String, GoSeed.Sums>> pins = new LinkedHashMap<>();
+        for (GoMod file : goMods()) {
+            GoSeed.pins(file.goMod(), file.goSum()).forEach((module, sums) ->
+                    pins.computeIfAbsent(module, m -> new java.util.TreeMap<>())
+                            .put(file.origin(), sums));
+        }
+        return pins;
+    }
+
+    /** One {@code go.mod}, and the {@code go.sum} beside it or null. */
+    private record GoMod(String origin, String goMod, String goSum) {
+    }
+
+    /** Every {@code go.mod} of the hosted repositories, at the ref the train releases. */
+    private List<GoMod> goMods() {
+        List<GoMod> files = new ArrayList<>();
         for (String name : boot.estate().repos()) {
             Path repo = boot.state.repoDir(name);
             for (String path : boot.git.goModsAt(repo, "main")) {
-                String goMod = boot.git.fileAt(repo, "main", path);
-                String goSum = boot.git.fileAt(repo, "main", path.replaceAll("mod$", "sum"));
-                GoSeed.pins(goMod, goSum).forEach((module, sums) ->
-                        pins.computeIfAbsent(module, m -> new java.util.TreeMap<>())
-                                .put(PlatformModel.repo(name) + "/" + path, sums));
+                files.add(new GoMod(PlatformModel.repo(name) + "/" + path,
+                        boot.git.fileAt(repo, "main", path),
+                        boot.git.fileAt(repo, "main", path.replaceAll("mod$", "sum"))));
             }
         }
-        return pins;
+        return files;
+    }
+
+    /** What {@link Boot#sourceNames} keeps. */
+    SourceNames readSourceNames() {
+        Map<String, Set<String>> prefixes = new java.util.TreeMap<>();
+        for (GoMod file : goMods()) {
+            GoSeed.prefixes(file.goMod(), file.goSum()).forEach(prefix ->
+                    prefixes.computeIfAbsent(prefix, p -> new java.util.TreeSet<>())
+                            .add(file.origin()));
+        }
+        return SourceNames.of(prefixes);
     }
 
     /**
@@ -5374,6 +5390,11 @@ public class SeedPhases {
                 // The address the edge writes node.<domain> with (qits-2292). Checked the same way
                 // the host half checked it: four octets, never a name resolved here.
                 PublicIp.of(boot.config)));
+        // What the sources call the platform (qits-4823), for the services of the stack told it.
+        for (String app : List.of(PlatformModel.ARTIFACTS, "system")) {
+            values.put("SOURCE_NAMES_" + PlatformModel.clientKey(app),
+                    boot.sourceNames().stackLines(app, domain));
+        }
         // THE SEED REGISTRY ALWAYS HOLDS 443 (qits-3273). Every image push of the boot goes to
         // registry.qits.<domain>, and the seed deploys pull through the same name, so the seed
         // registry (qits-artifacts-goservice since qits-3560) answers it on 443 from the moment the seed stack is up, with the

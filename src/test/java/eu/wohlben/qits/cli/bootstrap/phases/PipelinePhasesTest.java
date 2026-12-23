@@ -1801,6 +1801,8 @@ class PipelinePhasesTest {
         // the private probes' helper is named rather than read off /etc/hostname.
         boot.resolvConf = () -> RESOLV_CONF;
         boot.probeImage = () -> PAYLOAD_IMAGE;
+        // The checkouts here hold no go.mod.
+        boot.nameSources(new eu.wohlben.qits.cli.bootstrap.platform.SourceNames("qits.qits-dev.eu"));
         return boot;
     }
 

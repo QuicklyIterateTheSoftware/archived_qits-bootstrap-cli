@@ -11,6 +11,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.MuslToolchain;
 import eu.wohlben.qits.cli.bootstrap.platform.NpmSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
+import eu.wohlben.qits.cli.bootstrap.platform.SourceNames;
 import eu.wohlben.qits.cli.bootstrap.proc.RunLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -152,6 +153,8 @@ class SeedSiblingsTest {
                 SeedPhases.WORKSPACE_DOCKERFILE, this::workspaces));
         cases.add(check("seed-workspace", PlatformModel.WORKSPACE_DAEMON, "go.mod",
                 this::workspaceModules));
+        cases.add(check("deployment-settings", null, "the prefix of the platform's Go modules",
+                this::goModulePrefix));
         cases.add(check("store-seed", null, "the Go modules of every go.mod", this::goStore));
         cases.add(check("store-seed", null, "the @qits packages of every package-lock.json",
                 this::npmStore));
@@ -243,8 +246,8 @@ class SeedSiblingsTest {
     /**
      * <b>A seed service is handed what its own files say it needs</b> (qits-4784, qits-4785): what
      * its {@code deployments.yml} declares and the deployer would inject — the databases by name,
-     * the idp client, the binds and the volumes — and the domain and the tier when its sources read
-     * them. A Go service reads no {@code QUARKUS_*} name, so one in its block belongs to a retired
+     * the idp client, the binds and the volumes — and the domain, the tier and the sources' Go
+     * module prefix when its sources read them. A Go service reads no {@code QUARKUS_*} name, so one in its block belongs to a retired
      * Java service. Every fault is named, not only the first.
      */
     private void stackSettings(String name) throws IOException {
@@ -291,7 +294,8 @@ class SeedSiblingsTest {
             }
         }
         String sources = goSourcesOf(name);
-        for (String platformName : List.of("QITS_DOMAIN", "QITS_ENVIRONMENT")) {
+        for (String platformName : List.of("QITS_DOMAIN", "QITS_ENVIRONMENT",
+                SourceNames.GO_MODULE_PREFIX_KEY)) {
             if (sources.contains("\"" + platformName + "\"")) {
                 require(environment, wrong, platformName);
             }
@@ -371,6 +375,32 @@ class SeedSiblingsTest {
         }
         if (!missing.isEmpty()) {
             throw new IllegalStateException(String.join("; ", missing));
+        }
+    }
+
+    /**
+     * <b>The sources agree on the prefix of their Go modules, and every deployable whose sources
+     * read a setting for it is told it</b> (qits-4823): this boot stands on another domain, where a
+     * service that is not told looks for modules nobody has.
+     */
+    private void goModulePrefix() throws IOException {
+        List<String> told = boot.sourceNames().settings(boot.config.requiredDomain()).stream()
+                .map(setting -> setting.application() + " " + setting.key()).toList();
+        List<String> read = new ArrayList<>();
+        for (String name : boot.estate().deploys()) {
+            String sources = goSourcesOf(name);
+            for (String key : List.of(SourceNames.GO_MODULE_PREFIX_KEY,
+                    SourceNames.MAINTENANCE_GO_PREFIXES_KEY)) {
+                if (sources.contains("\"" + key + "\"")) {
+                    read.add(PlatformModel.application(name) + " " + key);
+                }
+            }
+        }
+        System.out.println("        " + boot.sourceNames().goModulePrefix() + " -> "
+                + String.join(", ", read));
+        if (!Set.copyOf(read).equals(Set.copyOf(told))) {
+            throw new IllegalStateException("the sources read " + read + " and the boot sets "
+                    + told);
         }
     }
 

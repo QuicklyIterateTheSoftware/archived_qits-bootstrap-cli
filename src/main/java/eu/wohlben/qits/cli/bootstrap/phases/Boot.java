@@ -28,6 +28,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.GitModules;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.platform.PrivateEdgeResolvers;
+import eu.wohlben.qits.cli.bootstrap.platform.SourceNames;
 import eu.wohlben.qits.cli.bootstrap.platform.TargetSlots;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner;
@@ -104,6 +105,7 @@ public class Boot {
     /** The pin closure, read once — see {@link #pinnedVersions}. */
     private PinnedVersions pinned;
     private Estate estate;
+    private SourceNames sourceNames;
     /** The checkouts the estate is derived from, at a ref; a test hands in a fixture instead. */
     private Function<String, CheckoutProjectSource.Checkouts> estateCheckouts = this::checkoutsAt;
     /**
@@ -216,6 +218,23 @@ public class Boot {
             estate = Estate.derive(estateCheckouts.apply(PinnedVersions.HEAD));
         }
         return estate;
+    }
+
+    /**
+     * <b>What the sources call the platform they were written on</b> (qits-4823), read once per run
+     * from the {@code main} of the checkouts. {@code sources} asks first, so files that disagree
+     * stop the boot before anything is built.
+     */
+    public SourceNames sourceNames() {
+        if (sourceNames == null) {
+            sourceNames = new SeedPhases(this).readSourceNames();
+        }
+        return sourceNames;
+    }
+
+    /** These names rather than what the checkouts say — for the tests that have no checkouts. */
+    void nameSources(SourceNames names) {
+        this.sourceNames = names;
     }
 
     /**
