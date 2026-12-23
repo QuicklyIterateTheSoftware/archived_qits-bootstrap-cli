@@ -83,10 +83,11 @@ public final class HostLauncher {
     /**
      * Preflight, build, run, relay.
      *
-     * @param args this program's own arguments, passed on unchanged
+     * @param args      this program's own arguments, passed on unchanged
+     * @param bootstrap whether the run brings a platform up, so the host has to be fit for one
      */
-    public static int run(BootstrapConfig config, List<String> args, PrintStream out)
-            throws Exception {
+    public static int run(BootstrapConfig config, List<String> args, boolean bootstrap,
+                          PrintStream out) throws Exception {
         Path workDir = Path.of("").toAbsolutePath().normalize();
         List<String> argv;
 
@@ -130,6 +131,12 @@ public final class HostLauncher {
                         + workDir + ", which is the only place a run can create it. Clone "
                         + WrapperDir.REPO + " there by hand, or unset QITS_WRAPPER_DIR "
                         + "(--wrapper-dir) and let the run clone it into the working directory");
+                return 2;
+            }
+
+            if (bootstrap && !hostFit(config, wrapper.path(), Path.of("/"),
+                    Runtime.getRuntime().availableProcessors(),
+                    HostChecks.freeBytes(docker.rootDir()), out)) {
                 return 2;
             }
 
@@ -189,6 +196,20 @@ public final class HostLauncher {
         // JLine has a real tty to repaint, and so the exit code arrives unaltered.
         Process payload = new ProcessBuilder(argv).inheritIO().start();
         return payload.waitFor();
+    }
+
+    /** {@link HostChecks}, all of them, before anything is built. False when one refused. */
+    static boolean hostFit(BootstrapConfig config, Path wrapper, Path root, int cpus,
+                           long freeBytes, PrintStream out) throws IOException {
+        List<String> refusals = new ArrayList<>(HostChecks.hostRefusals(root, cpus));
+        HostChecks.keyRefusal(config, wrapper).ifPresent(refusals::add);
+        refusals.forEach(refusal -> out.println("refused: " + refusal));
+        if (!refusals.isEmpty()) {
+            return false;
+        }
+        HostChecks.warnings(config, wrapper, freeBytes)
+                .forEach(warning -> out.println("warning: " + warning));
+        return true;
     }
 
     /**

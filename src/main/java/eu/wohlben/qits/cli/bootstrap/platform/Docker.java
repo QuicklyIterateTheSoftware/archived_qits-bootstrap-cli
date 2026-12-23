@@ -231,6 +231,12 @@ public class Docker {
         return info.ok() ? info.trimmed() : "";
     }
 
+    /** Where the daemon keeps images, containers and volumes, or blank when it does not say. */
+    public String rootDir() {
+        ProcessResult info = runner.run(Cmd.of(DockerArgv.info(BIN, "{{.DockerRootDir}}")), null);
+        return info.ok() ? info.trimmed() : "";
+    }
+
     public boolean swarmActive() {
         return swarm().ready();
     }

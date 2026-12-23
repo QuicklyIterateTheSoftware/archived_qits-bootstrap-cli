@@ -238,7 +238,9 @@ class AndroidSigningKeyPhasesTest {
                         + "run again with --android-signing-key=" + out.resolve(
                                 AndroidSigningKey.KEYSTORE_FILE)
                         + " --android-signing-key-password-file=" + out.resolve(
-                                AndroidSigningKey.PASSWORD_FILE));
+                                AndroidSigningKey.PASSWORD_FILE))
+                // Left in .env beside the path, it refuses the rerun this message asks for.
+                .hasMessageContaining("delete QITS_ANDROID_SIGNING_KEY_OUT");
 
         assertThat(http.bodies.get("POST " + KEY)).isNull();
         assertThat(http.bodies.get("POST " + KEY + "/export"))

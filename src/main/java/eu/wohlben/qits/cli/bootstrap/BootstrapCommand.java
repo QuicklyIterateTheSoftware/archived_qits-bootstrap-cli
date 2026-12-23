@@ -216,7 +216,7 @@ public class BootstrapCommand implements Callable<Integer> {
         // payload image — this builds it and runs this same program in it, and relays whatever
         // exit code comes back.
         if (!effective.inContainer()) {
-            return HostLauncher.run(effective, List.of(args), System.out);
+            return HostLauncher.run(effective, List.of(args), true, System.out);
         }
 
         try (RunLog log = new RunLog(Path.of(effective.logFile()))) {
