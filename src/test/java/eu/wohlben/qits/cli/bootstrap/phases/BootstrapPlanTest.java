@@ -487,14 +487,16 @@ class BootstrapPlanTest {
                     "host-join", "seed-deploy-artifacts-goservice");
             assertThat(ids).containsSubsequence("seed-images-publish",
                     "publish-credential-release", "qits-project", "git-repos", "environment",
-                    "deployment-settings", "certificate-ready", "seed-deploy-idp");
+                    "deployment-settings", "certificate-ready", "seed-names", "seed-deploy-idp");
             // THE CERTIFICATE IS THE LAST THING BEFORE THE FIRST DEPLOYMENT (qits-4836): the deployer
             // hands it to every service, from the first on. THE SETTINGS ARE RIGHT BEFORE IT: every seed deploy — the
             // certificates writer's ACME rows above all — reads its environment from them, and the
             // environment reconcile before them is what proves the deployer answers writes.
-            assertThat(ids.get(first - 1)).isEqualTo("certificate-ready");
-            assertThat(ids.get(first - 2)).isEqualTo("deployment-settings");
-            assertThat(ids.get(first - 3)).isEqualTo("environment");
+            // Between the two, the names the deployed services ask for (qits-4838).
+            assertThat(ids.get(first - 1)).isEqualTo("seed-names");
+            assertThat(ids.get(first - 2)).isEqualTo("certificate-ready");
+            assertThat(ids.get(first - 3)).isEqualTo("deployment-settings");
+            assertThat(ids.get(first - 4)).isEqualTo("environment");
             assertThat(ids.stream().filter("deployment-settings"::equals)).hasSize(1);
             assertThat(ids).containsSubsequence("target-localhost", "seed-deploy-artifacts-goservice",
                     "names-ready", "target-connected", "plan-train", "push-integrations-angular",

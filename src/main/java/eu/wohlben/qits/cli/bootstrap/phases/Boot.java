@@ -2,6 +2,7 @@ package eu.wohlben.qits.cli.bootstrap.phases;
 
 import eu.wohlben.qits.cli.bootstrap.api.ArtifactsApi;
 import eu.wohlben.qits.cli.bootstrap.api.BootstrapPublishCredential;
+import eu.wohlben.qits.cli.bootstrap.api.HetznerZone;
 import eu.wohlben.qits.cli.bootstrap.api.PdApi;
 import eu.wohlben.qits.cli.bootstrap.api.CertificatesApi;
 import eu.wohlben.qits.cli.bootstrap.api.EdgeAddresses;
@@ -31,6 +32,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.platform.PrivateEdgeResolvers;
 import eu.wohlben.qits.cli.bootstrap.platform.SourceNames;
 import eu.wohlben.qits.cli.bootstrap.platform.TargetSlots;
+import eu.wohlben.qits.cli.bootstrap.platform.ZoneServers;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner;
 import eu.wohlben.qits.cli.bootstrap.proc.RunLog;
@@ -117,6 +119,10 @@ public class Boot {
      * ones for a container started on this host. A test hands in its own text.
      */
     Supplier<String> resolvConf = PrivateEdgeResolvers::ownResolvConf;
+    /** What the zone's own name servers answer (qits-4838). A test hands in its own. */
+    ZoneServers zoneServers = new ZoneServers();
+    /** How long a resolver keeps the old address of a changed record. A test hands in less. */
+    Duration recordTtl = Duration.ofSeconds(HetznerZone.TTL);
     /**
      * The image {@code names-ready}'s private probes run in (qits-2811): the payload image this run
      * is executing from, the one image the boot holds for certain — see

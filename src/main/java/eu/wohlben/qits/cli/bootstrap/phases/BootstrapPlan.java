@@ -294,6 +294,9 @@ public final class BootstrapPlan {
         // THE LET'S ENCRYPT CERTIFICATE, BEFORE THE FIRST DEPLOYMENT (qits-4836): the deployer hands
         // it to every service it starts, and the runner and the node mirror trust no other.
         phases.add(pipeline.certificateReady());
+        // AND THE PRIVATE NAMES THE DEPLOYED SERVICES ASK FOR, before the first of them asks: a "no
+        // such name" stays in a resolver for up to an hour (qits-4838).
+        phases.add(pipeline.seedNames());
         // STEP TWO OF FOUR: THE PLATFORM, UP AS IT RUNS IN STEADY STATE, BEFORE ANYTHING IS BUILT.
         // Step one is everything above — the local builds, out of the qits-maven-seed volume, with
         // the bootstrap ingress serving the progress page. Here the deployer puts each seed image

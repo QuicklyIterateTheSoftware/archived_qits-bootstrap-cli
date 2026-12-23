@@ -22,16 +22,19 @@ class SeedRecordsTest {
 
     /**
      * <b>Derived, not listed</b>: every private seed deploy before qits-dns. Today that is the idp
-     * and qits-events, which qits-dns needs to read the log, and the three deployed between them.
+     * and qits-events, which qits-dns needs to read the log, and the three deployed between them —
+     * and the three later ones that qits-projects and qits-workspaces call (qits-4838).
      */
     @Test
     void theNamesAreThePrivateSeedDeploysBeforeQitsDns() {
         assertThat(SeedRecords.names()).containsExactly(
-                "idp", PlatformModel.CERTIFICATES, PlatformModel.PROJECTS, PlatformModel.WORKSPACES, PlatformModel.EVENTS);
+                "idp", PlatformModel.CERTIFICATES, PlatformModel.PROJECTS, PlatformModel.WORKSPACES, PlatformModel.EVENTS,
+                PlatformModel.GITHOST, "system", PlatformModel.RELEASE);
         int resolver = PlatformModel.SEED_DEPLOYED.indexOf(SeedRecords.RESOLVER);
         assertThat(resolver).isPositive();
         assertThat(SeedRecords.names()).allMatch(name ->
-                PlatformModel.SEED_DEPLOYED.indexOf(name) < resolver
+                (PlatformModel.SEED_DEPLOYED.indexOf(name) < resolver
+                        || SeedRecords.ASKED_EARLY.contains(name))
                         && PlatformModel.privateExposure(name));
         assertThat(SeedRecords.wanted("dns")).isFalse();
         assertThat(SeedRecords.wanted("mirror")).isFalse();

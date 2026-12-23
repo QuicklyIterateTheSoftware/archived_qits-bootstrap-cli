@@ -1827,6 +1827,9 @@ class PipelinePhasesTest {
         // the private probes' helper is named rather than read off /etc/hostname.
         boot.resolvConf = () -> RESOLV_CONF;
         boot.probeImage = () -> PAYLOAD_IMAGE;
+        // No test asks a real name server.
+        boot.zoneServers = zoneAnswers(List.of(List.of(IDP_VIP)));
+        boot.recordTtl = Duration.ZERO;
         // The checkouts here hold no go.mod.
         boot.nameSources(new eu.wohlben.qits.cli.bootstrap.platform.SourceNames("qits.qits-dev.eu"));
         return boot;
@@ -2215,6 +2218,15 @@ class PipelinePhasesTest {
             if (line.startsWith("docker ps --format")) {
                 return ScriptedRunner.ok(containers.toArray(new String[0]));
             }
+            if (line.startsWith("docker network inspect --format {{.Id}} qits-private")) {
+                return ScriptedRunner.ok("ovl0123456789");
+            }
+            if (line.startsWith("docker service ls -q --filter label=")) {
+                return ScriptedRunner.ok("svc01");
+            }
+            if (line.startsWith("docker service inspect") && line.endsWith("svc01")) {
+                return ScriptedRunner.ok("ovl0123456789 " + IDP_VIP + "/20");
+            }
             return ScriptedRunner.ok();
         });
     }
@@ -2225,6 +2237,12 @@ class PipelinePhasesTest {
         Map<String, String> config = new java.util.HashMap<>(env);
         config.putIfAbsent("QITS_POLL_INTERVAL", "PT0.001S");
         config.putIfAbsent("QITS_DEPLOY_TIMEOUT", "PT0.3S");
+        config.put("QITS_DOMAIN", "qits-dev.eu");
+        config.put("QITS_DNS_HETZNER_TOKEN", HETZNER_TOKEN);
+        // The zone holds the application's private name already (qits-4838).
+        http.answer(zonePage("private"), 200,
+                rrsets(null, owned("system.qits", "A", IDP_VIP, "private", 60)));
+        http.answer(zonePage("public"), 200, rrsets(null));
         http.answer("FORM http://prod-qits-idp-goservice:8080/idp/token", 200,
                 "{\"access_token\":\"bootstrap-bearer\",\"expires_in\":3600}");
         Boot boot = runnerBoot(runner, http, config);
@@ -3035,6 +3053,18 @@ class PipelinePhasesTest {
 
     // --- the private names before qits-dns (qits-3261) ------------------------------------------
 
+    /** Name servers that answer {@code answers} in order, and the last one for good. */
+    private static eu.wohlben.qits.cli.bootstrap.platform.ZoneServers zoneAnswers(
+            List<List<String>> answers) {
+        java.util.Iterator<List<String>> next = answers.iterator();
+        return new eu.wohlben.qits.cli.bootstrap.platform.ZoneServers() {
+            @Override
+            public Map<String, List<String>> addresses(String zone, String name) {
+                return Map.of("ns1.example.test.", next.hasNext() ? next.next() : answers.getLast());
+            }
+        };
+    }
+
     private static final String IDP_VIP = "10.231.8.206";
     private static final String ZONE = "https://api.hetzner.cloud/v1/zones/qits-dev.eu/rrsets";
 
@@ -3157,6 +3187,85 @@ class PipelinePhasesTest {
 
         assertThat(ctx.logs).anyMatch(line -> line.startsWith("!! ")
                 && line.contains("unlabelled record at idp.qits"));
+    }
+
+    /**
+     * <b>The next deployment waits for the new address</b> (qits-4838): until the zone's servers
+     * answer it, and then for as long as a resolver may keep the old one.
+     */
+    @Test
+    void aMovedNameIsWaitedForUntilTheOldAddressIsGone() throws Exception {
+        CannedHttp http = new CannedHttp()
+                .answer(zonePage("private"), 200,
+                        rrsets(null, owned("idp.qits", "A", "10.231.1.1", "private", 60)))
+                .answer(zonePage("public"), 200, rrsets(null))
+                .answer("POST " + ZONE + "/idp.qits/A/actions/set_records", 201, "{}");
+        Boot boot = seedRecordBoot(http);
+        int[] asked = {0};
+        long[] served = {0};
+        boot.zoneServers = new eu.wohlben.qits.cli.bootstrap.platform.ZoneServers() {
+            @Override
+            public Map<String, List<String>> addresses(String zone, String name) {
+                assertThat(name).isEqualTo("idp.qits.qits-dev.eu");
+                if (++asked[0] < 3) {
+                    return Map.of("ns1.", List.of(IDP_VIP), "ns2.", List.of("10.231.1.1"));
+                }
+                served[0] = System.currentTimeMillis();
+                return Map.of("ns1.", List.of(IDP_VIP), "ns2.", List.of(IDP_VIP));
+            }
+        };
+        boot.recordTtl = Duration.ofMillis(200);
+        Recorder ctx = new Recorder();
+
+        new PipelinePhases(boot).seedRecord(ctx, "idp", "qits-idp-goservice");
+
+        assertThat(asked[0]).isEqualTo(3);
+        assertThat(System.currentTimeMillis() - served[0]).isGreaterThanOrEqualTo(200);
+        assertThat(ctx.logs).noneMatch(line -> line.startsWith("!! "));
+    }
+
+    /**
+     * <b>Every name is there before the first deployment asks</b> (qits-4838), with the address of
+     * the seed service that answers now. qits-release has no seed service, so it is left out.
+     */
+    @Test
+    void theNamesAreWrittenForTheSeedServicesBeforeTheFirstDeployment() throws Exception {
+        CannedHttp http = new CannedHttp()
+                .answer(zonePage("private"), 200, rrsets(null))
+                .answer(zonePage("public"), 200, rrsets(null))
+                .answer("POST " + ZONE, 201, "{}");
+        Map<String, String> env = new java.util.HashMap<>(DOMAIN);
+        env.put("QITS_DNS_HETZNER_TOKEN", HETZNER_TOKEN);
+        env.put("QITS_POLL_INTERVAL", "PT0.001S");
+        Boot boot = runnerBoot(new ScriptedRunner(command -> {
+            String line = String.join(" ", command);
+            if (line.startsWith("docker network inspect --format {{.Id}} qits-private")) {
+                return ScriptedRunner.ok("ovl0123456789");
+            }
+            if (line.startsWith("docker service inspect")) {
+                return line.endsWith("qits-release") ? ScriptedRunner.failed("no such service")
+                        : ScriptedRunner.ok("ovl0123456789 " + IDP_VIP + "/20");
+            }
+            // No service carries the deployer's label yet.
+            return ScriptedRunner.ok();
+        }), http, env);
+        List<String> asked = new ArrayList<>();
+        boot.zoneServers = new eu.wohlben.qits.cli.bootstrap.platform.ZoneServers() {
+            @Override
+            public Map<String, List<String>> addresses(String zone, String name) {
+                asked.add(name);
+                return Map.of("ns1.", List.of(IDP_VIP));
+            }
+        };
+        Recorder ctx = new Recorder();
+
+        new PipelinePhases(boot).seedNames().action().run(ctx);
+
+        assertThat(asked).containsExactly("idp.qits.qits-dev.eu", "certificates.qits.qits-dev.eu",
+                "projects.qits.qits-dev.eu", "workspaces.qits.qits-dev.eu",
+                "events.qits.qits-dev.eu", "githost.qits.qits-dev.eu", "system.qits.qits-dev.eu");
+        assertThat(http.calls.stream().filter(("POST " + ZONE)::equals)).hasSize(7);
+        assertThat(ctx.logs).anyMatch(line -> line.contains("release.qits waits for its deployment"));
     }
 
     /** An application deployed after qits-dns writes nothing: qits-dns writes its name. */

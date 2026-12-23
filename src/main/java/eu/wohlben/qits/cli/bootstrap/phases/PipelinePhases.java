@@ -2369,18 +2369,119 @@ public class PipelinePhases {
         if (!SeedRecords.wanted(name)) {
             return;
         }
+        PrivateEdgeResolvers.Vip vip = new PrivateEdgeResolvers(boot.docker).vip(application);
+        if (vip.address() == null) {
+            throw new IllegalStateException(application + " has no VIP on "
+                    + Boot.PRIVATE_NETWORK + " (" + vip.why() + "), so "
+                    + SeedRecords.relativeName(name) + "." + boot.config.requiredDomain()
+                    + " cannot be written. Rerun once it is deployed.");
+        }
+        Boolean replaced = writeRecord(ctx, name, vip.address());
+        if (replaced != null) {
+            awaitServed(ctx, Map.of(SeedRecords.relativeName(name), vip.address()), replaced);
+        }
+    }
+
+    /**
+     * <b>Every private name of {@link SeedRecords} exists before the first service asks for one</b>
+     * (qits-4838). The deployed services ask by name from their start on, the idp first and for
+     * names of services deployed after it. A resolver keeps "no such name" for up to an hour, but
+     * an address for a minute. So each name gets the address of the seed service that answers now,
+     * and the seed deploy of that application corrects it. One with no service yet is left out: on
+     * a first run that is qits-release, whose seed deploy writes it.
+     */
+    public Phase seedNames() {
+        return new Phase("seed-names", "write the private names the first deployments ask for",
+                ctx -> {
+            PrivateEdgeResolvers services = new PrivateEdgeResolvers(boot.docker);
+            Map<String, String> served = new LinkedHashMap<>();
+            boolean replaced = false;
+            for (String name : SeedRecords.names()) {
+                PrivateEdgeResolvers.Vip vip = services.vip(PlatformModel.application(name));
+                if (vip.address() == null) {
+                    vip = services.serviceVip("qits_"
+                            + PlatformModel.wireAlias(name, boot.config.envName()));
+                }
+                if (vip.address() == null) {
+                    ctx.log("  " + SeedRecords.relativeName(name) + " waits for its deployment: "
+                            + vip.why());
+                    continue;
+                }
+                Boolean written = writeRecord(ctx, name, vip.address());
+                if (written != null) {
+                    served.put(SeedRecords.relativeName(name), vip.address());
+                    replaced |= written;
+                }
+            }
+            awaitServed(ctx, served, replaced);
+            ctx.note(served.size() + " names");
+        });
+    }
+
+    /** How long a written record may take to reach the zone's servers. */
+    static final Duration RECORD_SERVED_WAIT = Duration.ofMinutes(5);
+
+    /**
+     * <b>Waits until every server of the zone answers the names with their addresses</b>
+     * (qits-4838), and after a change for as long again as a resolver keeps the old address. The
+     * next seed deploy needs it: the deployer reads the certificate from
+     * {@code certificates.qits.<domain>} once per deployment, and its service has just moved.
+     * A timeout is a warning, because the zone does hold the record.
+     *
+     * @param names    the addresses by name, relative to the zone
+     * @param replaced whether a resolver may still hold an older address
+     */
+    private void awaitServed(PhaseContext ctx, Map<String, String> names, boolean replaced)
+            throws Exception {
+        if (names.isEmpty()) {
+            return;
+        }
+        String domain = boot.config.requiredDomain();
+        Map<String, String> open = new LinkedHashMap<>(names);
+        long[] served = {0};
+        try {
+            Waiter.await(ctx, "the zone's name servers to answer " + String.join(", ",
+                    names.keySet()), RECORD_SERVED_WAIT, boot.config.pollInterval(), () -> {
+                while (!open.isEmpty()) {
+                    Map.Entry<String, String> next = open.entrySet().iterator().next();
+                    Map<String, List<String>> answers;
+                    try {
+                        answers = boot.zoneServers.addresses(domain, next.getKey() + "." + domain);
+                    } catch (javax.naming.NamingException e) {
+                        return Waiter.Poll.pending("no answer: " + e);
+                    }
+                    if (answers.isEmpty() || answers.values().stream().anyMatch(
+                            values -> !values.equals(List.of(next.getValue())))) {
+                        return Waiter.Poll.pending(next.getKey() + " is " + answers + ", not "
+                                + next.getValue());
+                    }
+                    open.remove(next.getKey());
+                }
+                long now = System.currentTimeMillis();
+                served[0] = served[0] == 0 ? now : served[0];
+                return !replaced || now - served[0] >= boot.recordTtl.toMillis()
+                        ? Waiter.Poll.done(true, "served")
+                        : Waiter.Poll.pending("served; the old address leaves the resolvers "
+                                + boot.recordTtl.toSeconds() + "s after that");
+            });
+        } catch (TimeoutException e) {
+            ctx.warn(e.getMessage() + ". Going on: the zone holds the records, but a deployment "
+                    + "that asks for one before it is served may fail");
+        }
+    }
+
+    /**
+     * Makes the zone hold {@code address} for one of {@link SeedRecords}' names.
+     *
+     * @return whether another value stood there before, or null when a person's record does
+     */
+    private Boolean writeRecord(PhaseContext ctx, String name, String address) {
         String domain = boot.config.requiredDomain();
         String relative = SeedRecords.relativeName(name);
         String token = boot.config.dnsHetznerToken().map(String::strip).orElse("");
         if (token.isEmpty()) {
             throw new IllegalStateException("QITS_DNS_HETZNER_TOKEN is unset, so this run cannot "
                     + "write " + relative + "." + domain + " into the zone. Set it and rerun.");
-        }
-        PrivateEdgeResolvers.Vip vip = new PrivateEdgeResolvers(boot.docker).vip(application);
-        if (vip.address() == null) {
-            throw new IllegalStateException(application + " has no VIP on "
-                    + Boot.PRIVATE_NETWORK + " (" + vip.why() + "), so " + relative + "."
-                    + domain + " cannot be written. Rerun once it is deployed.");
         }
         HetznerZone zone = new HetznerZone(boot.http, token, domain);
         List<SeedRecords.Owned> owned = new ArrayList<>();
@@ -2392,10 +2493,10 @@ public class PipelinePhases {
             }
             listing.rrsets().forEach(rrset -> owned.add(new SeedRecords.Owned(rrset, exposure)));
         }
-        List<SeedRecords.Step> steps = SeedRecords.plan(owned, relative, vip.address());
+        List<SeedRecords.Step> steps = SeedRecords.plan(owned, relative, address);
         if (steps.isEmpty()) {
-            ctx.log("  " + relative + " A " + vip.address() + " is in the zone already");
-            return;
+            ctx.log("  " + relative + " A " + address + " is in the zone already");
+            return false;
         }
         for (SeedRecords.Step step : steps) {
             Http.Response answer = switch (step.action()) {
@@ -2413,8 +2514,8 @@ public class PipelinePhases {
                 // An unlabelled record at the name: a person's, which qits-dns never touches either.
                 ctx.warn(what + " answered 409: the zone holds an unlabelled record at "
                         + relative + ", which this run leaves alone. qits-dns and the services "
-                        + "before it resolve that record, not " + vip.address() + ".");
-                return;
+                        + "before it resolve that record, not " + address + ".");
+                return null;
             }
             if (!answer.ok()) {
                 throw new IllegalStateException(what + " answered " + answer.describe()
@@ -2422,6 +2523,8 @@ public class PipelinePhases {
             }
             ctx.log("  " + what + " (qits-exposure=private, TTL " + HetznerZone.TTL + ")");
         }
+        return steps.stream().anyMatch(step -> step.action() == SeedRecords.Action.SET_RECORDS
+                || step.action() == SeedRecords.Action.DELETE);
     }
 
     /**

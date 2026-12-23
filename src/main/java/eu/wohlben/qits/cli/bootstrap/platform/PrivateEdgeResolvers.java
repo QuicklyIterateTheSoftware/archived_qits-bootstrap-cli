@@ -291,6 +291,18 @@ public final class PrivateEdgeResolvers {
         }
     }
 
+    /** The same for a service by its own name: a seed stack service, which carries no such label. */
+    public Vip serviceVip(String service) {
+        try {
+            ProcessResult inspected = read(SwarmArgv.networkInspect(Docker.BIN, network, "{{.Id}}"));
+            VipLookup found = vipOfService(service, service,
+                    inspected.ok() ? lastLine(inspected) : "");
+            return new Vip(found.vip(), found.why());
+        } catch (RuntimeException e) {
+            return new Vip(null, "the VIP lookup of " + service + " failed: " + e.getMessage());
+        }
+    }
+
     /** One preference's VIP, or {@code absent} for no service at all — the one skippable answer. */
     private record VipLookup(String vip, boolean absent, String why) {
 
@@ -318,7 +330,10 @@ public final class PrivateEdgeResolvers {
             return VipLookup.none("expected exactly one swarm service labelled " + APP_NAME_LABEL
                     + "=" + application + ", found " + services.size());
         }
-        String service = services.getFirst();
+        return vipOfService(services.getFirst(), application, networkId);
+    }
+
+    private VipLookup vipOfService(String service, String application, String networkId) {
         ProcessResult inspected = read(SwarmArgv.serviceInspect(Docker.BIN, service, VIPS_FORMAT));
         if (!inspected.ok()) {
             return VipLookup.none("docker service inspect " + service + " (" + application

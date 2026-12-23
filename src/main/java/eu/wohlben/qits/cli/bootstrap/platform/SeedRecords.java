@@ -19,10 +19,10 @@ import java.util.TreeSet;
  * nothing could resolve those names, and nothing would ever write them.
  * <p>
  * <b>The rule.</b> Every {@code exposure: private} application in
- * {@link PlatformModel#SEED_DEPLOYED} before qits-dns ({@link #names}). Those are the services that
- * exist while no resolver answers, so every private name they or qits-dns can reach is one of
- * theirs. A name of an application deployed later has no address yet; once qits-dns has read the
- * log, it writes that name itself, and every service created after it resolves through it.
+ * {@link PlatformModel#SEED_DEPLOYED} before qits-dns, and the three deployed after it that those
+ * services call ({@link #ASKED_EARLY}, qits-4838). They have no {@code --dns} until the train
+ * deploys them again, and qits-dns writes nothing before the train deploys qits-egress, which its
+ * calls to Hetzner go through. Every service created after qits-dns resolves through it.
  * <p>
  * <b>The shape is qits-dns's own</b> ({@code zone.MakePlan} and {@code pass.write} in
  * qits-dns-service): {@code <host>.qits} A with the service's VIP on {@code qits-private},
@@ -47,12 +47,19 @@ public final class SeedRecords {
      */
     public static final String REGISTRY_HOST = "registry";
 
+    /**
+     * What qits-projects and qits-workspaces call by name of the services deployed after qits-dns.
+     */
+    static final List<String> ASKED_EARLY =
+            List.of(PlatformModel.GITHOST, "system", PlatformModel.RELEASE);
+
     private SeedRecords() {
     }
 
     /**
      * The model names whose record a seed deploy writes: every {@link PlatformModel#privateExposure
-     * private} entry of {@link PlatformModel#SEED_DEPLOYED} before {@link #RESOLVER}.
+     * private} entry of {@link PlatformModel#SEED_DEPLOYED} before {@link #RESOLVER}, and
+     * {@link #ASKED_EARLY}.
      */
     public static List<String> names() {
         return names(PlatformModel.SEED_DEPLOYED);
@@ -61,7 +68,9 @@ public final class SeedRecords {
     /** {@link #names()} for a given seed order, less the registry ({@link #REGISTRY_HOST}). */
     static List<String> names(List<String> seed) {
         int resolver = seed.indexOf(RESOLVER);
-        return (resolver < 0 ? seed : seed.subList(0, resolver)).stream()
+        return seed.stream()
+                .filter(name -> resolver < 0 || seed.indexOf(name) < resolver
+                        || ASKED_EARLY.contains(name))
                 .filter(PlatformModel::privateExposure)
                 .filter(name -> !registry(name)).toList();
     }
