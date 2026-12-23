@@ -814,6 +814,11 @@ platform Go module version that a `go.mod` or `go.sum` names and no release prov
 the repair is in the repository that pins it. When a seed reads
 a new file of a sibling, put the reading in a static method and add a case that calls it.
 
+It also fails for an `@qits` npm version that a `package-lock.json` of the train pins and no release
+provides, and for one that `NpmSeed.packagesScript`, run there with the machine's node and pnpm,
+builds with another sha512 than the lock names (qits-4824). Other bytes from an unchanged tag mean
+the tools moved: a train release of that library before its consumer is the way out then.
+
 The phases that shell docker are deliberately not unit-tested — a fake docker daemon would prove
 that the fake works. **A real bootstrap is their test**, and it is the gate a change to them has to
 pass. `unwrap` then `bootstrap` on a machine whose volumes stayed is the cheap form of it: the

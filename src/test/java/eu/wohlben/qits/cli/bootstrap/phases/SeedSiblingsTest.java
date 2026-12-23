@@ -8,6 +8,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.GitModules;
 import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.MuslToolchain;
+import eu.wohlben.qits.cli.bootstrap.platform.NpmSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.proc.RunLog;
@@ -23,8 +24,11 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
@@ -141,6 +145,9 @@ class SeedSiblingsTest {
         cases.add(check("seed-workspace", PlatformModel.WORKSPACE_DAEMON, "go.mod",
                 this::workspaceModules));
         cases.add(check("store-seed", null, "the Go modules of every go.mod", this::goStore));
+        cases.add(check("store-seed", null, "the @qits packages of every package-lock.json",
+                this::npmStore));
+        cases.add(check("store-seed", null, "the tarballs of those packages", this::npmTarballs));
         return cases.stream();
     }
 
@@ -381,6 +388,92 @@ class SeedSiblingsTest {
         }
         if (!missing.isEmpty()) {
             throw new IllegalStateException(String.join("; ", missing));
+        }
+    }
+
+    /**
+     * <b>Every {@code @qits} npm version a lock of the train pins can be built from a release</b>
+     * (qits-4824): the train's releases install them from a store that only this fills. Every one
+     * that nobody provides is named, and so is a lock that cannot be read.
+     */
+    private void npmStore() {
+        List<String> lost = new ArrayList<>();
+        Map<NpmSeed.Pkg, Map<String, String>> pins = seed.npmPins(lost);
+        seed.npmSources(pins, lost);
+        pins.forEach((pkg, locks) -> System.out.println("        " + pkg.id() + " <- "
+                + String.join(", ", locks.keySet())));
+        if (!lost.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", lost));
+        }
+        if (pins.isEmpty()) {
+            throw new IllegalStateException("no package-lock.json pins a @qits package, so none was"
+                    + " read");
+        }
+    }
+
+    /**
+     * <b>And built the seed's way they are the bytes the locks name</b>: the script of the package
+     * container, run here with its directories moved. It needs node, npm and pnpm, and an npm
+     * registry: {@code npm_config_registry} where that is set, else npmjs.
+     */
+    private void npmTarballs() throws Exception {
+        List<String> lost = new ArrayList<>();
+        Map<NpmSeed.Pkg, Map<String, String>> pins = seed.npmPins(lost);
+        Map<NpmSeed.Pkg, SeedPhases.NpmSource> sources = seed.npmSources(pins, lost);
+        Map<NpmSeed.Pkg, Set<NpmSeed.Pkg>> needs = new LinkedHashMap<>();
+        sources.forEach((pkg, source) -> needs.put(pkg, source.needs()));
+
+        Path home = Files.createDirectories(temp.resolve("npm"));
+        Path tmp = Files.createDirectories(home.resolve("t"));
+        Path volume = Files.createDirectories(home.resolve("v"));
+        for (SeedPhases.NpmSource source : sources.values()) {
+            Boot.must(boot.git.archive(boot.state.repoDir(source.producer()), source.ref(),
+                    source.directory(), tmp.resolve(Path.of(NpmSeed.archive(source.pkg()))
+                            .getFileName()), null), "archiving " + source.pkg().id());
+        }
+        String script = NpmSeed.packagesScript(NpmSeed.buildOrder(needs).stream()
+                        .map(pkg -> sources.get(pkg).build()).toList())
+                .replace("/tmp/", tmp + "/").replace("/build", home + "/b")
+                .replace(NpmSeed.MOUNT + "/", volume + "/")
+                .replace(NpmSeed.UPSTREAM_REGISTRY, System.getenv().getOrDefault(
+                        "npm_config_registry", NpmSeed.UPSTREAM_REGISTRY));
+        ProcessBuilder builder = new ProcessBuilder("sh", "-c", script).redirectErrorStream(true)
+                .redirectOutput(home.resolve("log").toFile());
+        // A pnpm the script installs stays in here, and pnpm clones no file: ZFS answers a clone
+        // of a file just written with EAGAIN (qits-618).
+        builder.environment().put("npm_config_prefix", home.toString());
+        builder.environment().put("npm_config_package_import_method", "hardlink");
+        builder.environment().merge("PATH", home + "/bin:", (path, bin) -> bin + path);
+        // Three attempts, as for the clones: a registry can drop a connection too often once.
+        for (int attempt = 1; ; attempt++) {
+            Process run = builder.start();
+            if (run.waitFor(4, TimeUnit.MINUTES) && run.exitValue() == 0) {
+                break;
+            }
+            run.descendants().forEach(ProcessHandle::destroyForcibly);
+            run.destroyForcibly().waitFor();
+            List<String> log = Files.readAllLines(home.resolve("log"));
+            String why = "the build failed or took four minutes (attempt " + attempt + " of 3):\n"
+                    + String.join("\n", log.subList(Math.max(0, log.size() - 30), log.size()));
+            if (attempt == 3) {
+                throw new IllegalStateException(why);
+            }
+            System.out.println(why);
+        }
+        for (NpmSeed.Pkg pkg : sources.keySet()) {
+            if (!pins.containsKey(pkg)) {
+                continue;
+            }
+            try {
+                SeedPhases.npmDocument(pkg, Files.readAllBytes(volume.resolve(pkg.file())),
+                        pins.get(pkg));
+                System.out.println("        " + pkg.id() + " is what its locks name");
+            } catch (IllegalStateException e) {
+                lost.add(e.getMessage());
+            }
+        }
+        if (!lost.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", lost));
         }
     }
 
