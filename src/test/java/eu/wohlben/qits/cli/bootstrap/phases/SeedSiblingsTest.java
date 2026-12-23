@@ -1,5 +1,6 @@
 package eu.wohlben.qits.cli.bootstrap.phases;
 
+import eu.wohlben.qits.cli.bootstrap.config.BootstrapConfig;
 import eu.wohlben.qits.cli.bootstrap.config.TestConfig;
 import eu.wohlben.qits.bootstrap.graph.manifest.DeploymentDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.CheckoutProjectSource;
@@ -162,6 +163,8 @@ class SeedSiblingsTest {
         cases.add(check("deployment-settings", null, "the application of every row",
                 this::settingsApplications));
         cases.add(check("store-seed", null, "the Go modules of every go.mod", this::goStore));
+        cases.add(check("store-seed", null, "the public release tags of those modules",
+                this::publicTags));
         cases.add(check("store-seed", null, "the @qits packages of every package-lock.json",
                 this::npmStore));
         cases.add(check("store-seed", null, "the tarballs of those packages", this::npmTarballs));
@@ -450,6 +453,24 @@ class SeedSiblingsTest {
         if (pins.isEmpty()) {
             throw new IllegalStateException("no go.mod pins a platform module, so none was read");
         }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", missing));
+        }
+    }
+
+    /** The release each of those modules is packed from has its tag where a bare machine clones. */
+    private void publicTags() {
+        List<PublicTags.Wanted> wanted = new ArrayList<>();
+        seed.goPins().forEach((module, consumers) -> {
+            SeedPhases.GoSource source = seed.goSource(module);
+            wanted.add(new PublicTags.Wanted(PlatformModel.repo(source.repository()),
+                    source.ref().replaceFirst("^refs/tags/", ""), module.path() + " "
+                    + module.version() + ", pinned by " + String.join(", ", consumers.keySet())));
+        });
+        List<String> missing = PublicTags.missing(wanted,
+                repository -> PublicTags.lsRemote(BootstrapConfig.ORG_URL + "/" + repository));
+        System.out.println("        " + wanted.size() + " module versions, " + missing.size()
+                + " without a public tag");
         if (!missing.isEmpty()) {
             throw new IllegalStateException(String.join("; ", missing));
         }
