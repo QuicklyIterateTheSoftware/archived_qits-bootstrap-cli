@@ -1122,51 +1122,60 @@ public class SeedPhases {
                         }
                     }
                     Map<NpmSeed.Pkg, NpmSource> sources = npmClosure(pinnedBy);
-                    Map<NpmSeed.Pkg, Set<NpmSeed.Pkg>> needs = new LinkedHashMap<>();
-                    sources.forEach((pkg, source) -> needs.put(pkg, source.needs()));
-                    List<NpmSeed.Pkg> order = NpmSeed.buildOrder(needs);
-                    boot.docker.ensureVolume(NpmSeed.VOLUME, ctx::log);
-                    List<String> held = npmHolds(order.stream().map(NpmSeed.Pkg::file).toList(),
-                            false);
-                    List<NpmSource> wanted = new ArrayList<>();
-                    for (NpmSeed.Pkg pkg : order) {
-                        NpmSource source = sources.get(pkg);
-                        boolean there = held.contains(pkg.file());
-                        ctx.log("  " + pkg.id() + " (" + PlatformModel.repo(source.producer()) + " "
-                                + source.ref() + ") — " + NpmSeed.VOLUME + ": "
-                                + (there ? "held" : "to build"));
-                        if (!there) {
-                            wanted.add(source);
-                        }
+                    int built = buildNpm(ctx, sources);
+                    if (built == 0) {
+                        ctx.skip(NpmSeed.VOLUME + " holds all " + sources.size());
                     }
-                    if (wanted.isEmpty()) {
-                        ctx.skip(NpmSeed.VOLUME + " holds all " + order.size());
-                    }
-                    String cid = create(ctx, temporary(NpmSeed.NODE_IMAGE)
-                            .user("root").entrypoint("sh")
-                            .volume(NpmSeed.VOLUME + ":" + NpmSeed.MOUNT)
-                            .args("-c", NpmSeed.packagesScript(wanted.stream()
-                                    .map(NpmSource::build).toList())));
-                    Path exports = Files.createDirectories(boot.state.srcDir.resolve(".exports"));
-                    for (NpmSource source : wanted) {
-                        Path tar = exports.resolve(source.pkg().file() + ".tar");
-                        try {
-                            Boot.must(boot.git.archive(boot.state.repoDir(source.producer()),
-                                            source.ref(), source.directory(), tar, ctx::log),
-                                    "archiving " + PlatformModel.repo(source.producer()) + " "
-                                            + source.ref() + " failed");
-                            Boot.must(boot.docker.copyIn(tar.toString(), cid,
-                                            NpmSeed.archive(source.pkg()), Duration.ofMinutes(10),
-                                            ctx::log),
-                                    "copying " + source.pkg().id() + " in failed");
-                        } finally {
-                            Files.deleteIfExists(tar);
-                        }
-                    }
-                    ctx.status("building " + wanted.size() + " @qits package(s)");
-                    startAndReap(ctx, cid, "building the @qits packages failed");
-                    ctx.note(wanted.size() + " of " + order.size() + " built");
+                    ctx.note(built + " of " + sources.size() + " built");
                 });
+    }
+
+    /** Builds the packages the volume does not hold, in one container, and says how many. */
+    private int buildNpm(PhaseContext ctx, Map<NpmSeed.Pkg, NpmSource> sources)
+            throws IOException {
+        Map<NpmSeed.Pkg, Set<NpmSeed.Pkg>> needs = new LinkedHashMap<>();
+        sources.forEach((pkg, source) -> needs.put(pkg, source.needs()));
+        List<NpmSeed.Pkg> order = NpmSeed.buildOrder(needs);
+        boot.docker.ensureVolume(NpmSeed.VOLUME, ctx::log);
+        List<String> held = npmHolds(order.stream().map(NpmSeed.Pkg::file).toList(), false);
+        List<NpmSource> wanted = new ArrayList<>();
+        for (NpmSeed.Pkg pkg : order) {
+            NpmSource source = sources.get(pkg);
+            boolean there = held.contains(pkg.file());
+            ctx.log("  " + pkg.id() + " (" + PlatformModel.repo(source.producer()) + " "
+                    + source.ref() + ") — " + NpmSeed.VOLUME + ": "
+                    + (there ? "held" : "to build"));
+            if (!there) {
+                wanted.add(source);
+            }
+        }
+        if (wanted.isEmpty()) {
+            return 0;
+        }
+        String cid = create(ctx, temporary(NpmSeed.NODE_IMAGE)
+                .user("root").entrypoint("sh")
+                .volume(NpmSeed.VOLUME + ":" + NpmSeed.MOUNT)
+                .args("-c", NpmSeed.packagesScript(wanted.stream()
+                        .map(NpmSource::build).toList())));
+        Path exports = Files.createDirectories(boot.state.srcDir.resolve(".exports"));
+        for (NpmSource source : wanted) {
+            Path tar = exports.resolve(source.pkg().file() + ".tar");
+            try {
+                Boot.must(boot.git.archive(boot.state.repoDir(source.producer()),
+                                source.ref(), source.directory(), tar, ctx::log),
+                        "archiving " + PlatformModel.repo(source.producer()) + " "
+                                + source.ref() + " failed");
+                Boot.must(boot.docker.copyIn(tar.toString(), cid,
+                                NpmSeed.archive(source.pkg()), Duration.ofMinutes(10),
+                                ctx::log),
+                        "copying " + source.pkg().id() + " in failed");
+            } finally {
+                Files.deleteIfExists(tar);
+            }
+        }
+        ctx.status("building " + wanted.size() + " @qits package(s)");
+        startAndReap(ctx, cid, "building the @qits packages failed");
+        return wanted.size();
     }
 
     /**
@@ -3728,7 +3737,8 @@ public class SeedPhases {
      * In both arms of the plan: a warm rerun uploads whatever the volume still holds that the
      * store lacks, which is nothing on a healthy platform.
      * <p>
-     * <b>Then the platform's Go modules</b> ({@link #goStoreSeed}), which are in no volume.
+     * <b>Then the platform's Go modules</b> ({@link #goStoreSeed}), which are in no volume, <b>and
+     * its npm packages</b> ({@link #npmStoreSeed}) out of {@link NpmSeed#VOLUME}.
      */
     public Phase storeSeed() {
         return new Phase("store-seed",
@@ -3750,7 +3760,9 @@ public class SeedPhases {
                         + " — the store is left as it is");
             }
             String go = goStoreSeed(ctx, boot.publishAuthorization(ctx));
-            ctx.note(summary.replaceFirst("^store-seed: ", "") + "; Go modules: " + go);
+            String npm = npmStoreSeed(ctx, boot.publishAuthorization(ctx));
+            ctx.note(summary.replaceFirst("^store-seed: ", "") + "; Go modules: " + go
+                    + "; npm packages: " + npm);
         });
     }
 
@@ -3808,28 +3820,178 @@ public class SeedPhases {
             if (packed == 0) {
                 return "none";
             }
-            String base = boot.config.artifactsUrl() + "/go/go";
-            ctx.status("uploading " + packed + " Go modules to " + base);
-            String cid = create(ctx, Docker.argv(temporary("maven:3.9-eclipse-temurin-25")
-                    .network(Boot.NETWORK).user("root").entrypoint("sh")
-                    .args("-c", goStoreSeedScript(base, authorization)).build()), authorization);
-            Boot.must(boot.docker.copyIn(staged.toString(), cid, GO_STORE_SEED_DIR,
-                            Duration.ofMinutes(10), ctx::log),
-                    "copying the Go modules into the container failed");
-            ProcessResult run = boot.docker.startAttached(cid, ctx::log);
-            boot.docker.removeContainer(cid, null);
-            if (!run.ok()) {
-                throw new IllegalStateException("uploading the Go modules into the store failed\n"
-                        + run.tailText(20));
-            }
-            return Boot.lastWords(run).replaceFirst("^store-seed: ", "");
+            return uploadStaged(ctx, staged, packed + " Go modules",
+                    boot.config.artifactsUrl() + "/go/go", authorization);
         } finally {
             deleteTree(staged);
         }
     }
 
-    /** Where the upload container holds the packed modules, in the store's own paths. */
-    static final String GO_STORE_SEED_DIR = "/go-modules";
+    /** Sends a directory of files, at the store's own paths, and answers the script's counts. */
+    private String uploadStaged(PhaseContext ctx, Path staged, String what, String base,
+                                String authorization) {
+        ctx.status("uploading " + what + " to " + base);
+        String cid = create(ctx, Docker.argv(temporary("maven:3.9-eclipse-temurin-25")
+                .network(Boot.NETWORK).user("root").entrypoint("sh")
+                .args("-c", stagedStoreSeedScript(base, authorization)).build()), authorization);
+        Boot.must(boot.docker.copyIn(staged.toString(), cid, STAGED_STORE_SEED_DIR,
+                        Duration.ofMinutes(10), ctx::log),
+                "copying " + what + " into the container failed");
+        ProcessResult run = boot.docker.startAttached(cid, ctx::log);
+        boot.docker.removeContainer(cid, null);
+        if (!run.ok()) {
+            throw new IllegalStateException("uploading " + what + " into the store failed\n"
+                    + run.tailText(20));
+        }
+        return Boot.lastWords(run).replaceFirst("^store-seed: ", "");
+    }
+
+    /** Where the upload container holds the staged files, in the store's own paths. */
+    static final String STAGED_STORE_SEED_DIR = "/staged";
+
+    /**
+     * <b>Every {@code @qits} npm version the train's releases install, into the store's hosted npm
+     * repository</b> (qits-4824), {@link #goStoreSeed}'s twin. {@code npm ci} installs the exact
+     * version of the lock, and the train publishes only each library's newest.
+     * <p>
+     * <b>The set is {@link #npmPins}.</b> The packages come out of {@link NpmSeed#VOLUME}, built
+     * there first when no seed client pinned them. Only a tarball with the integrity that every
+     * lock names is sent: a version in the store is never replaced. One that cannot be had is a
+     * warning, for the same reason as a Go module.
+     *
+     * @return the phase's note
+     */
+    private String npmStoreSeed(PhaseContext ctx, String authorization) throws IOException {
+        List<String> lost = new ArrayList<>();
+        Map<NpmSeed.Pkg, Map<String, String>> pins = npmPins(lost);
+        Map<NpmSeed.Pkg, NpmSource> sources = npmSources(pins, lost);
+        Path staged = boot.state.srcDir.resolve(".exports").resolve("npm-packages");
+        if (Files.exists(staged)) {
+            deleteTree(staged);
+        }
+        Files.createDirectories(staged);
+        String cid = null;
+        try {
+            int packed = 0;
+            if (!sources.isEmpty()) {
+                try {
+                    buildNpm(ctx, sources);
+                } catch (IllegalStateException e) {
+                    lost.add(e.getMessage());
+                }
+                // Never started: docker cp reads a volume out of a created container too.
+                cid = create(ctx, temporary(NpmSeed.NODE_IMAGE)
+                        .volume(NpmSeed.VOLUME + ":" + NpmSeed.MOUNT + ":ro"));
+            }
+            for (NpmSeed.Pkg pkg : pins.keySet()) {
+                if (!sources.containsKey(pkg)) {
+                    continue;
+                }
+                Path file = staged.resolve(NpmSeed.storePath(pkg));
+                Files.createDirectories(file.getParent());
+                try {
+                    Boot.must(boot.docker.copyOut(cid, NpmSeed.MOUNT + "/" + pkg.file(),
+                                    file.toString(), Duration.ofMinutes(10), null),
+                            pkg.id() + " is not in " + NpmSeed.VOLUME);
+                    Files.write(file, npmDocument(pkg, Files.readAllBytes(file), pins.get(pkg)));
+                    packed++;
+                } catch (IllegalStateException e) {
+                    Files.deleteIfExists(file);
+                    lost.add(e.getMessage());
+                }
+            }
+            lost.forEach(why -> ctx.warn("not in the store, and a release that installs it will "
+                    + "fail: " + why));
+            return packed == 0 ? "none" : uploadStaged(ctx, staged, packed + " npm packages",
+                    boot.config.artifactsUrl() + "/npm/npm", authorization);
+        } finally {
+            if (cid != null) {
+                boot.docker.removeContainer(cid, null);
+            }
+            deleteTree(staged);
+        }
+    }
+
+    /**
+     * <b>Every {@code @qits} package version a {@code package-lock.json} of the train installs</b>,
+     * with the integrity each such lock names: the locks on each hosted repository's {@code main},
+     * and those of its submodules at the commits {@code main} records. A release builds both.
+     *
+     * @param lost gets the locks that cannot be read
+     */
+    Map<NpmSeed.Pkg, Map<String, String>> npmPins(List<String> lost) {
+        Map<NpmSeed.Pkg, Map<String, String>> pins = new java.util.TreeMap<>();
+        for (String name : boot.estate().repos()) {
+            Path repo = boot.state.repoDir(name);
+            npmPinsAt(name, "main", PlatformModel.repo(name), pins, lost);
+            String gitmodules = boot.git.fileAt(repo, "main", GitmodulesParser.PATH);
+            if (gitmodules == null) {
+                continue;
+            }
+            PinnedVersions.submodulesIn(gitmodules).forEach((submodule, path) -> {
+                String source = PlatformModel.sourceNameOf(submodule);
+                String commit = boot.git.gitlinkAt(repo, "main", path);
+                if (source != null && commit != null) {
+                    npmPinsAt(source, commit, PlatformModel.repo(name) + "/" + path, pins, lost);
+                }
+            });
+        }
+        return pins;
+    }
+
+    private void npmPinsAt(String name, String ref, String origin,
+                           Map<NpmSeed.Pkg, Map<String, String>> pins, List<String> lost) {
+        Path repo = boot.state.repoDir(name);
+        List<String> paths;
+        try {
+            paths = boot.git.packageLocksAt(repo, ref);
+        } catch (IllegalStateException e) {
+            lost.add("the @qits packages " + origin + " pins: " + e.getMessage());
+            return;
+        }
+        for (String path : paths) {
+            String lock = origin + "/" + path;
+            try {
+                NpmSeed.packageLockIntegrities(boot.git.fileAt(repo, ref, path, 200_000), lock)
+                        .forEach((pkg, integrity) -> pins.computeIfAbsent(pkg,
+                                p -> new java.util.TreeMap<>()).put(lock, integrity));
+            } catch (IllegalStateException | IllegalArgumentException e) {
+                lost.add("the @qits packages " + lock + " pins: " + e.getMessage());
+            }
+        }
+    }
+
+    /** Where each pinned package is built from, with what its build needs. */
+    Map<NpmSeed.Pkg, NpmSource> npmSources(Map<NpmSeed.Pkg, Map<String, String>> pins,
+                                           List<String> lost) {
+        Map<NpmSeed.Pkg, NpmSource> sources = new LinkedHashMap<>();
+        pins.forEach((pkg, locks) -> {
+            try {
+                sources.putAll(npmClosure(Map.of(pkg, String.join(", ", locks.keySet()))));
+            } catch (IllegalStateException e) {
+                lost.add(e.getMessage());
+            }
+        });
+        return sources;
+    }
+
+    /**
+     * What the store is sent for one built package.
+     *
+     * @param locks the integrity each lock that pins it names
+     * @throws IllegalStateException when the tarball is not what one of them names
+     */
+    static byte[] npmDocument(NpmSeed.Pkg pkg, byte[] tarball, Map<String, String> locks) {
+        String built = NpmSeed.integrity(tarball);
+        locks.forEach((lock, integrity) -> {
+            if (!built.equals(integrity)) {
+                throw new IllegalStateException(pkg.id() + ": built from its release it is " + built
+                        + ", and " + lock + " wants "
+                        + (integrity.isEmpty() ? "nothing it can be checked against" : integrity));
+            }
+        });
+        return NpmSeed.publishDocument(pkg, tarball);
+    }
 
     /**
      * <b>Every platform Go module version a hosted repository pins at the ref the train releases</b>,
@@ -3925,15 +4087,16 @@ public class SeedPhases {
                 + "find " + STORE_SEED_SUBTREE + " -type f -name '*.pom' | sort >> /tmp/files\n");
     }
 
-    /** The Go modules' upload. Sorted, a {@code .mod} goes before its {@code .zip}. */
-    static String goStoreSeedScript(String base, String authorization) {
-        return uploadScript(base, authorization, "", "cd " + GO_STORE_SEED_DIR + "\n"
+    /** The staged files' upload. Sorted, a Go {@code .mod} goes before its {@code .zip}. */
+    static String stagedStoreSeedScript(String base, String authorization) {
+        return uploadScript(base, authorization, "", "cd " + STAGED_STORE_SEED_DIR + "\n"
                 + "find . -type f | sed 's|^\\./||' | sort > /tmp/files\n");
     }
 
     /**
-     * Both uploads: {@code listing} changes into the directory and writes the files to send, in
-     * order, to {@code /tmp/files}.
+     * All uploads: {@code listing} changes into the directory and writes the files to send, in
+     * order, to {@code /tmp/files}. An npm package is asked for as its tarball, at
+     * {@code <package>/-/<file>}, and its publish document is sent to {@code <package>}.
      */
     private static String uploadScript(String base, String authorization, String checksums,
                                        String listing) {
@@ -3948,7 +4111,7 @@ public class SeedPhases {
                 + listing
                 + "put() {\n"
                 + "  curl -sS --fail-with-body -o /tmp/answer -T \"$1\" -H @/tmp/auth"
-                + " \"$base/$1\" || { echo \"PUT $1 was refused: $(cat /tmp/answer 2>/dev/null)\""
+                + " \"$base/${1%%/-/*}\" || { echo \"PUT $1 was refused: $(cat /tmp/answer 2>/dev/null)\""
                 + " >&2; exit 1; }\n"
                 + "}\n"
                 + "uploaded=0\n"

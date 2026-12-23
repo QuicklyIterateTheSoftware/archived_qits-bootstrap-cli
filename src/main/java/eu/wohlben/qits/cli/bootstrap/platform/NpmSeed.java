@@ -6,7 +6,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import eu.wohlben.qits.cli.bootstrap.api.Json;
 import eu.wohlben.qits.containers.driver.spec.HostRunSpec;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 
 /**
  * <b>The seed's npm half: every {@code @qits} package a seed frontend pins, built from source into a
@@ -60,8 +68,11 @@ public final class NpmSeed {
      * and jslib of the estate is built today on qits/build-images/ci-slot, which is Debian with Node
      * 24 (qits-build-images-oci {@code ci-slot/Dockerfile}), so the native prebuilds their locks
      * resolve are the glibc ones a release run proves. Upstream, like every phase 1 base.
+     * <p>
+     * An exact version (qits-4824): Node's zlib and npm decide a tarball's bytes, and
+     * {@code store-seed} sends only a tarball with the hash the locks name.
      */
-    public static final String NODE_IMAGE = "node:24-bookworm-slim";
+    public static final String NODE_IMAGE = "node:24.24.0-bookworm-slim";
 
     /** Where every unscoped package comes from in phase 1. */
     public static final String UPSTREAM_REGISTRY = "https://registry.npmjs.org/";
@@ -157,17 +168,23 @@ public final class NpmSeed {
      * {@code packages} map and is refused — {@code npm ci} on npm 7+ reads nothing else.
      */
     public static Set<Pkg> packageLockPins(String lock, String origin) {
+        return packageLockIntegrities(lock, origin).keySet();
+    }
+
+    /** The same packages, each with the {@code integrity} the lock names, or empty without one. */
+    public static Map<Pkg, String> packageLockIntegrities(String lock, String origin) {
         JsonNode root = Json.parse(lock);
         if (root == null || !root.path("packages").isObject()) {
             throw new IllegalStateException(origin + " has no `packages` map (lockfileVersion "
                     + (root == null ? "?" : root.path("lockfileVersion").asText("?"))
                     + "), so this boot cannot read what it installs");
         }
-        Set<Pkg> pins = new LinkedHashSet<>();
+        Map<Pkg, String> pins = new LinkedHashMap<>();
         root.path("packages").properties().forEach(entry -> {
             String name = installedName(entry.getKey());
             if (name.startsWith("@qits/") && !entry.getValue().path("link").asBoolean(false)) {
-                pins.add(new Pkg(name, entry.getValue().path("version").asText("")));
+                pins.put(new Pkg(name, entry.getValue().path("version").asText("")),
+                        entry.getValue().path("integrity").asText(""));
             }
         });
         return pins;
@@ -540,6 +557,78 @@ public final class NpmSeed {
             if (/\\.qits\\./.test(out)) fail('still names a platform host');
             writeFileSync(file, out);
             """;
+
+    /** npm's integrity of a tarball. */
+    public static String integrity(byte[] tarball) {
+        return "sha512-" + Base64.getEncoder().encodeToString(digest("SHA-512", tarball));
+    }
+
+    /**
+     * The tag the seed's own uploads get. The store moves {@code latest} forward only and refuses a
+     * publish that would move it back; and it reads a publish without a tag as {@code latest}. So
+     * the seed names another, and {@code latest} is the release train's alone.
+     */
+    static final String DIST_TAG = "bootstrap";
+
+    /** The store's path of a version's tarball: {@code @qits/angular/-/angular-<version>.tgz}. */
+    public static String storePath(Pkg pkg) {
+        return pkg.name() + "/-/" + pkg.name().substring("@qits/".length()) + "-" + pkg.version()
+                + ".tgz";
+    }
+
+    /**
+     * <b>The document {@code npm publish} sends</b>, as qits-release writes it
+     * ({@code internal/publish}), with the integrity too: the store checks the bytes against it.
+     *
+     * @throws IllegalStateException when the tarball is not that package
+     */
+    public static byte[] publishDocument(Pkg pkg, byte[] tarball) {
+        if (!(Json.parse(packedManifest(pkg, tarball)) instanceof ObjectNode manifest)
+                || !pkg.name().equals(manifest.path("name").asText())
+                || !pkg.version().equals(manifest.path("version").asText())) {
+            throw new IllegalStateException(pkg.id() + ": its tarball holds another package");
+        }
+        manifest.put("_id", pkg.id());
+        manifest.putObject("dist")
+                .put("shasum", HexFormat.of().formatHex(digest("SHA-1", tarball)))
+                .put("integrity", integrity(tarball));
+        ObjectNode document = JSON.createObjectNode();
+        document.put("_id", pkg.name()).put("name", pkg.name());
+        document.putObject("dist-tags").put(DIST_TAG, pkg.version());
+        document.putObject("versions").set(pkg.version(), manifest);
+        document.putObject("_attachments").putObject(pkg.name() + "-" + pkg.version() + ".tgz")
+                .put("content_type", "application/octet-stream")
+                .put("data", Base64.getEncoder().encodeToString(tarball))
+                .put("length", tarball.length);
+        return document.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** {@code package/package.json} out of a tarball. The JDK reads gzip and no tar. */
+    private static String packedManifest(Pkg pkg, byte[] tarball) {
+        try (var in = new GZIPInputStream(new ByteArrayInputStream(tarball))) {
+            byte[] tar = in.readAllBytes();
+            for (int at = 0; at + 512 <= tar.length && tar[at] != 0; ) {
+                String name = new String(tar, at, 100, StandardCharsets.UTF_8).split("\0", 2)[0];
+                int size = Integer.parseInt(new String(tar, at + 124, 11,
+                        StandardCharsets.US_ASCII).strip(), 8);
+                if (name.equals("package/package.json")) {
+                    return new String(tar, at + 512, size, StandardCharsets.UTF_8);
+                }
+                at += 512 + (size + 511) / 512 * 512;
+            }
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalStateException(pkg.id() + ": its tarball cannot be read: " + e, e);
+        }
+        throw new IllegalStateException(pkg.id() + ": its tarball has no package/package.json");
+    }
+
+    private static byte[] digest(String algorithm, byte[] bytes) {
+        try {
+            return MessageDigest.getInstance(algorithm).digest(bytes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * ONE throwaway container answers which tarballs the volume holds: a {@code test -f} each, the

@@ -342,6 +342,15 @@ public class Git {
      * @throws IllegalStateException when git cannot list the ref whole
      */
     public List<String> goModsAt(Path repo, String ref) {
+        return filesNamed(repo, ref, "go.mod");
+    }
+
+    /** The same for every {@code package-lock.json}. */
+    public List<String> packageLocksAt(Path repo, String ref) {
+        return filesNamed(repo, ref, "package-lock.json");
+    }
+
+    private List<String> filesNamed(Path repo, String ref, String name) {
         ProcessResult result = runner.run(Cmd.of("git", "-C", repo.toString(), "ls-tree", "-r",
                 "--name-only", ref).captureLimit(200_000), null);
         if (!result.ok() || result.truncated()) {
@@ -349,7 +358,7 @@ public class Git {
                     + ref + ": " + result.tailText(3));
         }
         return result.captured().stream().map(String::strip)
-                .filter(path -> path.equals("go.mod") || path.endsWith("/go.mod"))
+                .filter(path -> path.equals(name) || path.endsWith("/" + name))
                 .filter(path -> List.of(path.split("/")).stream().noneMatch(
                         List.of("node_modules", "target", "vendor", "testdata")::contains))
                 .toList();
