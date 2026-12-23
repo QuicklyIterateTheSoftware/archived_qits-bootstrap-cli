@@ -289,9 +289,9 @@ public interface BootstrapConfig {
     Duration maintenanceTimeout();
 
     /**
-     * How long to wait for one repository's release request to reach {@code FINALIZED}: built,
-     * tagged, deployed and merged (qits-4061). An hour: one uncached image build was measured at
-     * 35 minutes.
+     * How long one repository's release request may stand still on its way to {@code FINALIZED}
+     * while none of its steps runs (qits-4061, qits-4838). A request that moves is waited for, and
+     * a running step is ended by qits-release.
      */
     @WithDefault("3600")
     Duration releaseTimeout();

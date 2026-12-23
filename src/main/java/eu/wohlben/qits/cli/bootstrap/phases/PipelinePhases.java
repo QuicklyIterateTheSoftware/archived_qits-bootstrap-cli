@@ -1415,30 +1415,36 @@ public class PipelinePhases {
                             PlatformModel.pdNamePrefix(PlatformModel.DEPLOYMENTS, boot.config.envName()))
                     : null;
             String version;
+            RequestProgress progress = new RequestProgress(boot.config.releaseTimeout());
             try {
                 version = Waiter.await(ctx, Json.text(request, "qualifiedId") + " of " + repo
-                                + " to be FINALIZED", boot.config.releaseTimeout(),
+                                + " to be FINALIZED", RELEASE_END,
                         boot.config.pollInterval(), () -> {
                     if (pdLog != null) {
                         pdLog.follow();
                     }
                     Http.Response answer = boot.release.request(repoId, requestId);
+                    long now = System.currentTimeMillis();
                     if (!answer.ok()) {
-                        return Waiter.Poll.pending("qits-release answered " + answer.describe());
+                        String seen = "qits-release answered " + answer.describe();
+                        progress.check(seen, now);
+                        return Waiter.Poll.pending(seen);
                     }
                     // The answer is {"request": {...}, "checkout": {...}}.
-                    RequestVerdict verdict =
-                            requestVerdict(Json.parse(answer.body()).path("request"));
+                    JsonNode read = Json.parse(answer.body()).path("request");
+                    RequestVerdict verdict = requestVerdict(read);
                     if (verdict.stop() != null) {
                         throw new IllegalStateException(repo + ": " + verdict.stop());
                     }
-                    return verdict.version() != null
-                            ? Waiter.Poll.done(verdict.version(), "FINALIZED")
-                            : Waiter.Poll.pending(verdict.waiting());
+                    if (verdict.version() != null) {
+                        return Waiter.Poll.done(verdict.version(), "FINALIZED");
+                    }
+                    progress.read(read, now);
+                    progress.check(verdict.waiting(), now);
+                    return Waiter.Poll.pending(verdict.waiting());
                 });
             } catch (TimeoutException e) {
-                throw new IllegalStateException(repo + "'s release request was not FINALIZED in "
-                        + boot.config.releaseTimeout().toSeconds() + "s (QITS_RELEASE_TIMEOUT). "
+                throw new IllegalStateException(repo + "'s release request was not FINALIZED. "
                         + e.getMessage() + ". Rerun to wait again: the request is found by its "
                         + "branch", e);
             }
@@ -1456,6 +1462,61 @@ public class PipelinePhases {
             ctx.log("  " + repo + " " + version + " FINALIZED");
             ctx.note(version);
         });
+    }
+
+    /** The end of the wait for one release request, however much it still moves. */
+    static final Duration RELEASE_END = Duration.ofHours(12);
+
+    /** The longest qits-release lets one step run: 7200 s and a minute's grace, and some room. */
+    static final Duration STEP_LIMIT = Duration.ofMinutes(125);
+
+    /**
+     * <b>Whether a release request still moves</b> (qits-4838). On a cold platform one request may
+     * build several images, each with a limit of its own at qits-release, so the time of the whole
+     * says nothing. What counts is the time since something last changed: its state, its release
+     * stage, or the step it is at. A step that runs is left to qits-release, which ends it.
+     */
+    static final class RequestProgress {
+        private final Duration timeout;
+        private String seen;
+        private long since;
+        private Duration limit;
+
+        /** @param timeout how long a request may stand still while no step of it runs */
+        RequestProgress(Duration timeout) {
+            this.timeout = timeout;
+            this.limit = timeout;
+        }
+
+        void read(JsonNode request, long now) {
+            JsonNode release = request.path("release");
+            JsonNode placement = request.path("placement");
+            // Not the queue's reason or the detail: their words change while nothing moves.
+            String at = String.join("|", Json.text(request, "state"), Json.text(release, "stage"),
+                    Json.text(release, "publishState"), Json.text(release, "deployState"),
+                    Json.text(request.path("buildVerdict"), "state"),
+                    placement.path("stepRunId").asText(), Json.text(placement, "phase"),
+                    Json.text(placement, "step"), Json.text(placement, "since"));
+            boolean running = !Json.text(placement, "step").isBlank()
+                    && Json.text(placement, "wait").isBlank();
+            limit = running && STEP_LIMIT.compareTo(timeout) > 0 ? STEP_LIMIT : timeout;
+            if (!at.equals(seen)) {
+                seen = at;
+                since = now;
+            }
+        }
+
+        /** @throws TimeoutException when nothing changed for longer than the limit */
+        void check(String waiting, long now) throws TimeoutException {
+            if (since == 0) {
+                since = now;
+            }
+            if (now - since > limit.toMillis()) {
+                throw new TimeoutException("Nothing changed for " + limit.toSeconds() + "s"
+                        + (limit == timeout ? " (QITS_RELEASE_TIMEOUT)" : ", longer than "
+                                + "qits-release lets a step run") + " — last seen: " + waiting);
+            }
+        }
     }
 
     /** Whether {@code live} is a release version newer than {@code seed}. */

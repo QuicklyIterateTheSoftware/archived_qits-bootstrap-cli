@@ -342,7 +342,7 @@ the same names the shell port, `qits-local-up.sh`, read:
 | `QITS_MACHINE_AUTH` | `1` | machine-token enforcement for release, deployments and artifacts |
 | `QITS_PUSH_TOKEN` | `local-dev` | the git host's push token — the documented escape hatch, not a secret |
 | `QITS_DEPLOY_TIMEOUT` | `3600` | seconds to wait per application deployment |
-| `QITS_RELEASE_TIMEOUT` | `3600` | seconds to wait per qits-release request until it is `FINALIZED` |
+| `QITS_RELEASE_TIMEOUT` | `3600` | seconds a qits-release request may stand still before the run stops. It is not a limit on the whole request: that is waited for, up to 12 hours, while its state or its step changes. A running step has 125 minutes, because qits-release ends one after at most two hours |
 | `QITS_MAINTENANCE_TIMEOUT` | `900` | seconds a consumer's request waits for qits-maintenance to list what its producers released earlier in the train |
 | `QITS_HEALTH_TIMEOUT` | `120` | seconds to wait per seed service |
 | `QITS_EDGE_READY_TIMEOUT` | `1800` | seconds the `names-ready` gate waits for qits-dns and then for the platform's names to serve what this host's runner dials — over the certificate qits-certificates orders; `target-localhost` waits for qits-dns with the same bound, and `host-join` for this host's `qits0` tunnel to reach the tunnel's resolver |

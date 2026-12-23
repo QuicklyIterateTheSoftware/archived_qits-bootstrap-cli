@@ -25,9 +25,11 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -2506,6 +2508,56 @@ class PipelinePhasesTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("was not FINALIZED")
                 .hasMessageContaining("qcs-rr-1 PENDING");
+    }
+
+    private static String step(int id, String wait) {
+        return ",\"placement\":{\"stepRunId\":" + id + ",\"phase\":\"publish\",\"step\":\"build image "
+                + id + "\",\"since\":\"2026-12-23T00:00:00Z\",\"wait\":" + wait + "}";
+    }
+
+    /** <b>A request that moves outlives the timeout</b> (qits-4838): each read shows another step. */
+    @Test
+    void aRequestThatMovesIsWaitedForPastTheTimeout() throws Exception {
+        int[] reads = {0};
+        CannedHttp http = releasing(new int[] {0});
+        long[] first = {0};
+        http.answer(READ, () -> {
+            first[0] = first[0] == 0 ? System.currentTimeMillis() : first[0];
+            boolean done = System.currentTimeMillis() - first[0] > 1000;
+            return new Http.Response(200, "{\"request\":" + (done
+                    ? request("FINALIZED", ",\"version\":\"2026.1217.1\"")
+                    : request("PENDING", step(++reads[0], "\"MEMORY\""))) + "}");
+        });
+        Boot boot = trainBoot(trainGit(), http, Map.of("QITS_RELEASE_TIMEOUT", "PT0.4S"));
+
+        new PipelinePhases(boot).release("system").action().run(new Recorder());
+
+        assertThat(reads[0]).isGreaterThan(2);
+    }
+
+    /**
+     * <b>What standing still is</b>: a step that runs has the limit qits-release gives it, one that
+     * waits has QITS_RELEASE_TIMEOUT, and a new reason for the same wait is no progress.
+     */
+    @Test
+    void aRunningStepIsLeftToQitsReleaseAndAWaitIsNot() throws Exception {
+        Duration hour = Duration.ofHours(1);
+        PipelinePhases.RequestProgress running = new PipelinePhases.RequestProgress(hour);
+        running.read(json(request("PENDING", step(1, "null"))), 1);
+        running.check("x", Duration.ofMinutes(124).toMillis());
+        assertThatThrownBy(() -> running.check("x", Duration.ofMinutes(126).toMillis()))
+                .isInstanceOf(TimeoutException.class).hasMessageContaining("lets a step run");
+        // The next step begins the time again.
+        running.read(json(request("PENDING", step(2, "null"))), Duration.ofMinutes(126).toMillis());
+        running.check("x", Duration.ofMinutes(250).toMillis());
+
+        PipelinePhases.RequestProgress waiting = new PipelinePhases.RequestProgress(hour);
+        waiting.read(json(request("PENDING", step(1, "\"MEMORY\""))), 1);
+        waiting.read(json(request("PENDING", step(1, "\"MEMORY\"")
+                + ",\"queue\":{\"reason\":\"other words\"}")), Duration.ofMinutes(59).toMillis());
+        waiting.check("x", Duration.ofMinutes(59).toMillis());
+        assertThatThrownBy(() -> waiting.check("x", Duration.ofMinutes(61).toMillis()))
+                .hasMessageContaining("QITS_RELEASE_TIMEOUT");
     }
 
     /**
