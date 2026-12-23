@@ -3450,7 +3450,8 @@ public class PipelinePhases {
             // private registry, so it waits for host-join (qits-2830).
             boolean pull = !boot.docker.imageExists(image);
             if (pull && !boot.artifacts.imagePublished(runner.image(), version)) {
-                throw new IllegalStateException(runner.localName() + " is neither on this host nor in the registry, and only a "
+                throw new IllegalStateException(runner.localName()
+                        + " is neither on this host nor in the registry, and only a "
                         + "build makes it: nothing is declared for a runner that cannot be "
                         + "started — rerun without QITS_SKIP_BUILD");
             }
