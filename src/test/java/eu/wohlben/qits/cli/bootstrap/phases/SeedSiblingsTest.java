@@ -107,6 +107,10 @@ class SeedSiblingsTest {
         }
         cases.add(check("step-image-release-tools", "oci", SeedPhases.RELEASE_TOOLS_DOCKERFILE,
                 () -> SeedPhases.releaseToolsDockerfile(boot.state.repoDir("oci"))));
+        cases.add(check("seed-image-release-pinned", PlatformModel.RELEASE,
+                "the older releases the train pins", this::pinnedReleases));
+        cases.add(check("images-publish", null, "the platform images the train's Dockerfiles pin",
+                this::trainImages));
         cases.add(check("seed-toolchain", SeedPhases.TOOLCHAIN_REPO,
                 SeedPhases.MUSL_BUILDER_DOCKERFILE, () -> SeedPhases.toolchainScript(
                         MuslToolchain.read(read(SeedPhases.TOOLCHAIN_REPO,
@@ -381,6 +385,56 @@ class SeedSiblingsTest {
         }
         if (!missing.isEmpty()) {
             throw new IllegalStateException(String.join("; ", missing));
+        }
+    }
+
+    /**
+     * <b>Every platform image version a repository of the train pins is one this boot puts into the
+     * new store</b> (qits-4828): its release builds from it there. Every other one is named with the
+     * files that pin it.
+     */
+    private void trainImages() throws IOException {
+        Map<PipelinePhases.StoreImage, List<String>> pins = seed.trainImagePins();
+        pins.forEach((image, files) -> System.out.println("        " + image.repository() + ":"
+                + image.tag() + " <- " + String.join(", ", files)));
+        if (pins.isEmpty()) {
+            throw new IllegalStateException("no Dockerfile pins a platform image, so none was read");
+        }
+        List<String> missing = seed.unprovidedImages();
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("no phase puts these into the new store: "
+                    + String.join("; ", missing));
+        }
+        // And the two publishing phases really push what the check above counts on.
+        List<PipelinePhases.StoreImage> pushed = new ArrayList<>(PipelinePhases.storeImages(
+                SeedPhases.systemRunner(boot), seed.workspaceStoreImages()));
+        PlatformModel.SEED_DEPLOYED.forEach(name -> pushed.add(PipelinePhases.seedStoreImage(name,
+                PlatformModel.newestRelease(boot.git.tagsNewestFirst(boot.state.repoDir(name),
+                        "main")))));
+        pins.forEach((image, files) -> {
+            if (!pushed.contains(image)
+                    && !SeedPhases.MIRROR_NODE_IMAGE.equals(image.repository())) {
+                missing.add(image.repository() + ":" + image.tag() + " (pinned by "
+                        + String.join(", ", files) + ")");
+            }
+        });
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("no phase pushes these into the new store: "
+                    + String.join("; ", missing));
+        }
+    }
+
+    /** qits-release's Dockerfile and Go modules at each release {@code seed-image-release-pinned} builds. */
+    private void pinnedReleases() throws IOException {
+        for (String version : seed.pinnedReleases()) {
+            Path tree = Files.createDirectories(temp.resolve("release@" + version));
+            for (String path : List.of("go.mod",
+                    PlatformModel.dockerfilePath(PlatformModel.RELEASE))) {
+                Files.createDirectories(tree.resolve(path).getParent());
+                Files.writeString(tree.resolve(path), fileAt(PlatformModel.RELEASE, version, path));
+            }
+            SeedPhases.seedImageDockerfile(PlatformModel.RELEASE, tree);
+            goSources(SeedPhases.goSeedModules(tree));
         }
     }
 

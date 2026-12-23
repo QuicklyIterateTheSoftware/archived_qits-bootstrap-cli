@@ -807,7 +807,10 @@ It fails for a repository the wrapper no longer declares, for an application tha
 `deployments.yml` declares (qits-4789), and for a seed stack block without what the service's own
 files ask for: databases, idp client, binds, volumes, tier (qits-4784, qits-4785). It fails for a
 platform Go module version that a `go.mod` or `go.sum` names and no release provides (qits-4819):
-the repair is in the repository that pins it. When a seed reads
+the repair is in the repository that pins it. It fails for a platform image version that a
+Dockerfile, compose file or `.config/qits` file of the train's repositories pins and this boot does
+not push (qits-4828): correct the pin, or teach the seed the image (`SeedPhases.PINNED_IMAGES`).
+When a seed reads
 a new file of a sibling, put the reading in a static method and add a case that calls it.
 
 The phases that shell docker are deliberately not unit-tested — a fake docker daemon would prove
