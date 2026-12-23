@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -17,11 +18,12 @@ class ZoneServersTest {
     void theAddressIsReadAndAMissingNameIsEmpty() throws Exception {
         try (DatagramSocket socket = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
             Thread server = Thread.ofVirtual().start(() -> serve(socket));
-            String address = "127.0.0.1:" + socket.getLocalPort();
+            var address = new InetSocketAddress(InetAddress.getLoopbackAddress(),
+                    socket.getLocalPort());
 
-            assertThat(ZoneServers.ask(address, "idp.qits.example.test", "A"))
+            assertThat(ZoneServers.addresses(address, "idp.qits.example.test"))
                     .containsExactly("10.231.8.206");
-            assertThat(ZoneServers.ask(address, "none.qits.example.test", "A")).isEmpty();
+            assertThat(ZoneServers.addresses(address, "none.qits.example.test")).isEmpty();
             socket.close();
             server.join();
         }

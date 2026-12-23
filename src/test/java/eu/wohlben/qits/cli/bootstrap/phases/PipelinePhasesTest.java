@@ -2422,8 +2422,13 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp().answer(BUMP_ROWS, 200, bumpRow(PipelinePhases.BUMPS_HELD));
         Boot boot = bumpsBoot(http, "FAILED");
 
-        assertThatThrownBy(() -> new PipelinePhases(boot).bumpsOn().action().run(new Recorder()))
-                .hasMessageContaining("Rerun to try again");
+        Recorder ctx = new Recorder();
+
+        new PipelinePhases(boot).bumpsOn().action().run(ctx);
+
+        // A warning and no stop: the summary after it holds the way to the first login.
+        assertThat(ctx.logs).anyMatch(line -> line.startsWith("!! ")
+                && line.contains("Rerun to try again"));
         assertThat(http.calls).doesNotContain("DELETE " + BUMP_ROW);
     }
 

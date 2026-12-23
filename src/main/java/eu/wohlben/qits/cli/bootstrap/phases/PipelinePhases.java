@@ -1990,6 +1990,9 @@ public class PipelinePhases {
      * is opened, and qits-maintenance is deployed again at the version it runs, which is what brings
      * the setting into effect. The row goes last. So a run that stops anywhere in here leaves it,
      * and the next one does the whole of it again. A person's own quiet hours are left alone.
+     * <p>
+     * <b>A failure here only warns</b>: the platform is up, and the summary after this phase holds
+     * the way to the first login.
      */
     public Phase bumpsOn() {
         return new Phase("bumps-on", "let qits-maintenance open bump requests again", ctx -> {
@@ -2000,27 +2003,33 @@ public class PipelinePhases {
                 ctx.skip(hours == null ? "nothing holds them back"
                         : "quiet hours of this installation: " + hours);
             }
-            JsonNode live = boot.pd.newestDeployment(boot.state.environmentId, application)
-                    .filter(row -> "ACTIVE".equals(Json.text(row, "status")))
-                    .orElseThrow(() -> new IllegalStateException(application + " is not live, so "
-                            + "its bumps stay held back. Rerun once it is"));
+            JsonNode live = boot.pd.activeDeployment(boot.state.environmentId, application)
+                    .orElse(null);
+            if (live == null) {
+                ctx.warn(application + " is not live, so its bump requests stay held back. Rerun "
+                        + "once it is");
+                return;
+            }
             String version = Json.text(live, "version");
             putBumpHours(application, env, BUMPS_OPEN);
             Http.Response answer = boot.pd.softwareReleased(
                     boot.storageId(PlatformModel.MAINTENANCE), boot.state.projectId,
                     PlatformModel.repo(PlatformModel.MAINTENANCE), application, version);
             if (!answer.ok()) {
-                throw new IllegalStateException("the deployer refused " + application + " "
-                        + version + " at its manual door: " + answer.describe());
+                ctx.warn("the deployer refused " + application + " " + version + " at its manual "
+                        + "door: " + answer.describe() + ". It still opens no bump request. Rerun "
+                        + "to try again");
+                return;
             }
             if (!awaitDeployment(ctx, application, version, Json.text(live, "id"))) {
-                throw new IllegalStateException(application + " " + version + " was not deployed "
-                        + "again, so it still opens no bump request. Rerun to try again");
+                ctx.warn(application + " " + version + " was not deployed again, so it still opens "
+                        + "no bump request. Rerun to try again");
+                return;
             }
             Http.Response gone = boot.pd.deleteSetting(application, env, BUMP_QUIET_HOURS);
             if (!gone.ok() && gone.status() != 404) {
-                throw new IllegalStateException("the deployer kept the setting " + application + " "
-                        + BUMP_QUIET_HOURS + ": HTTP " + gone.status());
+                ctx.warn("the deployer kept the setting " + application + " " + BUMP_QUIET_HOURS
+                        + ": HTTP " + gone.status() + ". It is open, so nothing is held back");
             }
             ctx.note("bump requests start by themselves from now on");
         });
@@ -2470,7 +2479,7 @@ public class PipelinePhases {
                     Map<String, List<String>> answers;
                     try {
                         answers = boot.zoneServers.addresses(domain, next.getKey() + "." + domain);
-                    } catch (javax.naming.NamingException e) {
+                    } catch (IOException e) {
                         return Waiter.Poll.pending("no answer: " + e);
                     }
                     if (answers.isEmpty() || answers.values().stream().anyMatch(
