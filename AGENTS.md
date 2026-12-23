@@ -345,9 +345,11 @@ forced. Add to that list rather than deviating quietly.
   BEFORE the door is posted** and emptied only when the release image's row is ACTIVE; it is the
   only thing that tells the train a healthy ACTIVE row at the right version is a placeholder. **The
   deployer is not seed-deployed**: its self-update stays last of the train.
-  Before the first seed deploy come `qits-project`, `git-repos`, `environment` and
-  `deployment-settings` — the spec is read name-addressed, the manual door deploys nothing without
-  a platform environment, and every deployment takes its environment from the settings store.
+  Before the first seed deploy come `qits-project`, `git-repos`, `environment`,
+  `deployment-settings` and `certificate-ready` — the spec is read name-addressed, the manual door
+  deploys nothing without a platform environment, every deployment takes its environment from the
+  settings store, and every `tls: wildcard` one takes the certificate qits-certificates holds
+  (qits-4836: nothing after that phase accepts the temporary one).
 - **The door the target dials is proved before it dials it, and a domain boot needs a real
   certificate.** `edge-ready` polls `https://{system,idp,registry,projects}.qits.<domain>` — the
   names the target's runner dials (qits-system's target install script, the token endpoint,
@@ -393,7 +395,7 @@ forced. Add to that list rather than deviating quietly.
   variant whose key has no row. No flip: qits-dns is seed-deployed before the edges. The SEED edge
   still writes the zone in the compose window, and is retired before qits-dns can write. **Its place is the
   whole ordering argument**: after `environment`, which proves the seed deployer answers writes,
-  and immediately before the first `seed-deploy-*`, because every deployment reads the rows — the
+  and before the first `seed-deploy-*` with only `certificate-ready` between, because every deployment reads the rows — the
   edge's ACME account rows above all, or its cutover orders no certificate for the domain it is
   given. The seed deployer itself reads none: it is started from the stack
   file, which therefore spells its own `QITS_PLATFORM_DEPLOYMENTS_*` env, and its successor reads
