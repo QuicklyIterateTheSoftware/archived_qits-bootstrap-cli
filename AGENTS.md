@@ -34,9 +34,9 @@ through the platform's mirror.
 ## Read this first
 
 **This CLI is the bootstrap. There is no second implementation to fall back to.** It has
-bootstrapped the real platform, from nothing and over a running one, and `qits-local-up.sh` in
-the wrapper repository (qits-qits) is now a shim that compiles this CLI and runs it. The 1298-line shell port
-it replaced is in that repository's git history (`git log -- qits-local-up.sh`).
+bootstrapped the real platform, from nothing and over a running one, and `bootstrap.sh`
+is the way in on a machine that has only Docker and git. The 1298-line shell port it replaced is in
+the wrapper repository's (qits-qits) git history (`git log -- qits-local-up.sh`).
 
 That changes what care means here:
 
@@ -687,8 +687,8 @@ forced. Add to that list rather than deviating quietly.
   last push instead would build last week's platform and say so in one line among thousands. A
   wrapper with NO submodule checked out is the cold start, and every repository of it comes from the
   org in silence, as it must.
-- **A cold start is a supported start, and the wrapper is not special.** `curl … | bash` on a bare
-  box has no checkout and no platform git host to clone one from, so the wrapper comes from the org
+- **A cold start is a supported start, and the wrapper is not special.** A bare box has
+  no wrapper checkout and no platform git host to clone one from, so the wrapper comes from the org
   like any other repository, into the working directory. Its submodules are deliberately NOT
   initialised: `sources` clones every platform repository from the org anyway, so
   `--recurse-submodules` there would clone the platform twice and put tens of minutes in front of
@@ -721,6 +721,8 @@ forced. Add to that list rather than deviating quietly.
 
     sdk env && ./mvnw package -Dnative -DskipTests   the binary people run on a host
     docker/Dockerfile.bootstrap                      the payload image: a JVM fast-jar
+    docker/cold-build.sh [-Dnative]                  either form without the platform's registry
+    ./bootstrap.sh                                   builds the jar in Docker and starts the launcher
     ./mvnw clean verify                              the tests; packages nothing
     ./mvnw quarkus:dev -Dquarkus.args="…"            the working loop
 
@@ -735,12 +737,15 @@ loop while working on the CLI is the tests and dev mode, neither of which packag
 - **The binary people run on a host** is the native one: the native profile turns the build goal
   back on, and `clean package -Dnative` leaves the binary alone in `target/`.
 - **The payload image is a JVM fast-jar**, not a native binary. `docker/Dockerfile.bootstrap`
-  builds it with the builder's own `mvn package -DskipTests -Dquarkus.build.skip=false
-  -Dquarkus.package.jar.enabled=true -Dquarkus.package.jar.type=fast-jar` and runs
+  builds it with `docker/cold-build.sh` and runs
   `java -jar /opt/qits/quarkus-run.jar` on `eclipse-temurin:25-jre-alpine` (plus `docker-cli`,
   buildx, compose and git). The payload is a one-shot recovery vehicle with no latency-sensitive
-  path, so it trades the native start-up for build headroom; resolving
-  `qits-bootstrap-graph` and `qits-containers-driver` from `qits-maven` is the same in both.
+  path, so it trades the native start-up for build headroom.
+- **The payload image and `bootstrap.sh` need nothing of the platform** (qits-4814).
+  `docker/cold-build.sh` builds the platform's jars from their public repositories at the pom's
+  versions, then runs Maven goals instead of `package`, because that phase resolves the test
+  dependencies too. A new `eu.wohlben.qits` dependency outside test scope needs a line in the script
+  (`ColdBuildTest` says so), and its repository must build from public addresses alone.
 
 `.sdkmanrc` names the GraalVM (25.0.2-graalce, the platform's pin), so `sdk env` sets JAVA_HOME and
 nobody exports it by hand. Without sdkman, name it on the command line instead:

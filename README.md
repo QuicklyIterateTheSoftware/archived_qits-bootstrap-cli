@@ -3,9 +3,9 @@
 Brings the qits platform up on your workstation's docker daemon, **through the platform's own
 pipeline**, and tells you what it is doing while it does it.
 
-It **is** `qits-local-up.sh` in the wrapper repository — that file is now a shim that compiles this
-CLI and runs it. The choreography is the shell port's, step for step; what is new is that a
-four-hour bootstrap is no longer four hours of silence.
+It replaced `qits-local-up.sh` of the wrapper repository; the way in is `bootstrap.sh` here (see
+[Running it](#running-it)). The choreography is the shell port's, step for step; what is new is that
+a four-hour bootstrap is no longer four hours of silence.
 
     ┌ qits-bootstrap · 41m12s elapsed · log qits-bootstrap-cli.log ─────────────────┐
     │   … 31 earlier phases done                                                    │
@@ -93,30 +93,46 @@ and the total grows by them when it runs.
 
 ## Running it
 
-From the wrapper repository, which compiles this CLI first and passes everything through:
+On any machine with Docker (its buildx plugin included, as Docker CE installs it) and git, and with
+nothing of the platform:
 
-    ./qits-local-up.sh                     # bootstrap
-    ./qits-local-up.sh unwrap --dry-run    # any mode or flag below
+    git clone https://github.com/QuicklyIterateTheSoftware/qits-bootstrap-cli.git
+    ./qits-bootstrap-cli/bootstrap.sh                     # bootstrap
+    ./qits-bootstrap-cli/bootstrap.sh unwrap --dry-run    # any mode or flag below
 
-That is the everyday door. It recompiles only when the sources are newer than the binary
-(`QITS_CLI_BUILD=always` or `never` overrides), and it pins the wrapper directory, the clones and
-the log, so the run is the same from any working directory.
+Run it from the directory that holds `.env`: the clones, the log and, on a bare machine, the wrapper
+land there. In a wrapper checkout the script is
+`components/qits-bootstrap/qits-bootstrap-cli/bootstrap.sh`.
 
-The binary directly, which is what the shim ends up running — a workstation needs no JDK for it:
+`bootstrap.sh` builds the CLI in a container (`docker/Dockerfile.bootstrap`), takes the program and a
+JDK out of that build into `target/launcher`, and starts the launcher with them on the host. The JDK
+is a glibc one, so this does not work on an Alpine host. An unchanged checkout builds from Docker's
+cache.
+
+**That build reaches public addresses only** (qits-4814). The pom needs jars that only the platform's
+registry serves, and that registry is private, or gone when the platform is. So
+`docker/cold-build.sh` first builds `qits-bootstrap-graph`, `qits-containers-driver` and
+`qits-id-core` from their repositories on GitHub, at the release tags the pom pins, and then the CLI,
+without its test dependencies. The release gate runs the same script with an empty Maven repository.
+
+The native binary, for a workstation that has the platform's registry — running it needs no JDK:
 
     sdk env                                  # .sdkmanrc names the GraalVM; sets JAVA_HOME
     ./mvnw package -Dnative -DskipTests
-    ./target/qits-cli-bootstrap-1.0.0-SNAPSHOT-runner bootstrap
+    ./target/qits-cli-bootstrap-*-runner bootstrap
 
 Without sdkman, name the GraalVM by hand instead of the first line:
 
     JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-graalce ./mvnw package -Dnative -DskipTests
 
+Without the platform's registry, `docker/cold-build.sh -Dnative` makes the same binary with the same
+GraalVM.
+
 Copy that one file wherever it is wanted. The build takes about half a minute and the binary is
 roughly 45 MB.
 
-There is **no jar**, here or anywhere else — the binary is the only form of this program, and the
-build makes no second one. While working on the CLI itself, the loop is the tests and dev mode:
+A plain `./mvnw package` makes **no jar**: only `docker/cold-build.sh` does, for the payload image and
+`bootstrap.sh`. While working on the CLI itself, the loop is the tests and dev mode:
 
     ./mvnw clean verify
     ./mvnw quarkus:dev -Dquarkus.args="unwrap --dry-run"
@@ -299,7 +315,7 @@ back to anything. Say it once more with the new name:
 
 Copy `.env.example` to `.env` in the directory you run from and edit. Quarkus reads `.env` as an
 environment source, so every knob is also an ordinary environment variable under the same name —
-the same names `qits-local-up.sh` read:
+the same names the shell port, `qits-local-up.sh`, read:
 
 | knob | default | what it is |
 | --- | --- | --- |
@@ -641,8 +657,8 @@ that, each measured on this host rather than assumed:
   service whose application the deployer has taken over is removed outright: swarm restarts a task
   whose container was removed, so leaving it standing is a second holder of the alias for good.
 
-**The image is addressed by its content** — a digest of `pom.xml`, `mvnw`, `.mvn/`, `src/main/` and
-the Dockerfile — so a rerun with an unchanged checkout finds it built and starts in a second, and a
+**The image is addressed by its content** — a digest of `pom.xml`, `docker/cold-build.sh`, `src/main/`
+and the Dockerfile — so a rerun with an unchanged checkout finds it built and starts in a second, and a
 changed source is a different image that cannot be run stale by mistake. It is a two-stage build: a
 maven stage packages the checkout as a JVM fast-jar, the runtime stage is `eclipse-temurin:25-jre-alpine`
 with the docker CLI trio and git. Nothing is copied out of `target/`, so the image builds on a machine that
@@ -653,7 +669,7 @@ from, and keeping it is what makes the next bootstrap start in seconds.
 **The payload image is the one build that runs on the host daemon's own builder**, with plain
 `docker build`. Everything else this program builds goes to `qits-buildkitd` (below) — but this
 image makes the container the phases run in, so it is built before any phase and therefore before
-any buildkitd exists. It resolves nothing of the platform, and buildx is not required for it.
+any buildkitd exists. It resolves nothing from the platform's servers.
 
 **The program in it is a JVM fast-jar, not a native binary** (`java -jar
 /opt/qits/quarkus-run.jar`). The payload is a one-shot recovery vehicle with no latency-sensitive
@@ -1204,7 +1220,7 @@ Five additions:
   A cold machine cannot have one — the git host that would serve it is what the bootstrap creates —
   so the `wrapper` phase clones qits-qits from the org into the working directory and the run
   carries on with it. Without its submodules, on purpose: `sources` clones each repository from the
-  org anyway. `curl … | bash` now ends with a platform and with a checkout to rerun from.
+  org anyway. A cold start ends with a platform and with a checkout to rerun from.
 
 ## Trial: a cold boot on a spare machine
 
@@ -1215,7 +1231,7 @@ whose data a bootstrap replaces.
 **Requirements.**
 
 - A fresh Linux server, 8 CPU / 16 GB or more (each native build takes about 4 GB), Docker CE with
-  swarm-capable `dockerd`, git, and ports 443 and 80 free and reachable from the internet. IPv4.
+  swarm-capable `dockerd` and its buildx plugin, git, and ports 443 and 80 free and reachable from the internet. IPv4.
 - A domain whose zone exists at Hetzner DNS and holds no wildcard, and a Hetzner Cloud token with
   write access to it. Nothing else may write that zone during the trial.
 - The org's repositories readable from the machine (public, or a token for git).
@@ -1230,7 +1246,10 @@ whose data a bootstrap replaces.
     QITS_EDGE_READY_TIMEOUT=1800         # optional; bounds docker-anchor, registry-ready,
                                          # registry-tunnel and names-ready
 
-Then `./qits-local-up.sh` from the wrapper, or the `curl … | bash` installer.
+Then, in the directory that holds that `.env`:
+
+    git clone https://github.com/QuicklyIterateTheSoftware/qits-bootstrap-cli.git
+    ./qits-bootstrap-cli/bootstrap.sh bootstrap
 
 **Pass criteria, per phase.** Each phase must pass (or skip with its stated reason); the checks
 after the arrow are what to look at if it does not.
@@ -1254,7 +1273,7 @@ after the arrow are what to look at if it does not.
 | `seed-deploy-artifacts-goservice` | the seed registry twin is gone and the deployed registry (qits-artifacts-goservice) runs | `docker service ls` |
 | `registry-tunnel` | `registry.qits.<domain>/v2/` answers 401 through the tunnel's resolver | the phase log; a 000 means qits-artifacts is not `ingress: direct` yet |
 | `names-ready` | system, idp, projects and the registry answer through qits-dns's VIP | the phase log names each host's last answer |
-| `target-*`, `plan-train`, `deploy-*` | the target connects, every train deploy turns green, and no `deploy-edge` phase exists | `qits ci runs` |
+| `target-*`, `plan-train`, `deploy-*` | the target connects, every train deploy turns green, and no `deploy-edge` phase exists | `qits release-request list --project=qits`, `qits deployments list --environment=<env>` |
 | closing report | `tls: ISSUED … real Let's Encrypt certificate` once the order lands | `openssl s_client -connect registry.qits.<domain>:443` shows a Let's Encrypt issuer |
 
 **After the run.** `docker service ls` lists no `qits-edge`, `qits-edge-private` or
@@ -1264,8 +1283,8 @@ deployer has redeployed every `tls: wildcard` service on the new serial; a brows
 
 ## Status
 
-**The only bring-up path there is.** The shell port is retired; `qits-local-up.sh` is the shim in
-front of this CLI.
+**The only bring-up path there is.** The shell port is retired and its file is gone from the wrapper;
+`bootstrap.sh` is the way in. No bare machine has run it yet.
 
 **The 2026-08-08 rerun fixes are NOT yet proven by a real bootstrap.** The first prod bootstrap ran
 that day and found three places where the CLI warned and moved on and a person finished the job by

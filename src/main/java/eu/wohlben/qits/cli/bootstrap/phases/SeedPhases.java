@@ -426,7 +426,7 @@ public class SeedPhases {
     /**
      * <b>The wrapper repository itself, when this machine has none.</b>
      * <p>
-     * {@code curl … | bash} on a bare box is the case this exists for: there is no checkout to run
+     * A bare machine is the case this exists for: there is no wrapper checkout to run
      * from, and no platform git host to clone one from either, because this run is what creates
      * that host. So the wrapper comes from the org anonymously — the same place {@link #sources}
      * gets a component whose checkout is missing — into the working directory, which leaves the

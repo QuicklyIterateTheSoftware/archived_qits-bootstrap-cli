@@ -84,7 +84,7 @@ class HostLauncherTest {
 
     @Test
     void aCloneOfThisCliAloneAnswersItOnAColdMachine() throws IOException {
-        // curl … | bash: this repository is cloned, built and run, and the wrapper does not exist
+        // bootstrap.sh: this repository is cloned, built and run, and the wrapper does not exist
         // yet. The wrapper path handed in is where the run WILL clone it.
         Path cli = cliCheckout("qits-cli-bootstrap");
 

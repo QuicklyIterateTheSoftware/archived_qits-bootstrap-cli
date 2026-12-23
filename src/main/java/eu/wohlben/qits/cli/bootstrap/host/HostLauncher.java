@@ -71,7 +71,7 @@ public final class HostLauncher {
 
     /**
      * This CLI's own repository name, which is what a clone of it is called — both spellings,
-     * newest first, for the same reason the paths carry both. A cold {@code curl … | bash} clones
+     * newest first, for the same reason the paths carry both. A cold machine clones
      * the repository beside the working directory, so what the directory is called is whatever
      * GitHub served the clone under.
      */
@@ -259,11 +259,11 @@ public final class HostLauncher {
      *   <li>the wrapper's own submodule of this CLI, at any of {@link #CLI_PATHS} — the
      *       ordinary run, from inside the checkout;
      *   <li>at or above the working directory — a clone of this CLI alone, which is all a COLD
-     *       machine has: {@code curl … | bash} clones this repository, builds it and runs it, and
+     *       machine has: a person clones this repository and runs its {@code bootstrap.sh}, and
      *       there is no wrapper until the run itself clones one;
      *   <li>{@code <working directory>/<one of }{@link #CLI_CHECKOUTS}{@code >} — the same cold
-     *       clone, from a script that stepped back out of it so the wrapper lands beside it rather
-     *       than inside it.
+     *       clone, started from the directory above it so the wrapper lands beside it rather than
+     *       inside it.
      * </ol>
      * The marker is the Dockerfile, not the directory name: a checkout is what has one, whatever
      * anyone called the directory.
@@ -389,8 +389,8 @@ public final class HostLauncher {
         // ON THE HOST DAEMON'S OWN BUILDER, deliberately. Every other build of this program goes
         // through the platform's buildkitd — but this one makes the container the phases run in, so
         // it happens before any phase and therefore before any buildkitd exists. Plain
-        // `docker build` is enough: the payload resolves nothing of the platform, and buildx is not
-        // required either.
+        // `docker build` is enough: the image's build resolves nothing from the platform's servers
+        // (docker/cold-build.sh).
         ProcessResult built = docker.buildOnHostDaemon(image,
                 context.resolve(PayloadImage.DOCKERFILE), context, out::println);
         if (!built.ok()) {

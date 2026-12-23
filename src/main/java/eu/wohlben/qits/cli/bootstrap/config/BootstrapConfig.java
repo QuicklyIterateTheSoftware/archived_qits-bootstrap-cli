@@ -8,7 +8,7 @@ import java.time.Duration;
 import java.util.Optional;
 
 /**
- * The bootstrap's knobs, one for one with the ones {@code qits-local-up.sh} reads from the
+ * The bootstrap's knobs, one for one with the ones {@code qits-local-up.sh} read from the
  * environment.
  * <p>
  * Quarkus reads a {@code .env} file in the working directory as an environment source, so every

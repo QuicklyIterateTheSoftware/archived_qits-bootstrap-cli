@@ -120,7 +120,7 @@ public final class WrapperDir {
      * The same answer, plus the one a COLD START needs: {@code <working directory>/qits-qits}, a
      * path that does not exist yet.
      * <p>
-     * {@code curl … | bash} on a bare machine has no checkout to run from, and there is no platform
+     * A bare machine has no wrapper checkout to run from, and there is no platform
      * git host to clone one from either — the bootstrap is what creates that host. So "nothing
      * found" is an answer rather than a failure here: the boot's {@code wrapper} phase clones the
      * repository from the org into this path, and the operator is left holding a real checkout they
