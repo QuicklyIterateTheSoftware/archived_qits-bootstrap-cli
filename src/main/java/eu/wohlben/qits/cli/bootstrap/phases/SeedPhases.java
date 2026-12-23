@@ -3825,7 +3825,7 @@ public class SeedPhases {
                                 String authorization) {
         ctx.status("uploading " + what + " to " + base);
         String cid = create(ctx, Docker.argv(temporary("maven:3.9-eclipse-temurin-25")
-                .network(Boot.NETWORK).user("root").entrypoint("sh")
+                .network(Boot.PRIVATE_NETWORK).user("root").entrypoint("sh")
                 .args("-c", stagedStoreSeedScript(base, authorization)).build()), authorization);
         Boot.must(boot.docker.copyIn(staged.toString(), cid, STAGED_STORE_SEED_DIR,
                         Duration.ofMinutes(10), ctx::log),
@@ -4069,14 +4069,17 @@ public class SeedPhases {
     /** What the upload script says when the volume has nothing to give. */
     static final String STORE_SEED_EMPTY = "nothing under " + STORE_SEED_SUBTREE;
 
-    /** The container: on qits-net, the volume read-only, the script. */
+    /**
+     * The container: the volume read-only, the script, and qits-private — the seed store is on it
+     * and on qits-net, the deployed one of a rerun on it alone (qits-4839).
+     */
     static List<String> storeSeedCommand(String base, String authorization) {
         return Docker.argv(storeSeedSpec(base, authorization).build());
     }
 
     private static HostRunSpec.Builder storeSeedSpec(String base, String authorization) {
         return temporary("maven:3.9-eclipse-temurin-25")
-                .network(Boot.NETWORK).user("root").entrypoint("sh")
+                .network(Boot.PRIVATE_NETWORK).user("root").entrypoint("sh")
                 .volume(SEED_REPO_VOLUME + ":/repo:ro")
                 .args("-c", storeSeedScript(base, authorization));
     }
@@ -5142,6 +5145,9 @@ public class SeedPhases {
                     if (!boot.config.bootstrapIngress()) {
                         ctx.skip("QITS_BOOTSTRAP_INGRESS=0");
                     }
+                    // Its two phases stood aside too: there is no ingress to move, and moving one
+                    // would start it.
+                    standAsideForADeployedEdge(ctx);
                     if (!boot.ingress.holdsTls()) {
                         ctx.skip("the bootstrap ingress holds no 443 ("
                                 + boot.ingress.mode() + ")");

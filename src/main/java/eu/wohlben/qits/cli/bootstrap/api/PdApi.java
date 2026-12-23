@@ -196,13 +196,25 @@ public class PdApi {
 
     /** The newest deployment row of an application in an environment. */
     public Optional<JsonNode> newestDeployment(String environmentId, String applicationName) {
+        return deployment(environmentId, applicationName, null);
+    }
+
+    /** The row that is live, which an attempt that failed after it leaves ACTIVE. */
+    public Optional<JsonNode> activeDeployment(String environmentId, String applicationName) {
+        return deployment(environmentId, applicationName, "ACTIVE");
+    }
+
+    /** The newest row in {@code status}, or in any when that is null. The listing is newest first. */
+    private Optional<JsonNode> deployment(String environmentId, String applicationName,
+                                          String status) {
         Http.Response response = http.get(base() + "/api/deployments?environmentId=" + environmentId,
                 headers());
         if (!response.ok()) {
             return Optional.empty();
         }
         for (JsonNode deployment : Json.parse(response.body()).path("deployments")) {
-            if (applicationName.equals(Json.text(deployment, "applicationName"))) {
+            if (applicationName.equals(Json.text(deployment, "applicationName"))
+                    && (status == null || status.equals(Json.text(deployment, "status")))) {
                 return Optional.of(deployment);
             }
         }

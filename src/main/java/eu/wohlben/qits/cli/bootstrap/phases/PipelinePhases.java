@@ -114,11 +114,21 @@ public class PipelinePhases {
      * <p>
      * postgres is already answering: {@code seed-postgres} started it by hand, in both arms of the
      * plan, and the idp refuses to boot without its database.
+     * <p>
+     * <b>A rerun over a deployed idp starts nothing</b> (qits-4839): the seed one would hold the
+     * same alias and write the same database beside it.
      */
     public Phase seedIdp() {
         return new Phase("seed-idp", "bring the idp up alone", ctx -> {
             boot.docker.ensureNetwork(Boot.NETWORK, ctx::log);
             String alias = PlatformModel.wireAlias("idp", boot.config.envName());
+            if (seedPlan(boot.docker.runningNames(), boot.docker.serviceNames(),
+                    boot.config.envName()).managed().contains(alias)) {
+                ctx.log("  " + alias + " is deployer-managed — no seed idp beside it");
+                boot.awaitHealth(ctx, "the idp", boot.idp::health);
+                ctx.note(alias + " is the deployer's");
+                return;
+            }
             Path file = boot.state.wrapperDir.resolve("docker-stack.qits.idp.yml");
             Files.deleteIfExists(file);
             Files.writeString(file, ComposeTemplate.only(
@@ -175,16 +185,28 @@ public class PipelinePhases {
                 Boot.must(boot.docker.serviceRm(plan.stale(), ctx::log),
                         "removing the superseded seed services failed");
             }
-            if (plan.deploy().isEmpty()) {
+            // THE DEPLOYER UPDATES ITSELF IN PLACE, so its release runs under the seed's own service
+            // name and no bare alias tells it apart (qits-4839). The label it writes on every
+            // service it deploys does; the stack file would roll the seed image back over it.
+            List<String> released = boot.docker.serviceNames("label=" + DEPLOYMENT_LABEL);
+            List<String> deploy = new ArrayList<>(plan.deploy());
+            if (deploy.removeIf(alias ->
+                    released.contains(Docker.stackService(Docker.STACK, alias)))) {
+                ctx.log("  a release runs under its seed service's name — the stack leaves it alone");
+            }
+            if (deploy.isEmpty()) {
                 ctx.log("  the whole seed is deployer-managed — nothing to deploy");
                 ctx.note("nothing to start");
                 return;
             }
-            Boot.must(boot.docker.stackDeploy(stackFile(ctx, plan.deploy()), Docker.STACK,
+            Boot.must(boot.docker.stackDeploy(stackFile(ctx, deploy), Docker.STACK,
                     Duration.ofMinutes(30), ctx::log), "docker stack deploy failed");
-            ctx.note(String.join(" ", plan.deploy()));
+            ctx.note(String.join(" ", deploy));
         });
     }
+
+    /** On every service the deployer created or updated, and on no service of the seed stack. */
+    static final String DEPLOYMENT_LABEL = "qits.platform.deployments.deployment";
 
     /**
      * What this run deploys, what it leaves alone, and what it takes away — decided from the
@@ -2326,7 +2348,8 @@ public class PipelinePhases {
             }
             // A rerun after the train: the release request deployed a newer version, and the seed
             // must not replace it with an older one.
-            String live = before.filter(r -> "ACTIVE".equals(Json.text(r, "status")))
+            // Its ACTIVE row, not its newest one, which may be a later attempt that failed.
+            String live = boot.pd.activeDeployment(boot.state.environmentId, application)
                     .map(r -> Json.text(r, "version")).orElse("");
             if (newerRelease(live, version)) {
                 ctx.note("already live at " + live + ", newer than the seed's " + version);
@@ -2587,18 +2610,19 @@ public class PipelinePhases {
      * under a real tier and the container arm was reading the same fact the long way round.
      */
     private boolean alreadyLive(PhaseContext ctx, String name, String application, String version) {
-        Optional<JsonNode> row = boot.pd.newestDeployment(boot.state.environmentId, application);
-        if (row.isPresent() && "ACTIVE".equals(Json.text(row.get(), "status"))
-                && version.equals(Json.text(row.get(), "version"))) {
+        Optional<JsonNode> row = boot.pd.activeDeployment(boot.state.environmentId, application);
+        if (row.isPresent() && version.equals(Json.text(row.get(), "version"))) {
             // The row alone is not proof: an unwrap keeps the deployer's volume, so rows survive
             // containers. Trusting a row whose container is gone skipped the dev plane on a warm
             // boot. The container named on the row must actually be running and not unhealthy.
+            // The swarm driver names the SERVICE there, whose tasks are <service>.<slot>.<id>.
             String containerName = Json.text(row.get(), "containerName");
             boolean running = !containerName.isBlank()
                     && boot.docker.ps("{{.Names}}|{{.Status}}").stream()
                             .map(line -> line.split("\\|"))
                             .anyMatch(parts -> parts.length >= 2
-                                    && parts[0].equals(containerName)
+                                    && (parts[0].equals(containerName)
+                                            || parts[0].startsWith(containerName + "."))
                                     && !parts[1].contains("unhealthy"));
             if (running) {
                 ctx.log("  " + application + " already ACTIVE at " + version);
@@ -3214,6 +3238,9 @@ public class PipelinePhases {
      * adopts both. A record that exists is never changed: a refused write (409 for a name that
      * exists unlabelled) or a record with another value is left as it is, and the wait names it.
      * <p>
+     * <b>Once the deployed registry runs, neither record is this run's</b> (qits-4839): qits-dns
+     * wrote the registry's private address over the CNAME, and this would wait for it for ever.
+     * <p>
      * No phase before this one dials a name in the zone: everything up to here dials wire aliases
      * on qits-net and qits-private, and a {@code docker tag} under the registry host is a local
      * name, not a dial.
@@ -3225,6 +3252,9 @@ public class PipelinePhases {
             String registry = EdgeAddresses.host(Boot.REGISTRY_LABEL, domain);
             if (boot.registryCertificateProven()) {
                 ctx.skip(registry + " is already proven");
+            }
+            if (registryDeployed()) {
+                ctx.skip("the deployed registry runs, and qits-dns writes " + registry);
             }
             String address = PublicIp.of(boot.config);
             String token = boot.config.dnsHetznerToken().map(String::strip).orElse("");
@@ -3288,6 +3318,10 @@ public class PipelinePhases {
      * A pass latches the {@code registry} label in {@link Boot#addresses}. The store is still READ
      * at its alias, over qits-private. Every host pull after the registry's own seed deploy goes
      * through the {@code qits0} tunnel {@code host-join} joins ({@code registry-tunnel} proves it).
+     * <p>
+     * <b>So does every push of a rerun past that seed deploy</b> (qits-4839): this host's 443 no
+     * longer holds the registry, so the phase proves it through the tunnel. That needs the host
+     * joined, which {@code host-join} does only later, so a tunnel that is down is joined here.
      */
     public Phase registryReady() {
         return new Phase("registry-ready",
@@ -3301,13 +3335,33 @@ public class PipelinePhases {
             if (boot.registryCertificateProven()) {
                 ctx.skip(EdgeAddresses.host(Boot.REGISTRY_LABEL, domain) + " is already proven");
             }
-            awaitServed(ctx, EdgeAddresses.host(Boot.REGISTRY_LABEL, domain),
-                    registryProbes(domain));
+            if (registryDeployed()) {
+                BootstrapState recorded = new BootstrapState(
+                        boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME));
+                recorded.read();
+                // No target of this installation's: nothing to join as, and the proof decides.
+                if (recorded.localhostTargetId().isPresent()) {
+                    ensureJoined(ctx, recorded.localhostTargetId().get());
+                }
+                awaitRegistryThroughTunnel(ctx, publicRegistryHost(domain));
+            } else {
+                awaitServed(ctx, EdgeAddresses.host(Boot.REGISTRY_LABEL, domain),
+                        registryProbes(domain));
+            }
             boot.addresses.ready(List.of(Boot.REGISTRY_LABEL));
             ctx.log("  every push of this run goes to " + boot.registryHost()
                     + "; the store is still read at its alias over " + Boot.PRIVATE_NETWORK);
             ctx.note(boot.registryHost() + " served");
         });
+    }
+
+    /**
+     * Whether the deployer runs the registry: then the seed registry and its 443 are gone, and the
+     * name leads into the private network. Asked of docker, because a rerun remembers nothing.
+     */
+    private boolean registryDeployed() {
+        return SeedPhases.deployerManagedEdge(boot.docker.runningNames(),
+                boot.docker.serviceNames(), boot.config.envName());
     }
 
     // --- the platform host's target: the decision and the rerun arms ------------------------------
@@ -4025,18 +4079,23 @@ public class PipelinePhases {
                 ctx.skip("target-localhost declared no target of this installation's, so there is "
                         + "no node for this host to join as");
             }
-            HostJoin.requireTargetId(id);
-            if (boot.docker.run(Cmd.of(HostJoin.joinedCheck(id)), null).ok()) {
-                ctx.log("  " + HostJoin.UNIT + " is active and joined as target " + id
-                        + " — no join, only the wait");
-            } else {
-                joinHost(ctx, id);
-            }
-            awaitTunnel(ctx);
+            ensureJoined(ctx, id);
             // The registry is proved through the tunnel by registry-tunnel, after its seed deploy:
             // until then the seed registry still answers on this host's 443 (qits-3273).
             ctx.note("qits0 up");
         });
+    }
+
+    /** The join, unless this host holds this target's tunnel already, and the wait for it. */
+    private void ensureJoined(PhaseContext ctx, String id) throws Exception {
+        HostJoin.requireTargetId(id);
+        if (boot.docker.run(Cmd.of(HostJoin.joinedCheck(id)), null).ok()) {
+            ctx.log("  " + HostJoin.UNIT + " is active and joined as target " + id
+                    + " — no join, only the wait");
+        } else {
+            joinHost(ctx, id);
+        }
+        awaitTunnel(ctx);
     }
 
     /**
@@ -4054,24 +4113,30 @@ public class PipelinePhases {
                 ctx.skip("this host joined no private network, so there is no tunnel to prove");
             }
             String registryHost = publicRegistryHost(boot.config.requiredDomain());
-            try {
-                Waiter.await(ctx, "https://" + registryHost + "/v2/ through " + HostJoin.TUNNEL_RESOLVER,
-                        boot.config.edgeReadyTimeout(), boot.config.pollInterval(), () -> {
-                    String status = registryThroughTunnel(registryHost);
-                    return "401".equals(status) ? Waiter.Poll.done(status, status)
-                            : Waiter.Poll.pending(status.isBlank() ? "no answer" : status);
-                });
-            } catch (TimeoutException gaveUp) {
-                throw new IllegalStateException(gaveUp.getMessage() + "\nThe tunnel is up and "
-                        + "the registry is not reached through it, so every pull of a private image "
-                        + "would fail. qits-dns answers " + registryHost + " with "
-                        + PlatformModel.application(PlatformModel.ARTIFACTS) + "'s address only "
-                        + "while it is `ingress: direct`.");
-            }
-            ctx.log("  https://" + registryHost + "/v2/, resolved by " + HostJoin.TUNNEL_RESOLVER
-                    + ", answers 401");
+            awaitRegistryThroughTunnel(ctx, registryHost);
             ctx.note(registryHost + " answers through qits0");
         });
+    }
+
+    /** The registry's 401 through the tunnel, bounded by {@code QITS_EDGE_READY_TIMEOUT}. */
+    private void awaitRegistryThroughTunnel(PhaseContext ctx, String registryHost)
+            throws Exception {
+        try {
+            Waiter.await(ctx, "https://" + registryHost + "/v2/ through " + HostJoin.TUNNEL_RESOLVER,
+                    boot.config.edgeReadyTimeout(), boot.config.pollInterval(), () -> {
+                String status = registryThroughTunnel(registryHost);
+                return "401".equals(status) ? Waiter.Poll.done(status, status)
+                        : Waiter.Poll.pending(status.isBlank() ? "no answer" : status);
+            });
+        } catch (TimeoutException gaveUp) {
+            throw new IllegalStateException(gaveUp.getMessage() + "\nThis host does not reach "
+                    + "the registry through its qits0 tunnel, so every pull of a private image "
+                    + "would fail. qits-dns answers " + registryHost + " with "
+                    + PlatformModel.application(PlatformModel.ARTIFACTS) + "'s address only "
+                    + "while it is `ingress: direct`.");
+        }
+        ctx.log("  https://" + registryHost + "/v2/, resolved by " + HostJoin.TUNNEL_RESOLVER
+                + ", answers 401");
     }
 
     /** One probe: the status, or curl's {@code 000} for no answer. */

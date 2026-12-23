@@ -1391,12 +1391,12 @@ class SeedPhasesTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    /** The container: on qits-net to reach the store, the volume read-only. */
+    /** The container: on qits-private, where the seed and the deployed store both answer. */
     @Test
-    void theStoreSeedContainerReadsTheVolumeOnQitsNet() {
+    void theStoreSeedContainerReadsTheVolumeOnQitsPrivate() {
         List<String> create = SeedPhases.storeSeedCommand(STORE, "Bearer t");
 
-        assertThat(create).containsSubsequence("docker", "create", "--network", "qits-net")
+        assertThat(create).containsSubsequence("docker", "create", "--network", "qits-private")
                 .containsSubsequence("-v", "qits-maven-seed:/repo:ro")
                 .doesNotContain("qits-maven-cache:/cache");
         assertThat(create.getLast()).isEqualTo(SeedPhases.storeSeedScript(STORE, "Bearer t"));
