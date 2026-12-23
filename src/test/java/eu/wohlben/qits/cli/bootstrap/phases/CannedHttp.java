@@ -61,6 +61,11 @@ final class CannedHttp extends Http {
         return answer("PUT " + url, json, sent);
     }
 
+    @Override
+    public Http.Response patchJson(String url, String json, Map<String, String> sent) {
+        return answer("PATCH " + url, json, sent);
+    }
+
     /** A token request: the form is not kept, the client that asked is — as {@code user}. */
     @Override
     public Http.Response postForm(String url, String user, String password,

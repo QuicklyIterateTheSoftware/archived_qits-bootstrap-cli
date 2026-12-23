@@ -541,7 +541,9 @@ forced. Add to that list rather than deviating quietly.
 - **This host's TARGET holds the socket as a CONTAINER, and never as a deployment.** Every CI run
   is a lease on a qits-system target since qits-1547 (and every workspace one since qits-1535), so
   `target-localhost` declares target `localhost` at `POST /system/api/targets` (reservations:
-  workspace 1, desk 1; total slots from `TargetSlots`) and `target-runner` starts the
+  workspace 1, desk 1; total slots from `TargetSlots`), offers release memory on it with a `PATCH`
+  (qits-4827: the create takes none; a target that registered or offers some is never changed), and
+  `target-runner` starts the
   runner image qits-system pins — the Java `qits/qits-system-runner` or the Go `qits/qits-system-runner-go`, decided by the image name in the
   pin and nowhere else (`SeedPhases.systemRunner`, qits-4812) — the way
   qits-2775 starts its successor: `docker create` with the resolver edge's VIP and upstreams as
@@ -549,7 +551,8 @@ forced. Add to that list rather than deviating quietly.
   the phase) — the install line's container contract, plus the three shared volumes of this
   host (`QITS_SYSTEM_RUNNER_CREDENTIAL_VOLUME=qits_shared_dot_claude`, `_M2_VOLUME`,
   `_PNPM_VOLUME`) — and the runner rolls itself over from then on. It runs before the first release
-  request, so qits-system is a seed service. It stays as the platform's own target; nothing
+  request, so qits-system is a seed service. `target-mirrors` then waits until the runner has routed
+  the node to its mirror, whose image `seed-image-mirror-node` built. It stays as the platform's own target; nothing
   decommissions it. Do not give it a settings row, a deployments.yml or a stack service: a
   deployer replacing the container would race the runner's own rollover. It replaced the CI runner
   (`runner-localhost`, `qits/qits-ci-runner`) and the workspaces runner.

@@ -38,6 +38,22 @@ public final class TargetSlots {
     /** What one agent slot — a workspace, a desk or an agent — is given. */
     private static final long PER_AGENT = 4 * GIB;
 
+    private static final long MIB = 1024L * 1024L;
+
+    /**
+     * Kept free of release work, in MiB: the platform's own containers, which held about 5 GiB on
+     * its 16 GB host on 2026-12-23.
+     */
+    private static final long PLATFORM_MIB = 5 * 1024;
+
+    /**
+     * The least release memory the train gets through on, in MB: its largest command, the daemon
+     * archetype's {@code publish daemon} at 10000 (qits-release's {@code internal/archetypes}), and
+     * the memory an idle release container keeps beside it. A command that is larger than the
+     * target's whole release memory waits for ever.
+     */
+    public static final int MIN_RELEASE_MEMORY_MB = 10240;
+
     private TargetSlots() {
     }
 
@@ -64,6 +80,31 @@ public final class TargetSlots {
      */
     public static int targetSlotsFor(long totalBytes, int reservations) {
         return Math.max(Math.max(1, reservations), agentSlotsFor(totalBytes));
+    }
+
+    /**
+     * The memory this host's target offers to releases, in MB: half of the host's, for the platform,
+     * the desks and the workspaces share the rest, and never less than the train needs. That is
+     * {@value #MIN_RELEASE_MEMORY_MB} up to 20 GiB, and what an unreadable host offers too.
+     * {@link #releaseRefusal} has refused every host that is known to be too small.
+     *
+     * @param totalBytes the host's total physical memory, or 0 when it could not be read
+     */
+    public static int releaseMemoryFor(long totalBytes) {
+        return (int) Math.max(MIN_RELEASE_MEMORY_MB, totalBytes / MIB / 2);
+    }
+
+    /** Why this host cannot hold the platform and the train's largest release step, or null. */
+    public static String releaseRefusal(long totalBytes) {
+        long needed = (PLATFORM_MIB + MIN_RELEASE_MEMORY_MB) * MIB;
+        if (totalBytes <= 0 || totalBytes >= needed) {
+            return null;
+        }
+        return "this machine is too small for a bootstrap: " + describe(totalBytes) + ", and it "
+                + "needs " + needed / GIB + " GiB. Its first releases run on this machine, and "
+                + "one step of them asks for up to " + MIN_RELEASE_MEMORY_MB + " MB beside the "
+                + "platform's own " + PLATFORM_MIB + " MB, so that release would wait for ever. "
+                + "Use a machine with 16 GB or more";
     }
 
     /**

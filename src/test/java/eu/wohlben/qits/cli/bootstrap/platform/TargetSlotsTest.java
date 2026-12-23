@@ -44,6 +44,31 @@ class TargetSlotsTest {
         assertThat(TargetSlots.agentSlotsFor(0)).isOne();
     }
 
+    /**
+     * What the target offers to releases (qits-4827): enough for the train's largest command on the
+     * smallest machine, half of a larger one, and what is left holds the platform either way.
+     */
+    @Test
+    void theReleaseMemoryHoldsTheTrainsLargestStepAndLeavesThePlatformItsOwn() {
+        assertThat(TargetSlots.releaseMemoryFor(gib(15.2))).isEqualTo(10240);
+        assertThat(TargetSlots.releaseMemoryFor(gib(32))).isEqualTo(16384);
+        assertThat(TargetSlots.releaseMemoryFor(0)).isEqualTo(10240);
+        for (double size : new double[] {15, 16, 20, 24, 64}) {
+            assertThat(gib(size) - TargetSlots.releaseMemoryFor(gib(size)) * 1024L * 1024L)
+                    .as(size + " GiB").isGreaterThanOrEqualTo(gib(5));
+        }
+    }
+
+    /** A machine the train cannot get through on is named, with what it has and what it needs. */
+    @Test
+    void aMachineTooSmallForTheTrainIsRefused() {
+        assertThat(TargetSlots.releaseRefusal(gib(15.2))).isNull();
+        assertThat(TargetSlots.releaseRefusal(0)).isNull();
+        assertThat(TargetSlots.releaseRefusal(gib(7.6)))
+                .contains("host 7.6 GiB, and it needs 15 GiB")
+                .contains("one step of them asks for up to 10240 MB");
+    }
+
     /** This machine has memory, and whatever it is the answer is a sane slot count. */
     @Test
     void readsThisHostsMemory() {

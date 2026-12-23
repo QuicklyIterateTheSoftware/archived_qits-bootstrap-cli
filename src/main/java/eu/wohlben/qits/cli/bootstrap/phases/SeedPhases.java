@@ -27,6 +27,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.PgAdmin;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.platform.SeedDockerfile;
+import eu.wohlben.qits.cli.bootstrap.platform.TargetSlots;
 import eu.wohlben.qits.cli.bootstrap.proc.Cmd;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.containers.driver.spec.HostRunSpec;
@@ -709,6 +710,11 @@ public class SeedPhases {
             }
             if (!state.exists()) {
                 ctx.log("  no " + BootstrapState.FILE_NAME + " — this is a first boot");
+                // Said now rather than hours later, where target-localhost would find it (qits-4827).
+                String tooSmall = TargetSlots.releaseRefusal(boot.hostMemory.getAsLong());
+                if (tooSmall != null) {
+                    throw new IllegalStateException(tooSmall);
+                }
                 ctx.note("first boot");
                 return;
             }
@@ -1781,7 +1787,7 @@ public class SeedPhases {
      * <p>
      * <b>With a Go runner too</b> (qits-4812), which needs neither: {@code store-seed} is the only
      * thing that puts the two in the store, and the releases of qits-mirror-node-daemon and of the
-     * Java runner read them there.
+     * Java runner read them there. {@link #mirrorNodeImages} reads them in the volume.
      */
     public Phase toolchainSeed() {
         return new Phase("seed-toolchain",
@@ -1998,6 +2004,11 @@ public class SeedPhases {
         WorkspaceImages workspace = workspaceImages();
         for (String version : workspace.cli()) {
             poms.add(boot.git.fileAt(boot.state.repoDir("platform-access-monorepo"), version,
+                    PinnedVersions.ROOT_POM));
+        }
+        // And the node mirror's, built from its tag as well (qits-4827).
+        for (String version : mirrorNodeVersions()) {
+            poms.add(boot.git.fileAt(boot.state.repoDir(MIRROR_NODE_DAEMON), version,
                     PinnedVersions.ROOT_POM));
         }
         return poms;
@@ -2790,6 +2801,7 @@ public class SeedPhases {
                 + " for the Java runner, else the golden masters it pins");
         built.put(PlatformModel.WORKSPACE_DAEMON, "qits/workspace");
         built.put("oci-workspace", "qits/workspace-base");
+        built.put(MIRROR_NODE_DAEMON, MIRROR_NODE_IMAGE);
         built.put("platform-access-monorepo", "the qits binary, qits/qits-platform-access-mcp-service, pacts");
         // Contract sources only: their pacts at the pinned releases.
         for (String readOnly : PlatformModel.READ_ONLY_REPOS) {
@@ -3088,7 +3100,8 @@ public class SeedPhases {
     /**
      * <b>Every image the workspace-side phases build, as the store is asked for it</b> — the
      * CLI's images, the browser bases, the workspace bases and the workspace images, each at its
-     * version, and the older qits-release images of {@link #pinnedReleaseImages}.
+     * version, the older qits-release images of {@link #pinnedReleaseImages} and the node mirror's
+     * of {@link #mirrorNodeImages}.
      * {@code images-publish} pushes them beside the step images: a release build in phase 4 starts
      * {@code FROM} the bases through the registry, and a target pulls the started images from it.
      */
@@ -3102,6 +3115,8 @@ public class SeedPhases {
         closure.workspaces().keySet().stream().sorted()
                 .forEach(v -> images.add(new PipelinePhases.StoreImage(WORKSPACE_IMAGE, v)));
         pinnedReleases().forEach(v -> images.add(new PipelinePhases.StoreImage(RELEASE_IMAGE, v)));
+        mirrorNodeVersions()
+                .forEach(v -> images.add(new PipelinePhases.StoreImage(MIRROR_NODE_IMAGE, v)));
         return images;
     }
 
@@ -3110,6 +3125,10 @@ public class SeedPhases {
     /** qits-release's image as the store names it. release-tools.Dockerfile copies out of it. */
     static final String RELEASE_IMAGE =
             "qits/" + PlatformModel.application(PlatformModel.RELEASE);
+
+    /** The mirror qits-system has a target's runner start on its node, and its repository. */
+    static final String MIRROR_NODE_IMAGE = "qits/qits-mirror-node";
+    static final String MIRROR_NODE_DAEMON = "mirror-node-daemon";
 
     /**
      * The images this boot builds at any release a Dockerfile pins, each with the repository whose
@@ -3120,10 +3139,8 @@ public class SeedPhases {
             CLI_IMAGE, "platform-access-monorepo",
             BROWSER_BASE_IMAGE, "oci",
             WORKSPACE_BASE_IMAGE, "oci-workspace",
-            WORKSPACE_IMAGE, PlatformModel.WORKSPACE_DAEMON);
-
-    /** Not this program's to provide yet: the mirror of a target's node (qits-4827). */
-    static final String MIRROR_NODE_IMAGE = "qits/qits-mirror-node";
+            WORKSPACE_IMAGE, PlatformModel.WORKSPACE_DAEMON,
+            MIRROR_NODE_IMAGE, MIRROR_NODE_DAEMON);
 
     private static final String IMAGE_PIN =
             "(^|[=/[:space:]\"'])(qits/[a-z0-9._/-]+):([0-9]{4}[.][0-9]{3,4}[.][0-9]+)";
@@ -3171,7 +3188,7 @@ public class SeedPhases {
         List<String> missing = new ArrayList<>();
         for (Map.Entry<PipelinePhases.StoreImage, List<String>> pin : trainImagePins().entrySet()) {
             PipelinePhases.StoreImage image = pin.getKey();
-            if (!MIRROR_NODE_IMAGE.equals(image.repository()) && !provided(image)) {
+            if (!provided(image)) {
                 missing.add(image.repository() + ":" + image.tag() + " (pinned by "
                         + String.join(", ", pin.getValue()) + ")");
             }
@@ -3234,6 +3251,57 @@ public class SeedPhases {
             }
             if (built.isEmpty()) {
                 ctx.skip(versions.isEmpty() ? "the train pins no older qits-release"
+                        : "held: " + String.join(", ", versions));
+            }
+            ctx.note(String.join(", ", built));
+        });
+    }
+
+    /** The releases of the node mirror the train pins: qits-system's pin of it. */
+    List<String> mirrorNodeVersions() {
+        return versions(trainImagePins().keySet(), MIRROR_NODE_IMAGE);
+    }
+
+    /**
+     * <b>The node mirror's image at the version qits-system pins</b> (qits-4827), built from that
+     * release's tag as the Java {@code qits} binary is ({@link #qitsCliSeed}): a static musl native
+     * build out of the {@code qits-maven-seed} volume. This host's runner pulls it from the new
+     * store as soon as its target offers release memory, and no release step starts before the
+     * mirror serves. {@code images-publish} pushes it.
+     */
+    public Phase mirrorNodeImages() {
+        return new Phase("seed-image-mirror-node", "build the node mirror qits-system pins", ctx -> {
+            List<String> versions = mirrorNodeVersions();
+            List<String> built = new ArrayList<>();
+            for (String version : versions) {
+                String image = image(MIRROR_NODE_IMAGE, version);
+                if (boot.docker.imageExists(image)) {
+                    ctx.log("  " + image + ": held");
+                } else {
+                    String origin = PlatformModel.repo(MIRROR_NODE_DAEMON) + "@" + version
+                            + "/docker/Dockerfile";
+                    Path tree = exportTree(ctx, MIRROR_NODE_DAEMON, version);
+                    try {
+                        String committed = Files.readString(tree.resolve("docker/Dockerfile"),
+                                StandardCharsets.UTF_8);
+                        requireToolchain(committed, origin);
+                        mavenPreflight(ctx, MIRROR_NODE_DAEMON + "@" + version, tree);
+                        ctx.status("cold musl native build of " + image);
+                        Boot.must(boot.docker.buildSeedImage(image,
+                                        qitsCliDockerfile(committed, origin, List.of()), tree,
+                                        List.of("QITS_DOMAIN=" + boot.config.requiredDomain()),
+                                        Map.of(SeedDockerfile.SEED_M2_CONTEXT, SEED_REPO_VOLUME),
+                                        List.of(), null, null, ctx::log),
+                                "the build of " + image + " failed");
+                    } finally {
+                        removeTree(MIRROR_NODE_DAEMON, tree);
+                    }
+                    built.add(version);
+                }
+                tag(ctx, image, List.of(publicName(MIRROR_NODE_IMAGE, version)));
+            }
+            if (built.isEmpty()) {
+                ctx.skip(versions.isEmpty() ? "qits-system pins no node mirror"
                         : "held: " + String.join(", ", versions));
             }
             ctx.note(String.join(", ", built));

@@ -171,6 +171,9 @@ public final class BootstrapPlan {
             // request on, so its image has to exist before the seed stack is up — and only a build
             // arm can make it: a warm rerun starts the runner from the image the last one left.
             phases.add(seed.systemRunnerImage());
+            // The mirror that runner starts on this host once its target offers release memory. On the
+            // same toolchain, and every step of the first release waits for it (qits-4827).
+            phases.add(seed.mirrorNodeImages());
             // THE IMAGES THE PLATFORM STARTS WORKSPACES AND AGENTS FROM (qits-889), at the
             // versions qits-workspaces, qits-projects and qits-system pin, each producer before its
             // consumer. The qits binary first, because qits/workspace-base carries it; then the browser
@@ -342,6 +345,8 @@ public final class BootstrapPlan {
         phases.add(pipeline.namesReady());
         phases.add(pipeline.localhostRunner());
         phases.add(pipeline.localhostTargetConnected());
+        // No release step starts on a node whose mirror does not serve (qits-4827).
+        phases.add(pipeline.localhostTargetMirrors());
         // qits-maintenance and qits-release, which the train needs (qits-4061): after the registry
         // and the target, see PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN.
         for (String name : PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN) {

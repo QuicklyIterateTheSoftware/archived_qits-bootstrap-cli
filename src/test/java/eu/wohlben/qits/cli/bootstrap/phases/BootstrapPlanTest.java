@@ -124,6 +124,17 @@ class BootstrapPlanTest {
     }
 
     /**
+     * The node mirror's image is in the store before the host's runner pulls it (qits-4827), and
+     * built after the toolchain and the contract jars its build takes from the seed volume.
+     */
+    @Test
+    void theNodeMirrorIsBuiltAndPushedBeforeTheTargetNeedsIt() {
+        assertThat(ids(plan(Map.of()))).containsSubsequence("seed-golden-masters", "maven-seed",
+                "seed-toolchain", "seed-image-mirror-node", "images-publish", "target-localhost",
+                "target-mirrors", "plan-train");
+    }
+
+    /**
      * <b>The golden masters and the runner library land before every build that resolves them</b>
      * (qits-1547): after maven-seed, whose containers-driver the runner build reads, and long before
      * the runner's native build.
@@ -326,7 +337,8 @@ class BootstrapPlanTest {
 
         assertThat(ids).containsSubsequence("seed-image-maintenance-goservice", "seed-image-release",
                 "seed-image-release-pinned", "step-image-ci-slot", "step-image-release-tools", "seed-stack", "images-publish");
-        assertThat(ids).containsSubsequence("target-connected", "seed-deploy-maintenance-goservice",
+        assertThat(ids).containsSubsequence("target-connected", "target-mirrors",
+                "seed-deploy-maintenance-goservice",
                 "seed-deploy-release", "plan-train");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
                 .doesNotContain("step-image-release-tools", "seed-image-release")
@@ -376,14 +388,16 @@ class BootstrapPlanTest {
             // (qits-2830); the registry's seed deploy frees 443 and the platform's names are
             // proved through the tunnel right before the runner dials them (qits-3273).
             int target = ids.indexOf("target-localhost");
-            assertThat(ids.subList(target - 1, target + 11)).containsExactly(
+            assertThat(ids.subList(target - 1, target + 12)).containsExactly(
                     "seed-deploy-gateway", "target-localhost", "host-join", "seed-deploy-artifacts-goservice",
                     "registry-tunnel", "names-ready", "target-runner", "target-connected",
+                    // No release step starts before the node's mirror serves (qits-4827).
+                    "target-mirrors",
                     // What the train needs, after the registry and the target (qits-4061).
                     "seed-deploy-maintenance-goservice", "seed-deploy-release",
                     // The Android signing key, once qits-release answers (qits-2397).
                     "android-signing-key", "plan-train");
-            assertThat(ids.stream().filter(id -> id.startsWith("target-"))).hasSize(3);
+            assertThat(ids.stream().filter(id -> id.startsWith("target-"))).hasSize(4);
             assertThat(ids).doesNotContain("runner-localhost", "runner-connected",
                     "workspaces-runner-localhost", "workspaces-runner-connected");
             assertThat(ids).noneMatch(id -> id.contains("decommission"));

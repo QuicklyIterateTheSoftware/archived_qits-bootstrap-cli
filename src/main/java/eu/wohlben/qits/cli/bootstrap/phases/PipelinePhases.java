@@ -3463,13 +3463,18 @@ public class PipelinePhases {
             // the private edge.
             PrivateEdgeResolvers.Resolvers resolvers = awaitResolverEdge(ctx,
                     boot.config.edgeReadyTimeout(), "This host's target runner and its leases");
-            int slots = TargetSlots.targetSlotsFor(TargetSlots.hostMemoryBytes(),
+            long hostMemory = boot.hostMemory.getAsLong();
+            int slots = TargetSlots.targetSlotsFor(hostMemory,
                     TARGET_MIN_WORKSPACE + TARGET_MIN_DESK);
 
             String id;
             Issued issued = new Issued(null, null);
             boolean registered = false;
             if (decision.claim() == RunnerClaim.DECLARE) {
+                String tooSmall = TargetSlots.releaseRefusal(hostMemory);
+                if (tooSmall != null) {
+                    throw new IllegalStateException(tooSmall);
+                }
                 Http.Response created = boot.system.createTarget(LOCALHOST_RUNNER,
                         TARGET_DESCRIPTION, TARGET_MIN_WORKSPACE, TARGET_MIN_DESK);
                 Optional<JsonNode> declared = declaredWithoutLine(created);
@@ -3511,12 +3516,34 @@ public class PipelinePhases {
                             + "installation's" + (registered ? ", and registered" : ""));
                 }
             }
+            // Before the runner starts, so its first ack carries the node's mirrors. A target that
+            // registered or offers any keeps what it has: a person may have set it (qits-4827).
+            if (!registered && (decision.claim() == RunnerClaim.DECLARE
+                    || !decision.row().path("releaseMemory").isObject())) {
+                offerReleaseMemory(ctx, id, hostMemory);
+            }
 
             boot.state.targetId = id;
             pendingTarget = new PendingTarget(id, registered, issued, version, image, pull, slots,
                     resolvers);
             ctx.note(id);
         });
+    }
+
+    /**
+     * Release memory on the target, which the create cannot set: without it qits-system passes the
+     * target over for every release, and the train's first request waits for ever.
+     */
+    private void offerReleaseMemory(PhaseContext ctx, String id, long hostMemory) {
+        int megabytes = TargetSlots.releaseMemoryFor(hostMemory);
+        Http.Response offered = boot.system.offerReleaseMemory(id, megabytes);
+        if (!offered.ok()) {
+            throw new IllegalStateException("offering " + megabytes + " MB of release memory on "
+                    + "target " + LOCALHOST_RUNNER + " answered " + offered.describe()
+                    + " — without it no release of this platform finds a node");
+        }
+        ctx.log("  release memory " + megabytes + " MB (" + TargetSlots.describe(hostMemory)
+                + "), and with it the node's git and artifacts mirrors");
     }
 
     /** qits-system's 503 code for a target it declared and got no install line for. */
@@ -3831,6 +3858,89 @@ public class PipelinePhases {
             }
             ctx.note("connected, greenlit");
         });
+    }
+
+    /**
+     * <b>This host's node mirror, SERVING git and artifacts — before the train</b> (qits-4827). The
+     * runner starts it once the target offers release memory, and until it has routed the node to it
+     * no command of a release starts there, so the first request would wait without a word. The
+     * runner's own {@code nodeMirror} check says how far it is: this asks for one health check per
+     * poll and reads the last result, bounded by {@code QITS_EDGE_READY_TIMEOUT}, because the mirror
+     * first clones every repository of the platform.
+     * <p>
+     * A target without release memory is one a person decided about. It is a skip when another target
+     * offers some, and a stop when none does: the train would wait for ever.
+     */
+    public Phase localhostTargetMirrors() {
+        return new Phase("target-mirrors",
+                "wait for this host's node mirror to serve git and artifacts", ctx -> {
+            String id = boot.state.targetId;
+            if (id == null) {
+                ctx.skip("target-localhost started no runner, so there is no node of this "
+                        + "installation's to wait for");
+            }
+            List<JsonNode> targets = SystemApi.targetsIn(boot.system.targets());
+            if (targets.stream().noneMatch(target -> id.equals(Json.text(target, "id"))
+                    && offersReleaseMemory(target))) {
+                if (targets.stream().anyMatch(PipelinePhases::offersReleaseMemory)) {
+                    ctx.skip("target " + LOCALHOST_RUNNER + " offers no release memory and another "
+                            + "target does: releases run there");
+                }
+                throw new IllegalStateException("no target offers release memory, so the train's "
+                        + "first release would wait for ever. This run changes no setting of a "
+                        + "registered target: set it with `qits targets update --target "
+                        + LOCALHOST_RUNNER + " --release-memory "
+                        + TargetSlots.releaseMemoryFor(boot.hostMemory.getAsLong())
+                        + "` and rerun");
+            }
+            // Only a check this phase asked for counts: the last one may be from before a restart.
+            java.util.Set<String> asked = new java.util.HashSet<>();
+            try {
+                ctx.note(Waiter.await(ctx, "the node mirror of target " + LOCALHOST_RUNNER,
+                        boot.config.edgeReadyTimeout(), boot.config.pollInterval(), () -> {
+                    Http.Response check = boot.system.requestHealthCheck(id);
+                    if (!check.ok()) {
+                        return Waiter.Poll.pending("health check: " + check.describe());
+                    }
+                    asked.add(Json.text(Json.parse(check.body()), "requestId"));
+                    return nodeMirror(boot.system.targetHealth(id), asked);
+                }));
+            } catch (TimeoutException gaveUp) {
+                throw new IllegalStateException(gaveUp.getMessage() + "\nNo release step starts on "
+                        + "this host before its mirror serves both. `docker logs` of the container "
+                        + "qits-system-runner-mirror-<id> says why it is not ready: it needs its "
+                        + "image from the store, and the idp, the git host, qits-events and "
+                        + "qits-projects at their public names.\n" + targetEvidence(id));
+            }
+        });
+    }
+
+    private static boolean offersReleaseMemory(JsonNode target) {
+        return target.path("releaseMemory").path("total").asInt(0) > 0;
+    }
+
+    /**
+     * One poll of the target's last health check: done once the runner has routed git and artifacts
+     * to its mirror, which it does only while the mirror is healthy and answers for both.
+     */
+    static Waiter.Poll<String> nodeMirror(Http.Response health, java.util.Set<String> asked) {
+        if (!health.ok()) {
+            return Waiter.Poll.pending("health: " + health.describe());
+        }
+        JsonNode last = Json.parse(health.body());
+        if (!asked.contains(Json.text(last, "requestId"))) {
+            return Waiter.Poll.pending("the runner has not answered this phase's health check yet");
+        }
+        for (JsonNode check : last.path("checks")) {
+            if ("nodeMirror".equals(Json.text(check, "name"))) {
+                String detail = Json.text(check, "detail");
+                JsonNode data = check.path("data");
+                return "mirror".equals(Json.text(data, "routing"))
+                        && data.path("artifacts").path("routed").asBoolean(false)
+                        ? Waiter.Poll.done(detail, detail) : Waiter.Poll.pending(detail);
+            }
+        }
+        return Waiter.Poll.pending("the health check reports no node mirror");
     }
 
     /** One poll of the listing: done once OUR target is connected, and not before. */

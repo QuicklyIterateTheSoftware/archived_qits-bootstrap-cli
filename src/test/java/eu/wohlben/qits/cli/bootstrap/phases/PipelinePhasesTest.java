@@ -3266,6 +3266,9 @@ class PipelinePhasesTest {
         Boot boot = runnerBoot(runner, http, config);
         boot.state.bootstrapClientId = "prod-qits-bootstrap";
         boot.state.bootstrapSecret = "boot";
+        // A 16 GB machine, whatever runs this suite.
+        boot.hostMemory = () -> 16L << 30;
+        http.answer(OFFER, 200, "{}");
         return boot;
     }
 
@@ -3286,6 +3289,9 @@ class PipelinePhasesTest {
     // renders it, the Targets page's three shared volumes included.
 
     private static final String TARGETS = "http://prod-qits-system-go:8080/system/api/targets";
+
+    /** The release memory of this host's target (qits-4827). */
+    private static final String OFFER = "PATCH " + TARGETS + "/" + RUNNER_ID;
 
     private static final String TG_PIN = "2026.1023.112622";
 
@@ -3804,7 +3810,7 @@ class PipelinePhasesTest {
         startTarget(boot, ctx);
 
         int slots = eu.wohlben.qits.cli.bootstrap.platform.TargetSlots.targetSlotsFor(
-                eu.wohlben.qits.cli.bootstrap.platform.TargetSlots.hostMemoryBytes(), 2);
+                16L << 30, 2);
         assertThat(http.bodies.get("POST " + TARGETS))
                 .isEqualTo("{\"name\":\"localhost\",\"description\":\"this platform's own host,"
                         + " declared by qits-bootstrap\",\"reservations\":{\"workspace\":1,"
@@ -3813,6 +3819,11 @@ class PipelinePhasesTest {
                 .containsEntry("Authorization", "Bearer bootstrap-bearer");
         assertThat(Files.readString(temp.resolve(".qits-bootstrap.env")))
                 .contains("LOCALHOST_TARGET_ID=" + RUNNER_ID + "\n");
+
+        // Release memory, which the create cannot set, and before the runner's first ack.
+        assertThat(http.bodies.get(OFFER)).isEqualTo("{\"releaseMemory\":10240}");
+        assertThat(http.headers.get(OFFER)).containsEntry("Authorization", "Bearer bootstrap-bearer");
+        assertThat(tgCalls(http)).containsExactly("GET " + TARGETS, "POST " + TARGETS, OFFER);
 
         // The pull: by the host's daemon, over the public registry name, with a config of its own.
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker --config ")
@@ -4192,7 +4203,7 @@ class PipelinePhasesTest {
 
         startTarget(boot, new Recorder());
 
-        assertThat(tgCalls(http)).containsExactly("GET " + TARGETS, rotate);
+        assertThat(tgCalls(http)).containsExactly("GET " + TARGETS, OFFER, rotate);
         assertThat(http.headers.get(rotate))
                 .containsEntry("Authorization", "Bearer bootstrap-bearer");
         Cmd run = runner.cmds.stream().filter(cmd -> cmd.command().equals(runOf(runner)))
@@ -4224,7 +4235,7 @@ class PipelinePhasesTest {
         startTarget(tgPhaseBoot(runner, http), new Recorder());
 
         assertThat(tgCalls(http)).containsExactly("GET " + TARGETS, "POST " + TARGETS,
-                "GET " + TARGETS, rotate);
+                "GET " + TARGETS, OFFER, rotate);
         assertThat(Files.readString(temp.resolve(".qits-bootstrap.env")))
                 .contains("LOCALHOST_TARGET_ID=" + RUNNER_ID + "\n");
         assertThat(runOf(runner)).isNotNull();
@@ -4389,6 +4400,128 @@ class PipelinePhasesTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("still quarantined")
                 .hasMessageContaining("awaiting its first health check");
+    }
+
+    /**
+     * <b>A rerun keeps what a person set</b> (qits-4827): only a target that never registered and
+     * offers nothing is offered memory. Zero is a setting too, and a registered target without any
+     * is a person's decision, which target-mirrors names.
+     */
+    @Test
+    void aRerunOffersReleaseMemoryOnlyWhereNobodyDecided() throws Exception {
+        Map<String, Boolean> offered = Map.of(
+                tgRow(RUNNER_ID, "localhost", false, false, null, "\"releaseMemory\":null"), true,
+                tgRow(RUNNER_ID, "localhost", false, false, null,
+                        "\"releaseMemory\":{\"total\":0}"), false,
+                tgRow(RUNNER_ID, "localhost", false, false, null,
+                        "\"releaseMemory\":{\"total\":13000}"), false,
+                tgRow(RUNNER_ID, "localhost", true, true, "2026-10-23T10:00:00Z",
+                        "\"releaseMemory\":null"), false);
+        for (Map.Entry<String, Boolean> row : offered.entrySet()) {
+            Files.writeString(temp.resolve(".qits-bootstrap.env"),
+                    "LOCALHOST_TARGET_ID=" + RUNNER_ID + "\n", StandardCharsets.UTF_8);
+            CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 200,
+                    tgListing(row.getKey()));
+
+            new PipelinePhases(tgPhaseBoot(docker(List.of(), true, true), http)).localhostTarget()
+                    .action().run(new Recorder());
+
+            assertThat(http.calls.contains(OFFER)).as(row.getKey()).isEqualTo(row.getValue());
+        }
+    }
+
+    /** qits-system's refusal stops the boot here, not at the train's first release. */
+    @Test
+    void aRefusedReleaseMemoryStopsTheBoot() throws Exception {
+        CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 200, tgListing())
+                .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
+        ScriptedRunner runner = docker(List.of(), true, true);
+        Boot boot = tgPhaseBoot(runner, http);
+        http.answer(OFFER, 403, "{\"message\":\"insufficient roles\"}");
+
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
+                .hasMessageContaining("offering 10240 MB of release memory on target localhost")
+                .hasMessageContaining("insufficient roles");
+        assertThat(runOf(runner)).isNull();
+    }
+
+    /** A machine too small for the train is refused before anything is declared on it. */
+    @Test
+    void aMachineTooSmallForTheTrainDeclaresNoTarget() throws Exception {
+        CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 200, tgListing());
+        Boot boot = tgPhaseBoot(docker(List.of(), true, true), http);
+        boot.hostMemory = () -> 8L << 30;
+
+        assertThatThrownBy(() -> startTarget(boot, new Recorder()))
+                .hasMessageContaining("this machine is too small for a bootstrap: host 8.0 GiB");
+        assertThat(tgCalls(http)).containsExactly("GET " + TARGETS);
+    }
+
+    private static final String OFFERING = tgRow(RUNNER_ID, "localhost", true, true,
+            "2026-10-23T10:00:00Z", "\"releaseMemory\":{\"total\":10240}");
+
+    private static String mirrorHealth(String requestId, String routing, boolean artifacts,
+                                       String detail) {
+        return "{\"requestId\":\"" + requestId + "\",\"checks\":[{\"name\":\"docker\"},"
+                + "{\"name\":\"nodeMirror\",\"ok\":true,\"detail\":\"" + detail + "\",\"data\":"
+                + "{\"routing\":\"" + routing + "\",\"artifacts\":{\"routed\":" + artifacts
+                + "}}}]}";
+    }
+
+    /** The target's doors with a runner whose health answers are {@code health}, the last for good. */
+    private static CannedHttp mirrorHttp(String listing, String... health) {
+        List<String> answers = new ArrayList<>(List.of(health));
+        return new CannedHttp().answer("GET " + TARGETS, 200, listing)
+                .answer("POST " + TARGETS + "/" + RUNNER_ID + "/healthcheck", 202,
+                        "{\"requestId\":\"mine\"}")
+                .answer("GET " + TARGETS + "/" + RUNNER_ID + "/health", () -> new Http.Response(200,
+                        answers.size() > 1 ? answers.removeFirst() : answers.getFirst()));
+    }
+
+    private void awaitMirrors(CannedHttp http, Recorder ctx) throws Exception {
+        Boot boot = runnerPhaseBoot(docker(List.of(), true, true), http, Map.of(
+                "QITS_POLL_INTERVAL", "PT0.001S", "QITS_EDGE_READY_TIMEOUT", "PT0.2S"));
+        boot.state.targetId = RUNNER_ID;
+        new PipelinePhases(boot).localhostTargetMirrors().action().run(ctx);
+    }
+
+    /** The train starts once git AND artifacts are routed, by a check this phase asked for. */
+    @Test
+    void theTrainWaitsForTheNodesMirrors() throws Exception {
+        CannedHttp http = mirrorHttp(tgListing(OFFERING),
+                mirrorHealth("before-the-restart", "mirror", true, "old"),
+                mirrorHealth("mine", "githost", false, "starting"),
+                mirrorHealth("mine", "mirror", false, "git only"),
+                mirrorHealth("mine", "mirror", true, "both"));
+
+        awaitMirrors(http, new Recorder());
+
+        assertThat(http.calls.stream().filter(call -> call.endsWith("/health"))).hasSize(4);
+    }
+
+    /** A mirror that never serves ends the wait, saying what the runner said is missing. */
+    @Test
+    void aMirrorThatNeverServesIsNamed() {
+        assertThatThrownBy(() -> awaitMirrors(mirrorHttp(tgListing(OFFERING), mirrorHealth("mine",
+                "unwritten", false, "node mirror on, qits-system-runner-mirror-7c1d2f0e absent")),
+                new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("gave up waiting for the node mirror of target localhost")
+                .hasMessageContaining("qits-system-runner-mirror-7c1d2f0e absent")
+                .hasMessageContaining("No release step starts on this host");
+    }
+
+    /** Without release memory anywhere the train would wait for ever; with it elsewhere it runs. */
+    @Test
+    void aTargetWithoutReleaseMemoryStopsTheBootUnlessAnotherOffersSome() {
+        String none = tgRow(RUNNER_ID, "localhost", true, true, null, "\"releaseMemory\":null");
+        assertThatThrownBy(() -> awaitMirrors(mirrorHttp(tgListing(none), "{}"), new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("qits targets update --target localhost "
+                        + "--release-memory 10240");
+        assertThatThrownBy(() -> awaitMirrors(mirrorHttp(tgListing(none, tgRow(OTHER_ID, "node-2",
+                true, true, null, "\"releaseMemory\":{\"total\":13000}")), "{}"), new Recorder()))
+                .isInstanceOf(PhaseSkipped.class);
     }
 
     /** One poll: only OUR target, and only once connected. */

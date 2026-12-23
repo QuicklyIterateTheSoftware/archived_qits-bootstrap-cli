@@ -25,6 +25,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -125,6 +127,8 @@ class SeedSiblingsTest {
                 () -> runnerImage(SeedPhases.systemRunner(boot))));
         cases.add(check("system-runner-image", "system-runner-godaemon", "its newest release",
                 this::newestGoRunnerImage));
+        cases.add(check("seed-image-mirror-node", SeedPhases.MIRROR_NODE_DAEMON,
+                "docker/Dockerfile", this::mirrorNode));
         cases.add(check("workspace image pin", PlatformModel.WORKSPACES,
                 SeedPhases.GO_WORKSPACE_IMAGE_FILE, () -> SeedPhases.workspaceImagePin(
                         PlatformModel.WORKSPACES,
@@ -412,8 +416,7 @@ class SeedSiblingsTest {
                 PlatformModel.newestRelease(boot.git.tagsNewestFirst(boot.state.repoDir(name),
                         "main")))));
         pins.forEach((image, files) -> {
-            if (!pushed.contains(image)
-                    && !SeedPhases.MIRROR_NODE_IMAGE.equals(image.repository())) {
+            if (!pushed.contains(image)) {
                 missing.add(image.repository() + ":" + image.tag() + " (pinned by "
                         + String.join(", ", files) + ")");
             }
@@ -475,6 +478,46 @@ class SeedSiblingsTest {
         runnerImage(new SeedPhases.SystemRunner(SeedPhases.GO_SYSTEM_RUNNER_IMAGE, name,
                 PlatformModel.newestRelease(boot.git.tagsNewestFirst(boot.state.repoDir(name),
                         "main"))));
+    }
+
+    /**
+     * The node mirror at the release qits-system pins (qits-4827): a Dockerfile the seed build can
+     * rewrite, on the toolchain the volume gets, with the platform jars its pom pins.
+     */
+    private void mirrorNode() throws IOException {
+        List<String> versions = seed.mirrorNodeVersions();
+        if (versions.isEmpty()) {
+            throw new IllegalStateException("qits-system pins no node mirror, so none was read");
+        }
+        for (String version : versions) {
+            String origin = PlatformModel.repo(SeedPhases.MIRROR_NODE_DAEMON) + "@" + version;
+            String committed = fileAt(SeedPhases.MIRROR_NODE_DAEMON, version, "docker/Dockerfile");
+            SeedPhases.qitsCliDockerfile(committed, origin, List.of());
+            List<String> seeded = MuslToolchain.read(read(SeedPhases.TOOLCHAIN_REPO,
+                            SeedPhases.MUSL_BUILDER_DOCKERFILE), SeedPhases.MUSL_BUILDER_ORIGIN)
+                    .stream().map(MuslToolchain.Tarball::storePath).toList();
+            for (MuslToolchain.Tarball tarball : MuslToolchain.references(committed, origin)) {
+                if (!seeded.contains(tarball.storePath())) {
+                    throw new IllegalStateException(origin + " reads " + tarball.storePath()
+                            + ", which seed-toolchain does not seed");
+                }
+            }
+            String pom = fileAt(SeedPhases.MIRROR_NODE_DAEMON, version, PinnedVersions.ROOT_POM);
+            if (!seed.contractPoms(new Recorder()).contains(pom)) {
+                throw new IllegalStateException("seed-golden-masters does not read " + origin
+                        + "'s pins");
+            }
+            // maven-seed builds what the mains pin: a release may pin a library none of them does.
+            Matcher library = Pattern.compile("<qits[.]pact-consumer[.]version>([^<]+)<")
+                    .matcher(pom);
+            if (library.find() && !library.group(1).equals(PlatformModel.newestRelease(
+                    boot.git.tagsNewestFirst(boot.state.repoDir("integrations-quarkus"), "main")))
+                    && !boot.pinnedVersions(new Recorder()).extraVersions("integrations-quarkus")
+                            .contains(library.group(1))) {
+                throw new IllegalStateException(origin + " pins qits-pact-consumer "
+                        + library.group(1) + ", which maven-seed does not build");
+            }
+        }
     }
 
     private void qitsCli() throws IOException {

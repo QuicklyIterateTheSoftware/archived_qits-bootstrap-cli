@@ -11,7 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * qits-system: its readiness, and the four targets doors the {@code target-*} phases use
+ * qits-system: its readiness, and the targets doors the {@code target-*} phases use
  * ({@code internal/targets} of qits-system-goservice). It replaced
  * {@code WorkspacesApi}, whose runner doors were the same four, door for door, when this host's
  * target replaced its workspaces runner (qits-1535).
@@ -91,6 +91,31 @@ public class SystemApi {
     /** {@code GET /system/api/targets}: every target, with whether it is registered and connected. */
     public Http.Response targets() {
         return http.get(base + "/api/targets", headers());
+    }
+
+    /**
+     * <b>{@code PATCH /system/api/targets/{id}}: offer release memory on a target</b> (qits-4827).
+     * The create takes none, and qits-system places no release on a target without it. The same call
+     * turns the node's git and artifacts mirrors on, which every release reads through.
+     *
+     * @param megabytes the memory of the target's releases together
+     */
+    public Http.Response offerReleaseMemory(String targetId, int megabytes) {
+        return http.patchJson(base + "/api/targets/" + targetId,
+                Json.object("releaseMemory", Json.verbatim(String.valueOf(megabytes))), headers());
+    }
+
+    /**
+     * {@code POST /system/api/targets/{id}/healthcheck}: ask the target's runner for a health check
+     * now. The result is what a later {@link #targetHealth} answers.
+     */
+    public Http.Response requestHealthCheck(String targetId) {
+        return http.post(base + "/api/targets/" + targetId + "/healthcheck", headers());
+    }
+
+    /** {@code GET /system/api/targets/{id}/health}: the target's last health check, by check. */
+    public Http.Response targetHealth(String targetId) {
+        return http.get(base + "/api/targets/" + targetId + "/health", headers());
     }
 
     /**

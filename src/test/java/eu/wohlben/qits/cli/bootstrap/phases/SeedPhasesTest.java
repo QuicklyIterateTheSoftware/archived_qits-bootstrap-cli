@@ -599,6 +599,26 @@ class SeedPhasesTest {
                 .hasMessageContaining("copies nothing from its build stage");
     }
 
+    /**
+     * A first boot of a machine too small for its first releases is refused before anything is built
+     * (qits-4827). A machine an earlier run got further on is not asked again here.
+     */
+    @Test
+    void aFirstBootOfATooSmallMachineIsRefusedBeforeAnyBuild() throws Exception {
+        Boot boot = systemBoot(new ScriptedRunner(command -> ScriptedRunner.ok()),
+                new CannedHttp());
+        boot.hostMemory = () -> 8L << 30;
+        Path recorded = boot.state.wrapperDir.resolve(
+                eu.wohlben.qits.cli.bootstrap.platform.BootstrapState.FILE_NAME);
+
+        assertThatThrownBy(() -> new SeedPhases(boot).recordedState().action().run(new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("this machine is too small for a bootstrap");
+
+        Files.writeString(recorded, "LOCALHOST_TARGET_ID=7\n");
+        new SeedPhases(boot).recordedState().action().run(new Recorder());
+    }
+
     private static void runRunnerImage(Boot boot, PhaseContext ctx) throws Exception {
         new SeedPhases(boot).systemRunnerImage().action().run(ctx);
     }

@@ -941,6 +941,31 @@ final class BootstrapContract {
                             .isPresent(),
                     "param runnerId; the body-less rotation answers 200 with registrationToken"
                             + " and installLine"),
+            // The provider records this patch on a target that offers some already; the phase
+            // sends its own figure to one that offers none.
+            new Case(SYSTEM, Trigger.phase("target-localhost"), "a target with a release lease",
+                    "patchTarget",
+                    Request.json("PATCH", "/system/api/targets/{targetId}",
+                            "{\"releaseMemory\":9000}"),
+                    200, List.of("$.releaseMemory.total"),
+                    (base, params, recorded, op) -> assertThat(
+                            system(base).offerReleaseMemory(params.get("targetId"), 9000).ok())
+                            .isTrue(),
+                    "param targetId; {releaseMemory} in MB answers 200"),
+            new Case(SYSTEM, Trigger.phase("target-mirrors"), "a connected target",
+                    "requestTargetHealthCheck",
+                    Request.post("/system/api/targets/{targetId}/healthcheck"),
+                    202, List.of("$.requestId"),
+                    (base, params, recorded, op) -> assertThat(
+                            system(base).requestHealthCheck(params.get("targetId")).body())
+                            .contains("requestId"),
+                    "param targetId; the body-less request answers 202 with a requestId"),
+            new Case(SYSTEM, Trigger.phase("target-mirrors"), "a declared target",
+                    "getTargetHealth", Request.get("/system/api/targets/{targetId}/health"), 200,
+                    List.of("$.checks[*].name"),
+                    (base, params, recorded, op) -> assertThat(PhaseReads.nodeMirror(
+                            system(base).targetHealth(params.get("targetId")))).isNotBlank(),
+                    "param targetId; the last health check, its checks by name"),
             // The recorded listing of a connected target; its leases do not matter to this read.
             new Case(SYSTEM, Trigger.phase("target-connected"), "a connected target with leases",
                     "listTargets", Request.get("/system/api/targets"), 200,

@@ -76,6 +76,11 @@ public final class PhaseReads {
         return PipelinePhases.targetConnection(listing, id).value();
     }
 
+    /** {@code target-mirrors}: what a target's last health check says of its node mirror. */
+    public static String nodeMirror(Http.Response health) {
+        return PipelinePhases.nodeMirror(health, java.util.Set.of()).observed();
+    }
+
     /** {@code target-localhost}: the decision a listing makes, with nothing recorded. */
     public static String targetClaim(Http.Response listing) {
         return PipelinePhases.targetDecision(

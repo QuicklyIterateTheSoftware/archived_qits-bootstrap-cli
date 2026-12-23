@@ -28,6 +28,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.GitModules;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
 import eu.wohlben.qits.cli.bootstrap.platform.PlatformModel;
 import eu.wohlben.qits.cli.bootstrap.platform.PrivateEdgeResolvers;
+import eu.wohlben.qits.cli.bootstrap.platform.TargetSlots;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessResult;
 import eu.wohlben.qits.cli.bootstrap.proc.ProcessRunner;
 import eu.wohlben.qits.cli.bootstrap.proc.RunLog;
@@ -118,6 +119,9 @@ public class Boot {
      * a name.
      */
     Supplier<String> probeImage = this::payloadImage;
+
+    /** This host's memory, which decides what its target offers (qits-4827). A test hands in its own. */
+    java.util.function.LongSupplier hostMemory = TargetSlots::hostMemoryBytes;
 
     private String payloadImage() {
         return docker.selfImage();
