@@ -446,17 +446,24 @@ public class PipelinePhases {
      * host has joined ({@code host-join}), and its resolver sends the platform's names into the
      * tunnel. So SSH's SOCKS proxy reaches every private host by its own name, over its own
      * certificate, which is what a passkey is bound to. Nothing is opened to anyone. One forwarded
-     * port would not do: registering leads on to the door, another private address.
+     * port would not do: the login page and its passkey need the idp's own name.
+     * <p>
+     * <b>Why step 4 is a command and not a page</b> (qits-4841): the page that mints an onboarding
+     * token is qits-landing-app's, and this boot does not deploy that app. The redeeming needs no
+     * app: qits-onboarding serves it on the public host.
      * <p>
      * <b>The token is printed on the run that minted it and on no other.</b> A credential reprinted
      * by every boot is on every screen and in every run log. After that the state file holds it, and
      * a run with none says how to mint one, because its phase only warned.
      *
-     * @param door the project's door, where the landing app is
+     * @param door the project's door, where the landing app would be
+     * @param onboarding the public page that redeems an onboarding token
+     * @param deviceToken the commands of {@link #deviceTokenLines}
      * @param mint the commands of {@link #mintLines}
      */
-    static List<String> registerLines(String registerUrl, String door, String publicIp,
-            String minted, boolean recorded, String stateFile, List<String> mint) {
+    static List<String> registerLines(String registerUrl, String door, String onboarding,
+            String publicIp, String minted, boolean recorded, String stateFile,
+            List<String> deviceToken, List<String> mint) {
         boolean fresh = minted != null && !minted.isBlank();
         List<String> lines = new ArrayList<>(List.of(
                 "register:  THE FIRST LOGIN. The login page is private, so go through this server "
@@ -471,7 +478,9 @@ public class PipelinePhases {
                 "              Port 1080, SOCKS v5, and tick \"Proxy DNS when using SOCKS v5\".",
                 "           3. There, open " + registerUrl + " and register.",
                 "              On a certificate warning, stop: the Let's Encrypt certificate is not "
-                        + "there yet."));
+                        + "there yet.",
+                "              Registering then opens " + door + "/, where no app answers yet. "
+                        + "That is expected."));
         if (fresh) {
             lines.addAll(List.of(
                     "              The ONE-TIME token makes one user, an admin:",
@@ -484,30 +493,66 @@ public class PipelinePhases {
         } else {
             lines.add("              This run minted NO token. Mint one with the command below.");
         }
+        lines.add("           4. On this server, mint a token for your computer or phone. First find "
+                + "your user's id:");
+        lines.addAll(deviceToken);
         lines.addAll(List.of(
-                "           4. Then open " + door + "/onboarding in the same browser and mint a token",
-                "              for your computer or phone. Redeeming it joins the private network. "
-                        + "After that",
-                "              you need neither SSH nor the proxy.",
+                "           5. The answer's \"token\" works once, within 24 hours. Redeeming it joins "
+                        + "the private network:",
+                "              - On Linux with Docker, run this there and paste the token when it asks:",
+                "                  curl -fsSL " + onboarding + " | sh",
+                "                It installs the qits CLI and prints the sign-in command. A browser "
+                        + "needs the proxy",
+                "                configuration http://127.0.0.1:47813/proxy.pac.",
+                "              - On any other computer or phone, install the WireGuard app, open the "
+                        + "answer's",
+                "                \"pageUrl\" there and import the config the page makes.",
+                "              After that you need neither SSH nor its proxy. Once signed in, "
+                        + "`qits onboarding tokens",
+                "              mint` makes the next token.",
                 "           Another register token, when this one is lost. Run on this server; each "
                         + "one makes an admin:"));
         lines.addAll(mint);
         return List.copyOf(lines);
     }
 
-    /**
-     * The mint {@link #registerToken} makes, for a person on this host: the bootstrap's own client
-     * goes from the state file to curl's standard input, so no command line shows its secret.
-     */
+    /** The mint {@link #registerToken} makes, for a person on this host. */
     static List<String> mintLines(String idpUrl, String envName, String stateFile) {
+        return clientCurl(envName, stateFile, "-X POST " + idpUrl + "/api/register-tokens");
+    }
+
+    /**
+     * The mint of a DEVICE onboarding token at qits-onboarding. A service client has to name the
+     * user the token is for by the idp's id, which no page shows, so the first command lists the
+     * users.
+     */
+    static List<String> deviceTokenLines(String idpUrl, String onboardingUrl, String envName,
+            String stateFile) {
+        List<String> lines = new ArrayList<>(clientCurl(envName, stateFile,
+                idpUrl + "/api/user-subjects"));
+        lines.add("              Then, with that \"subject\" in place of <subject>:");
+        lines.addAll(clientCurl(envName, stateFile, "-H 'Content-Type: application/json' \\",
+                "-d '{\"kind\":\"DEVICE\",\"label\":\"first\",\"ownerUserId\":\"<subject>\"}' \\",
+                onboardingUrl + "/api/tokens"));
+        return lines;
+    }
+
+    /**
+     * One curl on the private network as the bootstrap's own client, whose secret goes from the
+     * state file to curl's standard input, so no command line shows it.
+     */
+    private static List<String> clientCurl(String envName, String stateFile, String... arguments) {
         String client = PlatformModel.bootstrapClientId(envName);
-        return List.of(
+        List<String> lines = new ArrayList<>(List.of(
                 "             sed -n 's/^IDP_SECRET_" + PlatformModel.clientKey(client)
                         + "=\\(.*\\)$/user = \"" + client + ":\\1\"/p' \\",
                 "               " + stateFile + " \\",
                 "               | docker run -i --rm --network " + Boot.PRIVATE_NETWORK
-                        + " curlimages/curl -sS -X POST -K - \\",
-                "                 " + idpUrl + "/api/register-tokens");
+                        + " curlimages/curl -sS -K - \\"));
+        for (String argument : arguments) {
+            lines.add("                 " + argument);
+        }
+        return lines;
     }
 
     /**
@@ -679,21 +724,20 @@ public class PipelinePhases {
 
     /**
      * <b>The project tier, beside the records: what covers it.</b> The certificate is covered by
-     * construction: the edge derives {@code *.<project>.<domain>} and
+     * construction: qits-certificates derives {@code *.<project>.<domain>} and
      * {@code *.<env>.<project>.<domain>} from qits-projects' ProjectCreated events. <b>A project
      * created after this boot needs nothing done to it.</b> The projects are counted against the
      * certificate's name budget rather than listed, because every one is covered.
      */
     private static List<String> projectLines(List<String> projectSlugs, List<String> extraSans) {
         List<String> lines = new ArrayList<>();
-        lines.add("projects:  the edge derives *.<project>.<domain> and *.<env>.<project>.<domain> "
-                + "as certificate");
+        lines.add("projects:  qits-certificates derives *.<project>.<domain> and "
+                + "*.<env>.<project>.<domain> as certificate");
         lines.add("           names from qits-projects' own ProjectCreated events, so every "
                 + "project's hosts are");
         lines.add("           covered by construction. A PROJECT CREATED LATER IS COVERED TOO: its "
                 + "creation event");
-        lines.add("           triggers the edge's next order — no rerun of this boot, no restart "
-                + "of the edge.");
+        lines.add("           triggers the next order — no rerun of this boot, no restart.");
         if (projectSlugs.isEmpty()) {
             lines.add("           No project list was read, so this run cannot count them. Nothing "
                     + "turns on that: the");
@@ -725,11 +769,9 @@ public class PipelinePhases {
                 + "the cap fails WHOLE,");
         lines.add("           taking the names that would have worked with it.");
         if (!projectSlugs.isEmpty()) {
-            // E is this platform's environment count, and the edge is configured with exactly one:
-            // QITS_EDGE_ENVIRONMENTS is ${ENV_NAME} on the seed stack, and the deployed edge serves
-            // the one environment it is deployed into. The P*E term is an upper bound: a project
-            // that supports no environments pays none of it, and which projects do is a live read
-            // this report does not make.
+            // E is this platform's environment count, which is one. The P*E term is an upper bound:
+            // a project that supports no environments pays none of it, and which projects do is a
+            // live read this report does not make.
             int projects = projectSlugs.size();
             int total = 2 + projects + projects + extraSans.size();
             lines.add("           Here E=1 and P=" + projects + " with " + extraSans.size()
@@ -4671,12 +4713,11 @@ public class PipelinePhases {
             // not a router.
             String returns = "*." + boot.config.projectAuthority() + " and *."
                     + PlatformModel.innermostDoor(true, env, boot.config.projectAuthority());
-            report.add("edge:      " + door + "/  — the host's one HTTP port, in front of every "
-                    + "environment. The");
-            report.add("           DOOR ITSELF SERVES ONE ROUTE: GET / redirects to the projects "
-                    + "host, and every");
-            report.add("           other path on it is a 404 — each service answers on a name of "
-                    + "its own below.");
+            report.add("door:      " + door + "/ — the address of the platform's web app, "
+                    + "qits-landing-app. This boot");
+            report.add("           does not deploy that app, so nothing answers there yet. Each "
+                    + "service answers on a");
+            report.add("           name of its own below.");
             report.add("           The registry, the mirror and the git host publish no port of "
                     + "their own: each is");
             report.add("           reached at its public name below, over TLS. "
@@ -4690,7 +4731,7 @@ public class PipelinePhases {
             report.add("           node. Containers resolve them through qits-dns.");
             report.add("apps:      EVERY SERVICE HAS A HOST OF ITS OWN: " + appHost + "/ serves");
             report.add("           that service's UI at / and its wire routes beside it — idp, "
-                    + "ci, projects,");
+                    + "projects,");
             report.add("           workspaces, artifacts, events, "
                     + "deployments, system, and the");
             report.add("           three above.");
@@ -4715,9 +4756,8 @@ public class PipelinePhases {
             String registry = publicRegistryHost(apex);
             if (boot.state.progressMovedTo != null) {
                 report.add("progress:  the bootstrap's progress page moved to "
-                        + boot.state.progressMovedTo + " at edge-tls-handoff, when");
-                report.add("           443 went to the edge, and was retired with the edge's seed "
-                        + "deploy.");
+                        + boot.state.progressMovedTo + " at registry-tls-handoff,");
+                report.add("           when 443 went to the platform's registry.");
             }
             report.add("registry:  " + registry
                     + " — the platform's OWN images and packages ("
@@ -4740,7 +4780,7 @@ public class PipelinePhases {
                     + PlatformModel.wireAlias(PlatformModel.ARTIFACTS, env)
                     + ", the one that may write.");
             report.add("           The answer's clientId and secret are the credential:");
-            // The public name, over the edge's real certificate: the one every puller of the
+            // The public name, over its real certificate: the one every puller of the
             // platform presents its credential for.
             report.add("             docker login "
                     + publicRegistryHost(boot.config.requiredDomain())
@@ -4748,8 +4788,13 @@ public class PipelinePhases {
             report.add("           Hand it back when the workstation is done with it: DELETE "
                     + "/idp/api/clients/<clientId>.");
             String stateFile = boot.state.wrapperDir.resolve(BootstrapState.FILE_NAME).toString();
-            report.addAll(registerLines(idp + "/idp/register", door, PublicIp.of(boot.config),
-                    boot.state.registerToken, boot.state.registerTokenRecorded, stateFile,
+            report.addAll(registerLines(idp + "/idp/register", door,
+                    "https://" + EdgeAddresses.host("public", apex) + "/onboarding",
+                    PublicIp.of(boot.config), boot.state.registerToken,
+                    boot.state.registerTokenRecorded, stateFile,
+                    deviceTokenLines(boot.config.idpDialUrl(), "http://"
+                            + PlatformModel.wireAlias("onboarding", env) + ":8080/onboarding", env,
+                            stateFile),
                     mintLines(boot.config.idpDialUrl(), env, stateFile)));
             report.add("ipv6:      ONE HOST RULE, and without it every vhost client HANGS rather "
                     + "than fails. The");
@@ -4832,7 +4877,7 @@ public class PipelinePhases {
                     ? "<projectId>" : boot.state.projectId;
             String githost = "https://" + EdgeAddresses.host("githost", apex);
             report.add("git host:  " + githost + "/git/"
-                    + PlatformModel.PROJECT + "/<repo>.git — qits-githost, through the edge.");
+                    + PlatformModel.PROJECT + "/<repo>.git — qits-githost.");
             report.add("           The first segment is the PROJECT (" + PlatformModel.PROJECT
                     + " holds every repository this run seeded)");
             report.add("           and the second is the repository's name. That pair is the only "
@@ -4920,7 +4965,7 @@ public class PipelinePhases {
                     projectSlugs(),
                     ExtraSans.of(boot.config, apex), dnsReport(apex)));
             report.add("images:    phase 1 built qits/workspace-base and qits/workspace");
-            report.add("           at the versions qits-workspaces, qits-projects and qits-system pin,");
+            report.add("           at the versions qits-workspaces, qits-projects and the train pin,");
             report.add("           and images-publish pushed them; the train's release requests rebuild "
                     + "them. Nothing is supplied by hand.");
             report.addAll(deferredLines());
@@ -4949,17 +4994,15 @@ public class PipelinePhases {
     /**
      * <b>What phase 1 did NOT build, and why</b> — {@link PlatformModel#DEFERRED_TO_PHASE_4} and
      * {@link PlatformModel#NOT_BUILT}, one line each under its own heading, so the boot states its
-     * own gap rather than leaving it to be found (qits-889). The two are not the same gap: the
-     * first six are satellites phase 4 (the train) still wants built, the
-     * last three are retired or unused model entries nothing ahead of phase 1 wants at all.
+     * own gap rather than leaving it to be found (qits-889). The two are not the same gap: the train
+     * deploys the first, and nothing in this boot builds the others.
      */
     static List<String> deferredLines() {
         List<String> lines = new ArrayList<>();
-        lines.add("deferred:  phase 1 builds everything the platform runs but these, deferred to "
-                + "phase 4:");
+        lines.add("deferred:  phase 1 left these to the train, which deployed them:");
         PlatformModel.DEFERRED_TO_PHASE_4.forEach((name, reason) ->
                 lines.add("             " + PlatformModel.repo(name) + " — " + reason));
-        lines.add("not built: retired or unused, and built nowhere in this boot:");
+        lines.add("not built: this boot built and deployed none of these:");
         PlatformModel.NOT_BUILT.forEach((name, reason) ->
                 lines.add("             " + PlatformModel.repo(name) + " — " + reason));
         return lines;

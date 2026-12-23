@@ -68,6 +68,8 @@ class DeploymentSettingsGuardTest {
                 "qits-projects-goservice QITS_EVENTSTREAM_NAME_PREFIX",
                 // qits-release's step start wait (qits-4061). No event-name prefix.
                 "qits-release QITS_RELEASE_STEP_START_TIMEOUT",
+                // The deployer by its alias, which the seed one answers too (qits-4841).
+                "qits-release QITS_RELEASE_DEPLOYMENTS_URL",
                 // The key qits-release seals the Android signing key with (qits-2397).
                 "qits-release QITS_RELEASE_SEALING_KEY");
     }
@@ -101,6 +103,8 @@ class DeploymentSettingsGuardTest {
                 .isEqualTo(" ").isBlank();
         assertThat(value(settings, "qits-egress-goservice", "QITS_EGRESS_SECRET_HETZNER_DNS"))
                 .isEqualTo("hetzner-secret");
+        assertThat(value(settings, "qits-release", "QITS_RELEASE_DEPLOYMENTS_URL"))
+                .isEqualTo("http://prod-qits-deployments-goservice:8080");
         assertThat(value(settings, "qits-release", "QITS_RELEASE_STEP_START_TIMEOUT"))
                 .isEqualTo("1800s");
     }

@@ -37,7 +37,7 @@ That second build proves the bootstrap.
 The local build fetches external dependencies from the internet: base images from Docker Hub,
 quay.io and registry.access.redhat.com, jars from Maven Central, npm packages from
 registry.npmjs.org, Go modules from proxy.golang.org, and the musl and zlib tarballs from their
-upstream addresses. It does not have to work offline.
+upstream addresses. It does not have to work offline. The trial below lists every address.
 
 What a seed build may not use is the platform's own servers: qits-artifacts, qits-mirror and the
 git host. They do not exist yet. So the platform's own artifacts (jars, `@qits` npm packages, Go
@@ -832,10 +832,11 @@ images the platform starts workspaces and agents from — `qits/workspace-base`,
 `qits/projects-daemon`, `qits/project-agent`, and the `qits` binary and browser base they carry —
 are built here too (43–47), from their release tags, every platform-built base taken from this
 run's own build. What phase 1 deliberately leaves to phase 4 is `PlatformModel.DEFERRED_TO_PHASE_4`
-— qits-stt, qits-observability, qits-maintenance, qits-orchestrator and
-qits-landing-app — and `PlatformModel.NOT_BUILT` holds three more repositories no runtime path
-pulls any more, retired or unused rather than merely deferred; each entry of both carries its
-reason, and the closing report prints both under their own headings. (2) Bring the
+— qits-stt, qits-observability, qits-orchestrator, qits-public, qits-egress and qits-toggles, which
+the train deploys — and `PlatformModel.NOT_BUILT` holds what this boot never releases:
+qits-landing-app, which is only read for its pacts, qits-bootstrap-javalib and
+qits-workspace-editor-oci. Each entry of both carries its reason, and the closing report prints both
+under their own headings. (2) Bring the
 platform up as it runs in steady state: the deployer puts each seed-built core application live at
 its real release tag through its manual door (phases 67–77), once phase 66 has written this
 installation's settings into the deployer's store, and the edge's deployment, last of
@@ -903,7 +904,7 @@ workspaces and, after the desk cutover, the desks of this host are all leases on
 | 63 | the `qits` project. The Go qits-projects has no startup self-seed (qits-3398), so this phase creates it through `POST /projects/api/projects` when the listing holds none: name and slug `qits`, a dns record that makes `qits.<domain>` a CNAME of `node.<domain>`. The service creates the project's wrapper repository at the git host in the same call. A rerun finds the project and creates nothing |
 | 64 | create the 48 repositories on qits-githost **under a minted UUID** and register each (uuid, name) pair with qits-projects before the next one is touched, recording the pairing in `.qits-bootstrap.env` as it goes. Before the first deployment, because the deployer reads a release's spec name-addressed at its tag and the edge needs the `qits` project to project `<app>.qits.<domain>` at all. The lifecycle PUT is the only thing this run addresses by id — **every push of the boot is `/git/<projectId>/<repo>`** — see [Two coordinates, one seam](#two-coordinates-one-seam) |
 | 65 | reconcile the `prod` environment in qits-deployments by PATCH — never delete, which would tear down the platform. Before the first deployment: without a designated platform environment the manual door answers 202 and deploys nothing |
-| 66 | **write this installation's settings into the deployer's settings store** (`deployment-settings`, qits-765): one `PUT /deployments/api/settings/{application}/{environment}/{key}` per row of `DeploymentSettings`, under the bootstrap's own `qits:system` bearer. The deployer takes every deployment's environment from those rows and nothing else, so they are written here — after the environment reconcile proves it answers writes, before the first deployment it makes: qits-githost and qits-projects get the push token, the edge its ACME account rows before its own seed deploy — TLS wiring and the ACME on/production defaults are the edge image's own now (qits-2009), so only a row where this installation differs from them is stated: `QITS_EDGE_ACME_ENABLED` only to turn ACME off, `QITS_EDGE_ACME_MODE` only for a mode other than production — qits-ci the daemon override, and the deployer itself its domain, admin password, registry auth (and `QITS_PORT` plus the registry host names when the port is not 8080), read at its self-update last of the train. On another domain than the sources', the prefix of their Go modules, `qits.<their domain>`, read from every `go.mod` and `go.sum` on the `main` of the hosted repositories (qits-4823): `QITS_GO_MODULE_PREFIX` for qits-artifacts, qits-release and qits-system, `QITS_MAINTENANCE_INTERNAL_GO_PREFIXES` for qits-maintenance; the seed stack gives its two the same. Files that disagree, or none, stop the boot in `sources`. On the sources' own domain no such row is written: the services derive the value. A PUT is an upsert, so a rerun writes the same rows again; no value is printed |
+| 66 | **write this installation's settings into the deployer's settings store** (`deployment-settings`, qits-765): one `PUT /deployments/api/settings/{application}/{environment}/{key}` per row of `DeploymentSettings`, under the bootstrap's own `qits:system` bearer. The deployer takes every deployment's environment from those rows and nothing else, so they are written here — after the environment reconcile proves it answers writes, before the first deployment it makes: qits-githost and qits-projects get the push token, the edge its ACME account rows before its own seed deploy — TLS wiring and the ACME on/production defaults are the edge image's own now (qits-2009), so only a row where this installation differs from them is stated: `QITS_EDGE_ACME_ENABLED` only to turn ACME off, `QITS_EDGE_ACME_MODE` only for a mode other than production — qits-ci the daemon override, and qits-release the deployer's address on the private network, `QITS_RELEASE_DEPLOYMENTS_URL`, which answers before and after the deployer's own deployment (qits-4841), and the deployer itself its domain, admin password, registry auth (and `QITS_PORT` plus the registry host names when the port is not 8080), read at its self-update last of the train. On another domain than the sources', the prefix of their Go modules, `qits.<their domain>`, read from every `go.mod` and `go.sum` on the `main` of the hosted repositories (qits-4823): `QITS_GO_MODULE_PREFIX` for qits-artifacts, qits-release and qits-system, `QITS_MAINTENANCE_INTERNAL_GO_PREFIXES` for qits-maintenance; the seed stack gives its two the same. Files that disagree, or none, stop the boot in `sources`. On the sources' own domain no such row is written: the services derive the value. A PUT is an upsert, so a rerun writes the same rows again; no value is printed |
 | — | **`certificate-ready`** (qits-4836): wait until qits-certificates holds the Let's Encrypt certificate for `<domain>`, `*.<domain>` and `*.qits.<domain>`, for up to `QITS_EDGE_READY_TIMEOUT`. The first deployment is next, and the deployer hands every service the certificate held then. At most two new orders, each by a restart of the service; a failure shows what the service said |
 | — | **write the private names the first deployments ask for** (`seed-names`, qits-4838), each with the address of the seed service that answers now, and wait until the zone's name servers answer them. The seed deploys below correct them one by one. See "The private names before qits-dns" |
 | 67–78 (*) | **step two: the seed images, put live by the deployer before anything is built** — qits-idp, **qits-certificates** (qits-2524, qits-2645: the platform's own certificate authority, directly after the idp whose client it holds — see `PlatformModel.SEED_DEPLOYED`), qits-projects, qits-workspaces, qits-events, qits-platform-mirror, qits-artifacts, qits-githost, qits-ci, qits-system, **qits-network-access** (qits-2830: directly before the edge, so its image is pulled while the seed edge still serves the registry publicly and it is running when the edge's deployment brings the private edge up — it reads `PrivateEdgeAnnounced`, and its join door answers 409 until it has; like qits-certificates it has no block in the seed stack, and the deployer creates it fresh with its two databases on the private postgres and its idp client), **qits-onboarding** (qits-4784: qits-system asks it for the token of every target's install line, so it runs before `target-localhost`; no block in the seed stack either), **qits-gateway** (qits-3284: after qits-network-access and before the edge; it starts in standby while the edge holds the tunnel and takes it over only by its own cutover spec; a seed-deploy-only service with no release tag is passed by, image and deploy both), qits-platform-edge, in the train's order. **qits-dns** (qits-3256, D6) is seeded directly after qits-events, because both edge resolvers forward to it from their first deployment; it has no block in the seed stack either. qits-public is not seeded: the train deploys it. Each pushes `main` and its newest release tag quietly, then hands the deployer that version at its manual door, `POST /deployments/api/events/software-released` (`qits:system`, which the bootstrap's own idp client holds), and waits for the row. **It is recorded as `SEED_DEPLOYED_<APP>=<version>` in `.qits-bootstrap.env` BEFORE the door is posted**: from then on the deployer holds a request for that version, so the release run's own `SoftwareRelease` of it is not newer and deploys nothing — the train has to know to hand it over again. An application already live at that version is neither deployed nor recorded. The deployer itself is not among them: its self-update stays last of the train,. **The edge's phase retires the bootstrap ingress**, after its source is on the git host and before its service is created. (*) qits-certificates and qits-network-access added one phase each here, and `seed-image-network-access` one in step one; every phase number below this row in this walkthrough predates them and is not renumbered |
@@ -1260,9 +1261,19 @@ and writes into the zone of the other.
 - `/dev/net/tun`. Virtual machines have it. An LXC container needs it passed through.
 - A public IPv4 address. Open to the internet: TCP 80 and 443, with nothing else listening on them,
   and UDP 47812, through which computers and phones join the platform's private network.
-- Outgoing, it must reach GitHub, Docker Hub, quay.io, registry.access.redhat.com, Maven Central,
-  registry.npmjs.org, proxy.golang.org, api.hetzner.cloud, Let's Encrypt and the package mirrors of
-  its distribution.
+- Outgoing, it must reach these addresses, some of which send a download on to another host:
+  - the sources and releases: GitHub (`github.com`, `release-assets.githubusercontent.com`);
+  - the domain: `api.hetzner.cloud` and Let's Encrypt;
+  - base images: Docker Hub, `quay.io`, `registry.access.redhat.com`, `mcr.microsoft.com`;
+  - packages of a language: Maven Central (`repo.maven.apache.org`, `repo1.maven.org`),
+    `registry.npmjs.org`, `proxy.golang.org`, `sum.golang.org`, `pypi.org`,
+    `files.pythonhosted.org`;
+  - tools the image builds download: `go.dev`, `dl.google.com`, `services.gradle.org`,
+    `packages.adoptium.net`, `deb.nodesource.com`, `download.docker.com`, `download.eclipse.org`,
+    `cdn.playwright.dev`, `more.musl.cc`, `claude.ai`, `downloads.claude.ai`;
+  - the speech model: `huggingface.co` and the hosts under `hf.co`;
+  - the package mirrors of its distribution, and inside the image builds those of Debian, Ubuntu,
+    Alpine and Red Hat's UBI.
 
 **2. Its software**, in this order.
 
@@ -1339,11 +1350,21 @@ inside, so go through it with SSH. The closing report prints these steps with yo
    SOCKS v5, and tick "Proxy DNS when using SOCKS v5".
 3. There, open the login page and register with the one-time token from the report. This user is an
    admin. On a certificate warning, stop: the Let's Encrypt certificate is not there yet.
-4. Open `https://qits.<domain>/onboarding` in the same browser and mint a token for your computer or
-   phone. Redeeming it joins the private network. You then need neither SSH nor the proxy.
+   Registering then opens `https://qits.<domain>/`, where no app answers yet. That is expected: the
+   web app, qits-landing-app, is not part of the bootstrap.
+4. On the server, run the two commands of the report. The first shows the id of your user, the second
+   mints an onboarding token for that id. Mint one for each computer or phone; it works once, within
+   24 hours.
+5. Redeem it. On Linux with Docker, run `curl -fsSL https://public.qits.<domain>/onboarding | sh`
+   there and paste the token when it asks. That installs the `qits` CLI, joins the private network and
+   prints the command to sign in; a browser needs the proxy configuration
+   `http://127.0.0.1:47813/proxy.pac`. On any other computer or phone, install the WireGuard app, open
+   the `pageUrl` from the answer there and import the config the page makes. You then need neither SSH
+   nor its proxy.
 
-The token does not expire. It is also `IDP_REGISTER_TOKEN` in `qits-qits/.qits-bootstrap.env`. If the
-run could not mint one, or it is lost, the report has the command that mints another.
+The register token does not expire. It is also `IDP_REGISTER_TOKEN` in
+`qits-qits/.qits-bootstrap.env`. If the run could not mint one, or it is lost, the report has the
+command that mints another.
 
 **Running again.** After a failure, correct the cause and run the same command. It goes through all
 phases again. Finished ones are skipped or end quickly: images come from Docker's build cache, and

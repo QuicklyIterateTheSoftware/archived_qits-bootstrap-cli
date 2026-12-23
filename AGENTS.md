@@ -275,8 +275,8 @@ forced. Add to that list rather than deviating quietly.
   tag names. A workspace base from before qits-4393 pins the CLI in its pom instead
   (`qits.platform-access-cli-binary.version`): `SeedPhases.cliPin` reads both, and only such a CLI is
   built with Maven. What phase 1 leaves to phase 4 is
-  `PlatformModel.DEFERRED_TO_PHASE_4` — satellites phase 4 still wants built — and what it leaves
-  built nowhere at all is `PlatformModel.NOT_BUILT` — retired or unused model entries; each entry
+  `PlatformModel.DEFERRED_TO_PHASE_4` — satellites the train deploys — and what this boot never
+  releases is `PlatformModel.NOT_BUILT`; each entry
   of either carries its reason, and the summary prints both under their own headings.
   `BootstrapPlanTest` fails a repository the model clones that is in none of the three:
   `SeedPhases.phaseOneBuilds`, `DEFERRED_TO_PHASE_4` or `NOT_BUILT`. Add to one of the three, with

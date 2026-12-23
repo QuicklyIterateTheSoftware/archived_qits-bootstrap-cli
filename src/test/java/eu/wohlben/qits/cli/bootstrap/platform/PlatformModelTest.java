@@ -1330,21 +1330,23 @@ class PlatformModelTest {
     }
 
     /**
-     * <b>{@link PlatformModel#DEFERRED_TO_PHASE_4} holds exactly the brief's five remaining satellites, the boot-order library (qits-3) and qits-3320's remaining two, and
-     * {@link PlatformModel#NOT_BUILT} the unused entry beside them</b>
+     * <b>{@link PlatformModel#DEFERRED_TO_PHASE_4} holds exactly the satellites the train deploys, and
+     * {@link PlatformModel#NOT_BUILT} what this boot never releases</b>
      * (qits-889). The two used to be one list; splitting them keeps "phase 4 still wants this"
-     * apart from "nobody wants this any more", and neither list may claim an entry of the other.
+     * apart from "this boot never does", and neither list may claim an entry of the other.
      */
     @Test
-    void deferredToPhaseFourIsExactlyTheSatellitesAndNotBuiltTheThreeRetiredEntries() {
+    void deferredToPhaseFourIsExactlyTheSatellitesAndNotBuiltWhatTheTrainNeverReleases() {
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet()).containsExactlyInAnyOrder(
-                "stt-goservice", "observability-goservice", "orchestrator-goservice", "landing-app",
-                "bootstrap-javalib", "public",
+                "stt-goservice", "observability-goservice", "orchestrator-goservice",
+                "public",
                 // qits-3320, qits-3709, qits-4662: deployed by the train, and nothing the boot brings up calls them.
                 "egress-goservice", "toggles-goservice");
         // qits-maintenance and qits-release left it: the seed builds them (qits-4061).
         assertThat(PlatformModel.NOT_BUILT.keySet()).containsExactlyInAnyOrder(
-                "oci-workspace-editor");
+                "oci-workspace-editor",
+                // qits-4841: read or pushed, and never released by the train.
+                "landing-app", "bootstrap-javalib");
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet())
                 .doesNotContainAnyElementsOf(PlatformModel.NOT_BUILT.keySet());
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.values())

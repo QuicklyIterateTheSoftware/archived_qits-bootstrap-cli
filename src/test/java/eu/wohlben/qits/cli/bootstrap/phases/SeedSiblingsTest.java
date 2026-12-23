@@ -8,6 +8,7 @@ import eu.wohlben.qits.cli.bootstrap.platform.DeploymentSettings;
 import eu.wohlben.qits.cli.bootstrap.platform.GitModules;
 import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
+import eu.wohlben.qits.cli.bootstrap.platform.MavenPins;
 import eu.wohlben.qits.cli.bootstrap.platform.MuslToolchain;
 import eu.wohlben.qits.cli.bootstrap.platform.NpmSeed;
 import eu.wohlben.qits.cli.bootstrap.platform.PinnedVersions;
@@ -154,6 +155,8 @@ class SeedSiblingsTest {
                 SeedPhases.WORKSPACE_DOCKERFILE, this::workspaces));
         cases.add(check("seed-workspace", PlatformModel.WORKSPACE_DAEMON, "go.mod",
                 this::workspaceModules));
+        cases.add(check("store-seed", null, "the golden masters and pacts of every pom.xml",
+                this::mavenContracts));
         cases.add(check("deployment-settings", null, "the prefix of the platform's Go modules",
                 this::goModulePrefix));
         cases.add(check("deployment-settings", null, "the application of every row",
@@ -498,6 +501,34 @@ class SeedSiblingsTest {
             }
             SeedPhases.seedImageDockerfile(PlatformModel.RELEASE, tree);
             goSources(SeedPhases.goSeedModules(tree));
+        }
+    }
+
+    /**
+     * <b>Every golden master and pact a Maven build of the train pins is one the boot packs</b>
+     * (qits-4841): the build finds it in the new store alone, and nothing else puts the version it
+     * pins there. Every other one is named, not only the first.
+     */
+    private void mavenContracts() throws IOException {
+        Map<String, Set<String>> packed = MavenPins.contractPins(
+                seed.contractPoms(new Recorder()), seed.seedReactors());
+        List<String> missing = new ArrayList<>();
+        for (String name : Stream.concat(boot.estate().order().replays().stream(),
+                boot.estate().deploys().stream()).toList()) {
+            String pom = boot.git.fileAt(boot.state.repoDir(name), "main", PinnedVersions.ROOT_POM);
+            if (pom == null) {
+                continue;
+            }
+            MavenPins.contractPins(List.of(pom), List.of()).forEach((contract, versions) ->
+                    versions.stream()
+                            .filter(version -> !packed.getOrDefault(contract, Set.of())
+                                    .contains(version))
+                            .forEach(version -> missing.add(contract + " " + version
+                                    + " (pinned by " + PlatformModel.repo(name) + ")")));
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("no phase puts these into the new store: "
+                    + String.join("; ", missing));
         }
     }
 

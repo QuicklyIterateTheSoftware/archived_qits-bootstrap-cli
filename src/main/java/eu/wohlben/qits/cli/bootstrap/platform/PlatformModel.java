@@ -300,45 +300,39 @@ public final class PlatformModel {
      * {@link #NOT_BUILT}, and a test holds the three together. A frontend of a deferred service is
      * deferred with it: its bundle ships in that service's image.
      * <p>
-     * The brief's six (five since qits-docs retired, qits-4628) are genuine satellites, each wanted
-     * later; {@code bootstrap-javalib} joined them
-     * in qits-3 on the same terms — its only consumers are a deferred service and this CLI — and
-     * qits-egress and qits-toggles in qits-3320, qits-release in qits-3493. {@link #NOT_BUILT} is the
-     * other half of what that coverage test found: repositories the model clones that nothing
-     * built here is waiting on at all.
+     * Each is a deploy of the train; qits-egress and qits-toggles joined in qits-3320.
+     * {@link #NOT_BUILT} is the other half: repositories the model clones that the train does not
+     * release either.
      */
     public static final Map<String, String> DEFERRED_TO_PHASE_4 = deferred(
             // Speech-to-text: nothing on the platform calls it at runtime.
             "stt-goservice", "speech-to-text — nothing calls it at runtime",
-            // The one public host (qits-3262): no service the boot brings up claims a path on it.
-            "public", "the public host — no service the boot brings up claims a path on it",
+            // The one public host (qits-3262): people download and redeem there, after the boot.
+            "public", "the public host — nothing in the boot itself calls it",
             // Telemetry's sink: every service runs without it; its address only collects.
             "observability-goservice", "the telemetry sink — every service runs without it",
             // Technical processes (the deletion run); a caller of four peers nothing calls (qits-4212).
             ORCHESTRATOR, "technical processes — a scheduled caller nothing waits on",
-            // The apex browser app; no service depends on it. Its PACTS are packed in phase 1.
-            "landing-app", "the apex browser app — no service depends on it (its pacts are packed)",
-            // The boot-order library (qits-3): its jar reaches the store by its release replay.
-            "bootstrap-javalib",
-            "the boot-order library — only this CLI links it",
             // The outbound gateway (qits-3320, qits-3709): the train deploys it. Until then the bootstrap
             // writes the two records it needs (dns-records) and the seed qits-certificates orders
             // at Hetzner directly.
             "egress-goservice", "the outbound gateway — the train deploys it; until then the seed calls Hetzner directly",
-            // Feature toggles (qits-3320, qits-4662): its callers, qits-orchestrator and qits-landing-app, are
-            // deferred themselves.
-            TOGGLES, "feature toggles — its callers qits-orchestrator and qits-landing-app are deferred");
+            // Feature toggles (qits-3320, qits-4662): of its callers, qits-orchestrator is deferred
+            // itself and qits-landing-app is not deployed.
+            TOGGLES, "feature toggles — no service the boot brings up reads one");
 
     /**
      * <b>THE REPOSITORIES THE MODEL CLONES THAT ARE NOT DEFERRED WORK AT ALL, each with the
      * reason</b> (qits-889). {@link #DEFERRED_TO_PHASE_4} is the satellites phase 1 skips because
-     * their turn is later; this is the unused entry the same coverage test found beside them (the
-     * retired workspaces runner and client were two more until they left the wrapper, and the boot
-     * stopped cloning them with it) — nothing ahead ever wants it built, so it is named here
-     * rather than folded into the deferred list it does not belong to. The summary prints both, each under its
-     * own heading, so the gap this list states is "not built (retired)" and not "deferred".
+     * their turn is later; these get no turn: the train releases none of them (qits-4841). The
+     * summary prints both, each under its own heading.
      */
     public static final Map<String, String> NOT_BUILT = deferred(
+            // The web app at the door (qits-4841): the boot reads the repository for its pacts and
+            // does not host it (READ_ONLY_REPOS), so the train cannot release it.
+            "landing-app", "the web app at the door — read for its pacts only",
+            // The boot-order library (qits-3): hosted, and nothing the train releases pins it.
+            "bootstrap-javalib", "the boot-order library — only this CLI links it",
             // qits/workspace-editor: no consumer since qits-1152.
             "oci-workspace-editor", "qits/workspace-editor — no consumer since qits-1152");
 

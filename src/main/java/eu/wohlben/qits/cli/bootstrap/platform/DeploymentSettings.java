@@ -156,6 +156,12 @@ public final class DeploymentSettings {
         // fresh platform.
         String release = PlatformModel.application(PlatformModel.RELEASE);
         settings.add(plain(release, "QITS_RELEASE_STEP_START_TIMEOUT", "1800s"));
+        // The deployer by its alias, not at https://deployments.qits.<domain> (qits-4841): the seed
+        // deployer serves plain http and holds no public name until the train's last deployment,
+        // and the host check of every release before that asks it. The deployed one keeps the alias
+        // and serves http on 8080 beside its TLS, so the row stays right afterwards.
+        settings.add(plain(release, "QITS_RELEASE_DEPLOYMENTS_URL", "http://"
+                + PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, in.envName()) + ":8080"));
         // The key qits-release seals the Android signing key with (qits-2397). A setting of the
         // deployer, so it lives in another database on another volume than the sealed key: a dump
         // of qits-release's database alone opens nothing. Kept in .qits-bootstrap.env, because a

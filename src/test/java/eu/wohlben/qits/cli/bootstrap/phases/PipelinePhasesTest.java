@@ -482,8 +482,11 @@ class PipelinePhasesTest {
     private static String register(String minted, boolean recorded) {
         return String.join("\n", PipelinePhases.registerLines(
                 "https://idp.qits.qits-dev.eu/idp/register", "https://qits.qits-dev.eu",
-                "203.0.113.7", minted, recorded, STATE, PipelinePhases.mintLines(
-                        "http://prod-qits-idp-goservice:8080/idp", "prod", STATE)));
+                "https://public.qits.qits-dev.eu/onboarding", "203.0.113.7", minted, recorded,
+                STATE, PipelinePhases.deviceTokenLines("http://prod-qits-idp-goservice:8080/idp",
+                        "http://prod-qits-onboarding:8080/onboarding", "prod", STATE),
+                PipelinePhases.mintLines("http://prod-qits-idp-goservice:8080/idp", "prod",
+                        STATE)));
     }
 
     /**
@@ -497,7 +500,12 @@ class PipelinePhasesTest {
             assertThat(report).contains("ssh -N -D 1080 <user>@203.0.113.7")
                     .contains("--proxy-server=socks5://127.0.0.1:1080")
                     .contains("https://idp.qits.qits-dev.eu/idp/register")
-                    .contains("https://qits.qits-dev.eu/onboarding")
+                    // The landing app's page is not deployed (qits-4841): the token comes from a
+                    // command and is redeemed on the public host.
+                    .doesNotContain("https://qits.qits-dev.eu/onboarding")
+                    .contains("http://prod-qits-idp-goservice:8080/idp/api/user-subjects")
+                    .contains("http://prod-qits-onboarding:8080/onboarding/api/tokens")
+                    .contains("curl -fsSL https://public.qits.qits-dev.eu/onboarding | sh")
                     .contains("http://prod-qits-idp-goservice:8080/idp/api/register-tokens");
         }
         assertThat(register("", false)).contains("NO token");
@@ -532,6 +540,42 @@ class PipelinePhasesTest {
 
         assertThat(new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
                 .isEqualTo("user = \"prod-qits-bootstrap:0123abcd\"\n");
+    }
+
+    /** The two printed commands of step 4, run by a real shell: what docker's curl is handed. */
+    @Test
+    void theDeviceTokenCommandsAskAsTheBootstrapAndNameTheUser(@TempDir Path dir) throws Exception {
+        BootstrapState state = new BootstrapState(dir.resolve(BootstrapState.FILE_NAME));
+        state.write("prod-qits-bootstrap", "0123abcd");
+        // The one line between the commands is for the person, so the shell skips it.
+        String commands = String.join("\n", PipelinePhases.deviceTokenLines("http://idp/idp",
+                "http://onboarding/onboarding", "prod", state.file().toString()))
+                .replace("Then, with", "# Then, with");
+
+        Process shell = new ProcessBuilder("sh", "-c",
+                "docker() { cat; printf '%s\\n' \"$@\"; }\n" + commands)
+                .redirectErrorStream(true).start();
+
+        String curl = """
+                user = "prod-qits-bootstrap:0123abcd"
+                run
+                -i
+                --rm
+                --network
+                qits-private
+                curlimages/curl
+                -sS
+                -K
+                -
+                """;
+        assertThat(new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
+                .isEqualTo(curl + "http://idp/idp/api/user-subjects\n" + curl + """
+                        -H
+                        Content-Type: application/json
+                        -d
+                        {"kind":"DEVICE","label":"first","ownerUserId":"<subject>"}
+                        http://onboarding/onboarding/api/tokens
+                        """);
     }
 
     // --- the domain in the closing report ---------------------------------------------------------
@@ -801,7 +845,7 @@ class PipelinePhasesTest {
      * <b>The covered / NOT-covered column is gone, and its instruction with it.</b> Every project
      * is covered by construction now, so a per-project verdict would be a column that always says
      * one thing — and the old advice, "add QITS_ACME_EXTRA_SANS=<app>.<slug> and rerun", would
-     * send a person to spend a SAN on a name the edge already derives.
+     * send a person to spend a SAN on a name that is derived already.
      */
     @Test
     void noProjectIsPrintedAsMissingFromTheCertificateAnyMore() {
@@ -815,8 +859,8 @@ class PipelinePhasesTest {
 
     /**
      * <b>A project created later needs nothing done to it, and the report says which act covers
-     * it</b>: the creation event triggers the edge's next order. It is not a rerun of this boot and
-     * not a restart of the edge, which is exactly what the retired advice used to ask for.
+     * it</b>: the creation event triggers the next order. It is not a rerun of this boot and
+     * not a restart, which is exactly what the retired advice used to ask for.
      */
     @Test
     void theReportSaysANewProjectIsCoveredByItsOwnCreationEvent() {
@@ -824,7 +868,7 @@ class PipelinePhasesTest {
                 List.of());
 
         assertThat(report).contains("COVERED TOO")
-                .contains("triggers the edge's next order")
+                .contains("triggers the next order")
                 .doesNotContain("renewal or a restart, not a deploy")
                 .doesNotContain("browser refuses");
     }
@@ -930,6 +974,7 @@ class PipelinePhasesTest {
                 "qits-projects-goservice/prod/QITS_EVENTSTREAM_NAME_PREFIX",
                 // qits-release waits for a step's start (qits-4061).
                 "qits-release/prod/QITS_RELEASE_STEP_START_TIMEOUT",
+                "qits-release/prod/QITS_RELEASE_DEPLOYMENTS_URL",
                 // The sealing key, made on this first run and recorded (qits-2397).
                 "qits-release/prod/QITS_RELEASE_SEALING_KEY",
                 // qits-dns writes the zone (qits-3256, D6).
@@ -946,7 +991,7 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).deploymentSettings().action().run(ctx);
 
         List<String> puts = http.calls.stream().filter(call -> call.startsWith("PUT ")).toList();
-        assertThat(puts).hasSize(15).allMatch(call -> call.startsWith("PUT " + base));
+        assertThat(puts).hasSize(16).allMatch(call -> call.startsWith("PUT " + base));
         BootstrapState recorded = new BootstrapState(temp.resolve(BootstrapState.FILE_NAME));
         recorded.read();
         String sealingKey = recorded.value(BootstrapState.RELEASE_SEALING_KEY).orElseThrow();
@@ -985,7 +1030,7 @@ class PipelinePhasesTest {
                 .doesNotContain(boot.config.pushToken())
                 .doesNotContain(sealingKey)
                 .contains("qits-deployments-goservice QITS_PLATFORM_DEPLOYMENTS_POSTGRES_ADMIN_PASSWORD (secret)");
-        assertThat(ctx.note).isEqualTo("14 settings");
+        assertThat(ctx.note).isEqualTo("15 settings");
 
         // A rerun writes the same sealing key: a different one would leave the sealed signing
         // key unreadable.
@@ -1540,7 +1585,7 @@ class PipelinePhasesTest {
     }
 
     /**
-     * <b>The closing report says where the progress page went</b> when edge-tls-handoff moved it —
+     * <b>The closing report says where the progress page went</b> when registry-tls-handoff moved it —
      * and says nothing about it when this run moved nothing.
      */
     @Test
@@ -1630,7 +1675,9 @@ class PipelinePhasesTest {
         new PipelinePhases(boot).summary().action().run(ctx);
 
         assertThat(ctx.lines).anyMatch(line ->
-                line.startsWith("edge:      https://qits.qits-dev.eu/"));
+                line.startsWith("door:      https://qits.qits-dev.eu/"));
+        // The edges are retired (qits-3261), and qits-ci with them.
+        assertThat(ctx.lines).noneMatch(line -> line.contains("edge") || line.contains(" ci,"));
         assertThat(ctx.lines).anyMatch(line ->
                 line.startsWith("sign in:   https://idp.qits.qits-dev.eu/idp/login"));
         // THE qits PROJECT HAS ENVIRONMENTS DISABLED, so no browser name spells the env:
@@ -4836,14 +4883,18 @@ class PipelinePhasesTest {
     }
 
     /**
-     * The summary states what phase 1 did not build, every entry with its reason — the deferred
-     * six under their own heading, the three retired or unused entries under theirs.
+     * The summary states what phase 1 did not build, every entry with its reason — what the
+     * train deployed under its own heading, what this boot never releases under another.
      */
     @Test
     void theSummaryNamesWhatPhaseOneDeferred() {
         List<String> lines = PipelinePhases.deferredLines();
 
-        assertThat(lines.getFirst()).startsWith("deferred:");
+        assertThat(lines.getFirst()).startsWith("deferred:").contains("the train");
+        // The train cannot release what the boot only reads (qits-4841).
+        assertThat(lines.indexOf("not built: this boot built and deployed none of these:"))
+                .isPositive().isLessThan(lines.indexOf("             qits-landing-app — "
+                        + PlatformModel.NOT_BUILT.get("landing-app")));
         assertThat(lines).hasSize(
                 PlatformModel.DEFERRED_TO_PHASE_4.size() + PlatformModel.NOT_BUILT.size() + 2);
         assertThat(lines).anyMatch(line -> line.startsWith("not built:"));

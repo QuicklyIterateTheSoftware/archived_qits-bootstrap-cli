@@ -930,25 +930,27 @@ class BootstrapPlanTest {
                     .isTrue();
         }
         // The brief's, each with its one-line reason.
-        assertThat(deferred).containsKeys("stt-goservice", "observability-goservice", "orchestrator-goservice",
-                "landing-app");
+        assertThat(deferred).containsKeys("stt-goservice", "observability-goservice", "orchestrator-goservice");
         // The train needs these two, so the seed builds them (qits-4061).
         assertThat(built).containsKeys("maintenance-goservice", "release");
         assertThat(deferred.values()).allSatisfy(reason -> assertThat(reason).isNotBlank());
-        // The unused entry, with its one-line reason, and exactly it: the retired workspaces runner
-        // and client left with their submodules, so the boot clones neither and lists neither.
+        // What the train never releases, each with its one-line reason (qits-4841).
         // The retired edge left the estate (qits-3261), so the boot clones it no more.
-        assertThat(notBuilt).containsOnlyKeys("oci-workspace-editor");
+        assertThat(notBuilt).containsOnlyKeys("oci-workspace-editor", "landing-app",
+                "bootstrap-javalib");
+        // Each heading of the summary is true: the train deploys the first list, and none of the other.
+        assertThat(estate.deploys()).containsAll(deferred.keySet())
+                .doesNotContainAnyElementsOf(notBuilt.keySet());
+        assertThat(estate.order().replays()).doesNotContainAnyElementsOf(notBuilt.keySet());
         assertThat(notBuilt.keySet()).allSatisfy(name ->
                 assertThat(estate.sourceRepos()).as("%s is a repository the boot clones", name)
                         .contains(name));
         assertThat(notBuilt.values()).allSatisfy(reason -> assertThat(reason).isNotBlank());
-        // Nothing is both: a deferred repository phase 1 also built would be a stale entry —
-        // except landing-app, whose PACTS phase 1 packs while the app itself is deferred.
-        assertThat(deferred.keySet().stream().filter(built::containsKey))
+        // Nothing is both: a deferred repository phase 1 also built would be a stale entry.
+        assertThat(deferred.keySet().stream().filter(built::containsKey)).isEmpty();
+        // Nor is a not-built one, except landing-app, whose PACTS phase 1 packs.
+        assertThat(notBuilt.keySet().stream().filter(built::containsKey))
                 .containsExactly("landing-app");
-        // Nothing not-built is also built in phase 1: that would be a stale entry too.
-        assertThat(notBuilt.keySet().stream().filter(built::containsKey)).isEmpty();
         // The Go workspaces service is among the built, with its images and the Go library it
         // adds (qits-3354); the Java one and the retired configuration store are not in the model.
         assertThat(built).doesNotContainKeys("configuration", "spa-configuration", "workspaces",
