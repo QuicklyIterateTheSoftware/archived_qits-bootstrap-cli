@@ -58,7 +58,7 @@ class ComposeTemplateTest {
         values.put("PG_WORKSPACES_EVENTSTREAM_PASSWORD", "3c3c3c3c3c3c3c3c");
         // The idp derives its own issuer from QITS_DOMAIN now (qits-730); IDP_DIAL is still what
         // every consumer dials.
-        values.put("IDP_DIAL", "http://" + ENV + "-qits-idp:8080/idp");
+        values.put("IDP_DIAL", "http://" + ENV + "-qits-idp-goservice:8080/idp");
         // The Go git host's storage, as its deployments.yml names it (qits-3155).
         values.put("GITHOST_DATABASE", "qits_githost_goservice");
         values.put("GITHOST_EVENTSTREAM_DATABASE", "qits_githost_goservice_eventstream");
@@ -237,9 +237,9 @@ class ComposeTemplateTest {
     @Test
     void everySeedServiceIsHandedItsOwnIdpClientAndTheIdpItsSeedPair() {
         String compose = ComposeTemplate.compose(tokens());
-        String issuer = "http://" + ENV + "-qits-idp:8080/idp";
+        String issuer = "http://" + ENV + "-qits-idp-goservice:8080/idp";
 
-        assertThat(serviceBlock(compose, ENV + "-qits-idp"))
+        assertThat(serviceBlock(compose, ENV + "-qits-idp-goservice"))
                 .contains("QITS_IDP_SEED_CLIENT_ID: \"prod-qits-bootstrap\"")
                 .contains("QITS_IDP_SEED_CLIENT_SECRET: \"secret-prod-qits-bootstrap\"");
 
@@ -251,7 +251,7 @@ class ComposeTemplateTest {
         byService.put(ENV + "-qits-certificates-goservice", ENV + "-qits-certificates-goservice");
         // qits-system joined on 2026-10-23 (qits-1547): its targets module commissions every
         // target's credentials with this client.
-        byService.put(ENV + "-qits-system", ENV + "-qits-system");
+        byService.put(ENV + "-qits-system-go", ENV + "-qits-system-go");
         // qits-workspaces joined on 2026-10-30 (qits-889): its deployments.yml declares
         // idp:client, and every peer call it makes carries a bearer minted from it. The Go
         // service since qits-3354, under its own application.
@@ -366,7 +366,7 @@ class ComposeTemplateTest {
                 .contains("qits-net:")
                 .contains("qits-private:")
                 .contains("- " + ENV + "-qits-certificates");
-        assertThat(serviceBlock(compose, ENV + "-qits-system"))
+        assertThat(serviceBlock(compose, ENV + "-qits-system-go"))
                 .contains("networks: [qits-net, qits-private]");
     }
 
@@ -563,7 +563,7 @@ class ComposeTemplateTest {
         assertThat(artifacts).contains("- qits-certificates-seed-tls:/run/qits/seed-tls:ro")
                 .contains("QITS_TLS_CERT_FILE: /run/qits/seed-tls/current/tls.crt")
                 .contains("QITS_SERVED_HOSTS: registry.qits.")
-                .contains("QITS_RESOURCE_IDP_URL: http://" + ENV + "-qits-idp:8080/idp");
+                .contains("QITS_RESOURCE_IDP_URL: http://" + ENV + "-qits-idp-goservice:8080/idp");
         assertThat(compose).contains("\n  qits-certificates-ca:\n    name: qits-certificates-ca\n")
                 .contains("\n  qits-certificates-seed-tls:\n    name: qits-certificates-seed-tls\n");
     }
@@ -716,7 +716,7 @@ class ComposeTemplateTest {
      * which is one address per platform rather than one per service.
      */
     @Test
-    void noServiceIsToldAnAudienceAndEachCarriesTheGateAndTheIssuer() {
+    void noServiceIsToldAnAudience() {
         String compose = ComposeTemplate.compose(tokens());
 
         // The KEYS rather than the text: the comments that explain the absence name the variable,
@@ -724,9 +724,26 @@ class ComposeTemplateTest {
         assertThat(compose.lines().filter(line -> !line.strip().startsWith("#")))
                 .noneMatch(line -> line.contains("QITS_AUTH_MACHINE_AUDIENCE"));
 
-        assertThat(serviceBlock(compose, ENV + "-qits-system"))
-                .contains("QITS_AUTH_MACHINE_REQUIRED: \"true\"")
-                .contains("QUARKUS_OIDC_AUTH_SERVER_URL: http://prod-qits-idp:8080/idp");
+        assertThat(serviceBlock(compose, ENV + "-qits-system-go"))
+                .contains("QITS_AUTH_MACHINE_REQUIRED: \"true\"");
+    }
+
+    /**
+     * <b>What the Go qits-system reads, and nothing of the Java one</b> (qits-4784): the issuer is
+     * where its idp triple points, the glances image is its own pin, and it samples every service
+     * container's memory from the host's cgroup tree.
+     */
+    @Test
+    void theSeedSystemIsTheGoServiceWithWhatItReads() {
+        String block = serviceBlock(ComposeTemplate.compose(tokens()), ENV + "-qits-system-go");
+
+        assertThat(settings(block)).noneMatch(line -> line.contains("QUARKUS_")
+                || line.contains("QITS_SYSTEM_GLANCES_IMAGE_VERSION"));
+        assertThat(block).contains("QITS_RESOURCE_IDP_URL: http://prod-qits-idp-goservice:8080/idp")
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-system-go")
+                .contains("QITS_ENVIRONMENT: prod").contains("QITS_DOMAIN: " + DOMAIN)
+                .contains("- /var/run/docker.sock:/var/run/docker.sock")
+                .contains("- /sys/fs/cgroup:/qits/host-cgroup:ro");
     }
 
     /**
@@ -820,9 +837,9 @@ class ComposeTemplateTest {
         assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
                 .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-deployments-goservice")
                 .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-" + ENV + "-qits-deployments-goservice\"");
-        assertThat(serviceBlock(compose, ENV + "-qits-system"))
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-system")
-                .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-prod-qits-system\"");
+        assertThat(serviceBlock(compose, ENV + "-qits-system-go"))
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: prod-qits-system-go")
+                .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-prod-qits-system-go\"");
     }
 
     /**
@@ -891,7 +908,7 @@ class ComposeTemplateTest {
         // qits-certificates and the idp by name as well: both derive names from it, and a sweep
         // that silently covered neither would still pass the count above.
         assertThat(serviceBlock(domain, ENV + "-qits-certificates-goservice")).contains("QITS_DOMAIN: " + DOMAIN);
-        assertThat(serviceBlock(domain, ENV + "-qits-idp")).contains("QITS_DOMAIN: " + DOMAIN);
+        assertThat(serviceBlock(domain, ENV + "-qits-idp-goservice")).contains("QITS_DOMAIN: " + DOMAIN);
         // And NOT the upstream postgres image, which is no qits application.
         assertThat(serviceBlock(domain, ENV + "-qits-oci-postgresql-private"))
                 .doesNotContain("QITS_DOMAIN");
@@ -909,7 +926,7 @@ class ComposeTemplateTest {
     void noPullerIsGivenADockerConfigVolume() {
         String compose = ComposeTemplate.compose(tokens());
         String deployer = serviceBlock(compose, ENV + "-qits-deployments-goservice");
-        String system = serviceBlock(compose, ENV + "-qits-system");
+        String system = serviceBlock(compose, ENV + "-qits-system-go");
 
         assertThat(deployer).doesNotContain("DOCKER_CONFIG")
                 .doesNotContain("qits-deployments-config");
@@ -1180,7 +1197,7 @@ class ComposeTemplateTest {
     @Test
     void theSeedsDatabaseConsumersAreHandedTheirTriples() {
         String compose = ComposeTemplate.compose(tokens());
-        String idp = serviceBlock(compose, ENV + "-qits-idp");
+        String idp = serviceBlock(compose, ENV + "-qits-idp-goservice");
 
         // qits-ci's two stores left the seed with it (qits-4058).
         assertThat(compose).doesNotContain("qits_ci");
@@ -1276,14 +1293,14 @@ class ComposeTemplateTest {
         // Its own idp client, and its peers at their aliases: the names it derives from the
         // domain are the edge's, which this seed container does not resolve.
         assertThat(block)
-                .contains("QITS_RESOURCE_IDP_URL: http://prod-qits-idp:8080/idp")
+                .contains("QITS_RESOURCE_IDP_URL: http://prod-qits-idp-goservice:8080/idp")
                 .contains("QITS_RESOURCE_IDP_CLIENT_ID: " + ENV + "-qits-projects-goservice")
                 .contains("QITS_RESOURCE_IDP_CLIENT_SECRET: \"secret-" + ENV
                         + "-qits-projects-goservice\"")
                 .contains("QITS_PROJECTS_GITHOST_URL: http://" + ENV + "-qits-githost-goservice:8080")
                 .contains("QITS_PROJECTS_WORKSPACES_URL: http://" + ENV
                         + "-qits-workspaces-goservice:8080")
-                .contains("QITS_PROJECTS_SYSTEM_URL: http://" + ENV + "-qits-system:8080")
+                .contains("QITS_PROJECTS_SYSTEM_URL: http://" + ENV + "-qits-system-go:8080")
                 .contains("QITS_EVENTS_URL: http://" + ENV + "-qits-events-goservice:8080")
                 .contains("networks: [qits-net, qits-private]");
         // What it owns, as the deployment settings say, and event names with no prefix.
@@ -1320,6 +1337,10 @@ class ComposeTemplateTest {
             // (qits-certificates, qits-network-access), so there is no service to look for
             // either, and serviceBlock refuses an empty one.
             if (PlatformModel.SEED_DEPLOY_ONLY.contains(name)) {
+                continue;
+            }
+            // These two derive the address from QITS_DOMAIN and read no such name (qits-4784).
+            if (name.equals("idp") || name.equals("system")) {
                 continue;
             }
             assertThat(serviceBlock(compose, PlatformModel.wireAlias(name, ENV)))
@@ -1393,9 +1414,9 @@ class ComposeTemplateTest {
                 // registry vhost any more — it derives registry.qits.<domain> itself, from
                 // QITS_DOMAIN, which carries no tier.
         assertThat(ComposeTemplate.compose(other))
-                .contains("\n  preprod-qits-system:\n")
+                .contains("\n  preprod-qits-system-go:\n")
                 .contains("\n  preprod-qits-certificates-goservice:\n")
-                .contains("QITS_RESOURCE_IDP_CLIENT_ID: preprod-qits-system")
+                .contains("QITS_RESOURCE_IDP_CLIENT_ID: preprod-qits-system-go")
                 .doesNotContain("QITS_ARTIFACTS_REGISTRY_HOST");
     }
 
@@ -1454,7 +1475,7 @@ class ComposeTemplateTest {
                         + "prod-qits-oci-postgresql-private:5432/qits_workspaces_goservice_eventstream")
                 .contains("QITS_RESOURCE_EVENTSTREAM_USERNAME: qits_workspaces_goservice_eventstream")
                 .contains("QITS_RESOURCE_EVENTSTREAM_PASSWORD: \"3c3c3c3c3c3c3c3c\"")
-                .contains("QITS_SYSTEM_URL: http://prod-qits-system:8080")
+                .contains("QITS_SYSTEM_URL: http://prod-qits-system-go:8080")
                 .contains("QITS_PROJECTS_URL: http://prod-qits-projects-goservice:8080")
                 .contains("QITS_GITHOST_URL: http://prod-qits-githost-goservice:8080")
                 .contains("QITS_EVENTS_URL: http://prod-qits-events-goservice:8080")

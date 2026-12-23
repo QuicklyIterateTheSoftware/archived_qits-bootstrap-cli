@@ -58,7 +58,7 @@ public final class CheckoutProjectSource implements ProjectSource {
      * The one postgres server is the private one (qits-4323).
      */
     public static final Map<String, String> RESOURCE_PROVIDERS =
-            Map.of("postgresql", "qits-oci-postgresql-private", "idp", "qits-idp");
+            Map.of("postgresql", "qits-oci-postgresql-private", "idp", "qits-idp-goservice");
 
     // INTERNAL VS EXTERNAL IS A NAME RULE. These three restate qits-maintenance-service's
     // maintenance/src/main/resources/META-INF/microprofile-config.properties:145-147

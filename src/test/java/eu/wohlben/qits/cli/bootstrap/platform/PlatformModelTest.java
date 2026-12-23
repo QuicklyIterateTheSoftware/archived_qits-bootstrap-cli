@@ -26,17 +26,17 @@ class PlatformModelTest {
         assertThat(PlatformModel.repoPath(PlatformModel.DEPLOYMENTS))
                 .isEqualTo("services/qits-deployments-goservice");
         assertThat(PlatformModel.repoPath("idp"))
-                .isEqualTo("services/qits-idp-service");
+                .isEqualTo("services/qits-idp-goservice");
         // The byte plane's own, each in the directory its ROLE puts it in: one library and two
         // services, whatever plane the services are on.
         assertThat(PlatformModel.repoPath(PlatformModel.GITHOST)).isEqualTo("services/qits-githost-goservice");
         // A service: services/ and docker/Dockerfile, and its wire alias carries the tier.
         assertThat(PlatformModel.repoPath("system"))
-                .isEqualTo("services/qits-system-service");
+                .isEqualTo("services/qits-system-goservice");
         assertThat(PlatformModel.dockerfilePath("system")).isEqualTo("docker/Dockerfile");
-        assertThat(PlatformModel.wireAlias("system", "prod")).isEqualTo("prod-qits-system");
+        assertThat(PlatformModel.wireAlias("system", "prod")).isEqualTo("prod-qits-system-go");
         assertThat(PlatformModel.pdNamePrefix("system", "prod"))
-                .isEqualTo("qits-pd-prod-qits-system-");
+                .isEqualTo("qits-pd-prod-qits-system-go-");
         // The unified Go agent daemon (qits-4214). The default arm would clone services/ from
         // GitHub and the sources phase would fail on a directory nobody has.
         assertThat(PlatformModel.repoPath("workspace-godaemon"))
@@ -104,11 +104,11 @@ class PlatformModelTest {
         assertThat(PlatformModel.pdNamePrefix(PlatformModel.DEPLOYMENTS, "dev"))
                 .isEqualTo("qits-pd-dev-qits-deployments-goservice-");
 
-        // A PLATFORM service, where the plane changes sides: the repository carries it as a
-        // modifier before the role, the application keeps the prefix it has always answered to.
-        assertThat(PlatformModel.repo("idp")).isEqualTo("qits-idp-service");
-        assertThat(PlatformModel.application("idp")).isEqualTo("qits-idp");
-        assertThat(PlatformModel.wireAlias("idp", "dev")).isEqualTo("dev-qits-idp");
+        // The Go idp (qits-4785): its deployments.yml declares its application, which is the
+        // repository's name.
+        assertThat(PlatformModel.repo("idp")).isEqualTo("qits-idp-goservice");
+        assertThat(PlatformModel.application("idp")).isEqualTo("qits-idp-goservice");
+        assertThat(PlatformModel.wireAlias("idp", "dev")).isEqualTo("dev-qits-idp-goservice");
 
         // The deployer and the bus say no plane at all on the application side and never will —
         // The application name is the authority, and the repository name now agrees with it.
@@ -142,7 +142,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.wireAlias("ci", "dev")).isEqualTo("dev-qits-ci");
         // The idp, which was the last application anybody would have qualified by hand: it was the
         // bare qits-platform-idp for as long as the plane existed.
-        assertThat(PlatformModel.wireAlias("idp", "dev")).isEqualTo("dev-qits-idp");
+        assertThat(PlatformModel.wireAlias("idp", "dev")).isEqualTo("dev-qits-idp-goservice");
 
         // Swept rather than listed, over every deployable there is — which is the point: there is
         // no second list to fall out of step with, because there is no second kind of service.
@@ -152,10 +152,9 @@ class PlatformModelTest {
                     .isEqualTo("preprod-" + PlatformModel.application(app));
         }
 
-        // AND THE APPLICATIONS REALLY ARE RENAMED, which is the half the qualifier hides. The six
-        // that carried the plane as a PREFIX answer to the bare component now: qits-platform-idp is
-        // qits-idp, so its address is dev-qits-idp and not dev-qits-platform-idp.
-        for (String app : List.of("idp", "edge", "mirror", "maintenance", "orchestrator", "system")) {
+        // AND THE APPLICATIONS REALLY ARE RENAMED, which is the half the qualifier hides. Those
+        // that carried the plane as a PREFIX answer to the bare component now.
+        for (String app : List.of("edge", "mirror", "maintenance", "orchestrator")) {
             assertThat(PlatformModel.application(app))
                     .as("the application name of %s", app)
                     .isEqualTo("qits-" + app)
@@ -240,7 +239,7 @@ class PlatformModelTest {
         Map<String, String> tokens = PlatformModel.modelTokens("dev", ESTATE);
         assertThat(tokens).containsEntry("PG_HOST_IDP", "dev-qits-oci-postgresql-private")
                 .containsEntry("PG_HOST_GITHOST_GOSERVICE", "dev-qits-oci-postgresql-private")
-                .containsEntry("PG_HOST_STT", "dev-qits-oci-postgresql-private");
+                .containsEntry("PG_HOST_STT_GOSERVICE", "dev-qits-oci-postgresql-private");
         tokens.entrySet().stream().filter(token -> token.getKey().startsWith("PG_HOST_"))
                 .forEach(token -> assertThat(token.getValue()).as(token.getKey())
                         .isEqualTo("dev-qits-oci-postgresql-private"));
@@ -310,22 +309,25 @@ class PlatformModelTest {
         expected.put("public", "qits-public-service");
         // The Go service since qits-3155; the Java one is read no more (qits-3299).
         expected.put("githost-goservice", "qits-githost-goservice");
-        expected.put("observability", "qits-observability-service");
         // The Go service since qits-3398; the Java one is retired and no part of the model.
         expected.put("projects-goservice", "qits-projects-goservice");
-        expected.put("stt", "qits-stt-service");
         // The Go service since qits-3354; the Java one is no part of the model.
         expected.put("workspaces-goservice", "qits-workspaces-goservice");
         // The Go service since qits-4281; the Java one is retired and no part of the model.
         expected.put("deployments-goservice", "qits-deployments-goservice");
         // The Go service since qits-3707; the Java one is retired and no part of the model.
         expected.put("events-goservice", "qits-events-goservice");
-        expected.put("idp", "qits-idp-service");
+        expected.put("idp", "qits-idp-goservice");
         // The Go service since qits-4039; the Java one is retired and no part of the model.
         expected.put("maintenance-goservice", "qits-maintenance-goservice");
         // The Go service since qits-4212; the Java one is retired and no part of the model.
         expected.put("orchestrator-goservice", "qits-orchestrator-goservice");
-        expected.put("system", "qits-system-service");
+        expected.put("system", "qits-system-goservice");
+        // The Go services by the plain derivation; the Java ones are retired (qits-4784).
+        expected.put("observability-goservice", "qits-observability-goservice");
+        expected.put("stt-goservice", "qits-stt-goservice");
+        // Seed-deployed since qits-4784; its application drops the role (qits-4789).
+        expected.put("onboarding", "qits-onboarding-goservice");
         // The frontends. Both model spellings collapse into one grammar: a client takes its
         // service's component and plane.
         expected.put("spa-idp", "qits-idp-frontend");
@@ -417,7 +419,7 @@ class PlatformModelTest {
         // The platform shape DROPS the tier segment rather than filling it — the repository name
         // carries the plane, so qits-pd-platform-qits-idp- would say it twice.
         assertThat(PlatformModel.pdNamePrefix("idp", "prod"))
-                .isEqualTo("qits-pd-prod-qits-idp-");
+                .isEqualTo("qits-pd-prod-qits-idp-goservice-");
         assertThat(PlatformModel.pdNamePrefix("edge", "prod"))
                 .isEqualTo("qits-pd-prod-qits-edge-");
         assertThat(PlatformModel.pdNamePrefix("workspaces", "prod"))
@@ -470,13 +472,13 @@ class PlatformModelTest {
     @Test
     void everyDeployableIsAnOrdinaryServiceOfTheOneEnvironment() {
         assertThat(ESTATE.deploys()).containsExactlyInAnyOrder(
-                "observability", "idp", "stt", "projects-goservice",
+                "observability-goservice", "idp", "stt-goservice", "projects-goservice",
                 "workspaces-goservice", "events-goservice", "artifacts-goservice",
                 "githost-goservice",
                 "orchestrator-goservice", "maintenance-goservice", "system",
                 "deployments-goservice", "certificates-goservice", "network-access-goservice",
                 "dns", "gateway", "public", "egress-goservice", "toggles-goservice",
-                "platform-access-monorepo", "release");
+                "platform-access-monorepo", "release", "onboarding");
         // The chain's three deploy as the application their deployments.yml names, never as the
         // repository: the train waits for that row (qits-3256, qits-3259, qits-3262).
         assertThat(PlatformModel.application("dns")).isEqualTo("qits-dns");
@@ -556,9 +558,9 @@ class PlatformModelTest {
                 "artifacts-goservice", "githost-goservice", "projects-goservice",
                 "deployments-goservice", "idp", "certificates-goservice", "events-goservice", "system",
                 "workspaces-goservice", "network-access-goservice", "gateway", "dns", "maintenance-goservice",
-                "release", "oci-postgresql");
+                "release", "onboarding", "oci-postgresql");
         assertThat(PlatformModel.SEED_DEPLOY_ONLY).containsExactlyInAnyOrder("network-access-goservice",
-                "gateway", "dns", "maintenance-goservice", "release");
+                "onboarding", "gateway", "dns", "maintenance-goservice", "release");
         // qits-public is a train deploy, never seeded: no service the boot brings up claims a
         // path on it.
         assertThat(PlatformModel.CORE).doesNotContain("public");
@@ -585,7 +587,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.SEED_DEPLOYED).containsExactly(
                 "idp", "certificates-goservice", "projects-goservice", "workspaces-goservice", "events-goservice", "dns",
                 "githost-goservice", "system", "network-access-goservice",
-                "gateway", "maintenance-goservice", "release", "artifacts-goservice");
+                "onboarding", "gateway", "maintenance-goservice", "release", "artifacts-goservice");
         // The registry's seed deploy waits for host-join (qits-3273), and it is the last of this
         // list. qits-maintenance's and qits-release's wait for the target (qits-4061).
         assertThat(PlatformModel.SEED_DEPLOYED_FOR_THE_TRAIN)
@@ -629,7 +631,7 @@ class PlatformModelTest {
         // fails the seed build minutes in, which is how the deployments client's rename was found.
         // The idp's login/register client landed on 2026-08-14, prebuilt-dist shape like the rest.
         assertThat(PlatformModel.seedUiPath("idp"))
-                .isEqualTo("service/src/main/webui/dist/qits-platform-spa-idp/browser");
+                .isEqualTo("webui/dist/qits-platform-spa-idp/browser");
         // The Java qits-projects had its client in the seed; the Go service (qits-3398) has none.
         assertThat(PlatformModel.seedUiPath(PlatformModel.PROJECTS)).isEmpty();
         // No client, and empty is the answer that says so: a seed build must not be made to
@@ -652,7 +654,7 @@ class PlatformModelTest {
      */
     @Test
     void aSeedClientIsBuiltFromTheWebuiAboveItsBundle() {
-        assertThat(PlatformModel.seedWebuiPath("idp")).isEqualTo("service/src/main/webui");
+        assertThat(PlatformModel.seedWebuiPath("idp")).isEqualTo("webui");
         assertThat(PlatformModel.seedBundlePath("idp"))
                 .isEqualTo("dist/qits-platform-spa-idp/browser");
         assertThat(PlatformModel.seedWebuiPath("edge")).isEmpty();
@@ -729,7 +731,7 @@ class PlatformModelTest {
     }
 
     /**
-     * The wire contract qits-system compiles against, one module of a daemon's reactor. The other
+     * The target runner's wire contract, one module of a daemon's reactor. The other
      * module is a native binary, which the seed has no reason to build for a jar. qits-ci's
      * daemon contract left with qits-ci (qits-4058).
      */
@@ -780,17 +782,16 @@ class PlatformModelTest {
     /**
      * <b>qits-system-runner-daemon, added on 2026-10-23 (qits-1535): a release publisher, never a
      * deployable.</b> The target phase starts {@code qits/qits-system-runner} at the version
-     * qits-system pins, and only this repository's release run puts it in the store — so it is
-     * replayed before the train, and the replay asks for the image AND the protocol jar
-     * qits-system's own build resolves.
+     * qits-system pins, which the seed builds and pushes to the store. It is pushed and no replay
+     * since qits-4784: the Go qits-system pins the image in a file the derivation does not read, and
+     * compiles against no jar of it.
      */
     @Test
-    void theSystemRunnerDaemonIsAReplayedImagePublisher() {
+    void theSystemRunnerDaemonIsAPushedImagePublisher() {
         assertThat(ESTATE.order().pushes()).contains("system-runner-daemon");
         assertThat(ESTATE.deploys()).doesNotContain("system-runner-daemon");
-        // A replay by the membership rule: qits-system pins its protocol jar at a release.
-        assertThat(ESTATE.order().replays()).contains("system-runner-daemon");
-        // What its replay asks the registry for: the image and the jar its release.yml declares.
+        assertThat(ESTATE.order().replays()).doesNotContain("system-runner-daemon");
+        // The image and the jar its release.yml declares.
         assertThat(ESTATE.publishes("system-runner-daemon")).containsExactlyInAnyOrder(
                 new Coordinate(Ecosystem.DOCKER, "qits/qits-system-runner"),
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-system-runner-protocol"));
@@ -798,7 +799,7 @@ class PlatformModelTest {
                 .isEqualTo("qits-system-runner-daemon");
         assertThat(PlatformModel.repoPath("system-runner-daemon"))
                 .isEqualTo("daemons/qits-system-runner-daemon");
-        assertThat(ESTATE.carriesVersionIdentity("system-runner-daemon")).isTrue();
+        assertThat(ESTATE.carriesVersionIdentity("system-runner-daemon")).isFalse();
     }
 
     /**
@@ -900,7 +901,7 @@ class PlatformModelTest {
         // The idp mints every later application's tokens: each declares idp:client, a RUNTIME
         // edge. Observability declares none and is ordered by nothing — "observability first"
         // was a preference for quiet OTLP warnings, dropped with the list (qits-3).
-        ESTATE.deploys().stream().filter(app -> !app.equals("idp") && !app.equals("observability"))
+        ESTATE.deploys().stream().filter(app -> !app.equals("idp") && !app.equals("observability-goservice"))
                 .forEach(app -> deploysBefore("idp", app, "idp:client"));
         deploysBefore(PlatformModel.ARTIFACTS, PlatformModel.GITHOST, "the byte plane's build path");
         // No adjacency is asserted: the byte plane's three are ordered, never required to sit
@@ -918,7 +919,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS).contains(PlatformModel.DEPLOYMENTS, "system");
         // The id IS the wire alias, which is why there is one derivation and no second list.
         assertThat(PlatformModel.wireAlias(PlatformModel.DEPLOYMENTS, "prod")).isEqualTo("prod-qits-deployments-goservice");
-        assertThat(PlatformModel.wireAlias("system", "prod")).isEqualTo("prod-qits-system");
+        assertThat(PlatformModel.wireAlias("system", "prod")).isEqualTo("prod-qits-system-go");
     }
 
     /**
@@ -1043,16 +1044,16 @@ class PlatformModelTest {
         // It carries version identity, so a restoring boot stands it at its newest release.
         assertThat(ESTATE.carriesVersionIdentity("system")).isTrue();
         // A platform service: what it shows is a MACHINE, which has no per-tier half.
-        assertThat(PlatformModel.wireAlias("system", "dev")).isEqualTo("dev-qits-system");
+        assertThat(PlatformModel.wireAlias("system", "dev")).isEqualTo("dev-qits-system-go");
         assertThat(PlatformModel.wireAlias("system", "prod"))
-                .isEqualTo("prod-qits-system");
+                .isEqualTo("prod-qits-system-go");
         assertThat(PlatformModel.wireAlias("system", "preprod"))
-                .isEqualTo("preprod-qits-system");
+                .isEqualTo("preprod-qits-system-go");
         assertThat(PlatformModel.pdNamePrefix("system", "prod"))
-                .isEqualTo("qits-pd-prod-qits-system-");
+                .isEqualTo("qits-pd-prod-qits-system-go-");
         // A service in the directory its ROLE puts it in.
         assertThat(PlatformModel.repoPath("system"))
-                .isEqualTo("services/qits-system-service");
+                .isEqualTo("services/qits-system-goservice");
         assertThat(PlatformModel.dockerfilePath("system")).isEqualTo("docker/Dockerfile");
         // Published whole: it has no module a consumer resolves.
         assertThat(PlatformModel.mavenModule("system")).isEmpty();
@@ -1076,7 +1077,7 @@ class PlatformModelTest {
         assertThat(ESTATE.deploys()).contains("system");
         // And the alias the templates spell for its gate, which is also that client's id.
         assertThat(PlatformModel.modelTokens("prod", ESTATE))
-                .containsEntry("ALIAS_SYSTEM", "prod-qits-system");
+                .containsEntry("ALIAS_SYSTEM", "prod-qits-system-go");
     }
 
     @Test
@@ -1089,14 +1090,14 @@ class PlatformModelTest {
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS.stream()
                 .map(app -> PlatformModel.wireAlias(app, "prod")).toList())
                 .containsExactly("prod-qits-projects-goservice",
-                        "prod-qits-deployments-goservice", "prod-qits-certificates-goservice", "prod-qits-system",
+                        "prod-qits-deployments-goservice", "prod-qits-certificates-goservice", "prod-qits-system-go",
                         "prod-qits-workspaces-goservice", "prod-qits-githost-goservice",
                         "prod-qits-artifacts-goservice", "prod-qits-events-goservice");
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS.stream()
                 .map(app -> PlatformModel.wireAlias(app, "preprod")).toList())
                 .containsExactly("preprod-qits-projects-goservice",
                         "preprod-qits-deployments-goservice",
-                        "preprod-qits-certificates-goservice", "preprod-qits-system",
+                        "preprod-qits-certificates-goservice", "preprod-qits-system-go",
                         "preprod-qits-workspaces-goservice", "preprod-qits-githost-goservice",
                         "preprod-qits-artifacts-goservice", "preprod-qits-events-goservice");
         // The registry row and the generated files are keyed by the APPLICATION instead, because a
@@ -1104,7 +1105,7 @@ class PlatformModelTest {
         assertThat(PlatformModel.SEED_IDP_CLIENT_APPS.stream()
                 .map(PlatformModel::application).toList())
                 .containsExactly("qits-projects-goservice", "qits-deployments-goservice",
-                        "qits-certificates-goservice", "qits-system", "qits-workspaces-goservice",
+                        "qits-certificates-goservice", "qits-system-go", "qits-workspaces-goservice",
                         "qits-githost-goservice", "qits-artifacts-goservice",
                         "qits-events-goservice");
         // The mirror holds no client at all: it has no auth surface. The git host does since the
@@ -1127,10 +1128,10 @@ class PlatformModelTest {
         Map<String, String> tokens = PlatformModel.modelTokens("prod", ESTATE);
 
         // An environment service carries the tier; a platform one has no tier to carry.
-        assertThat(tokens).containsEntry("ALIAS_SYSTEM", "prod-qits-system")
+        assertThat(tokens).containsEntry("ALIAS_SYSTEM", "prod-qits-system-go")
                 .containsEntry("ALIAS_DEPLOYMENTS_GOSERVICE", "prod-qits-deployments-goservice")
                 .containsEntry("ALIAS_EVENTS_GOSERVICE", "prod-qits-events-goservice")
-                .containsEntry("ALIAS_IDP", "prod-qits-idp");
+                .containsEntry("ALIAS_IDP", "prod-qits-idp-goservice");
         // And not one key of the retired per-client family, which no generated file reads.
         assertThat(tokens.keySet()).noneMatch(key -> key.startsWith("CLIENT_KEY_"));
         // Every application, so a service added to the model needs no second edit here.
@@ -1139,7 +1140,7 @@ class PlatformModelTest {
                         .map(app -> "ALIAS_" + PlatformModel.clientKey(app)).toList());
         // And it follows the environment name, which the templates cannot.
         assertThat(PlatformModel.modelTokens("preprod", ESTATE))
-                .containsEntry("ALIAS_SYSTEM", "preprod-qits-system")
+                .containsEntry("ALIAS_SYSTEM", "preprod-qits-system-go")
                 // Every alias follows the environment now. The bus was the example of one that did
                 // NOT — it was the bare qits-events on any tier, because it was on the plane.
                 .containsEntry("ALIAS_EVENTS_GOSERVICE", "preprod-qits-events-goservice");
@@ -1183,18 +1184,16 @@ class PlatformModelTest {
     void onlyDeployablesAndPublishersCarryVersionIdentity() {
         assertThat(ESTATE.carriesVersionIdentity("system")).isTrue();
         assertThat(ESTATE.carriesVersionIdentity("idp")).isTrue();
-        assertThat(ESTATE.carriesVersionIdentity("eventstream")).isTrue();
+        assertThat(ESTATE.carriesVersionIdentity("integrations-quarkus")).isTrue();
         assertThat(ESTATE.carriesVersionIdentity("oci-workspace")).isTrue();
         // Pushed, and neither deployed nor pinned at a release: the SPA seed sources and the
         // editor image.
         assertThat(ESTATE.carriesVersionIdentity("spa-idp")).isFalse();
         assertThat(ESTATE.carriesVersionIdentity("oci-workspace-editor")).isFalse();
-        // Replays since qits-3, so they stand at their release too: qits-workspace-oci pins the
-        // step images' node-browser-base at a calver, and qits-system pins
-        // qits-system-runner-protocol. A pin is only as good as the registry behind it; being
-        // seed-built is no exemption.
+        // A replay since qits-3, so it stands at its release too: qits-workspace-oci pins the
+        // step images' node-browser-base at a calver. A pin is only as good as the registry behind
+        // it; being seed-built is no exemption.
         assertThat(ESTATE.carriesVersionIdentity("oci")).isTrue();
-        assertThat(ESTATE.carriesVersionIdentity("system-runner-daemon")).isTrue();
         // The seed database too: it is not deployed and nobody pins a postgres release, so its
         // seed image builds from main.
         assertThat(ESTATE.carriesVersionIdentity("oci-postgresql")).isFalse();
@@ -1214,7 +1213,7 @@ class PlatformModelTest {
     @Test
     void aBrowserLabelIsTheApplicationNameWithoutItsPrefixes() {
         assertThat(PlatformModel.browserLabel("ci")).isEqualTo("ci");
-        assertThat(PlatformModel.browserLabel("idp")).isEqualTo("idp");
+        assertThat(PlatformModel.browserLabel("idp")).isEqualTo("idp-goservice");
         assertThat(PlatformModel.browserLabel("edge")).isEqualTo("edge");
         assertThat(PlatformModel.browserLabel("orchestrator")).isEqualTo("orchestrator");
         assertThat(PlatformModel.browserLabel("oci-postgresql")).isEqualTo("oci-postgresql-private");
@@ -1227,23 +1226,25 @@ class PlatformModelTest {
      * bootstrap since. A derivation asserted against itself would pass while the platform and the
      * template disagreed.
      * <p>
-     * Thirty-one entries: the environment, the twenty-six deployables' browser labels
+     * The environment and the deployables' browser labels
      * (qits-network-access joined the estate's deploys with qits-2830; qits-dns, qits-gateway and
      * qits-public with the direct-access chain; qits-egress and qits-toggles with the
      * estate fixture in qits-3320 (qits-agents retired in qits-4213); qits-release in qits-3493), {@code workspaces-goservice}'s derived label beside the host
      * {@code workspaces} it declares (qits-3354), the MCP service's derived label
      * {@code access-mcp-service} beside the host {@code mcp} it declares (qits-3494), and the edge app labels no
      * application name spells ({@code registry} is the registry). The Go registry adds its derived
-     * label {@code artifacts-goservice} (qits-3560). {@code ci} left with qits-ci (qits-4058). {@code idp} and {@code edge} are in it twice over — from
+     * label {@code artifacts-goservice} (qits-3560). {@code ci} left with qits-ci (qits-4058). The Go
+     * idp, system, observability and stt add their derived labels too, and qits-onboarding its own
+     * (qits-4784). {@code idp} and {@code edge} are in it twice over — from
      * the derived deploys and by name — and appear once.
      */
     @Test
     void theReservedSlugsAreTheEnvironmentAndEveryServiceLabel() {
         assertThat(PlatformModel.reservedSlugs("dev", ESTATE.deploys())).isEqualTo("dev,"
                 + "access-mcp-service,artifacts-goservice,certificates,certificates-goservice,deployments,deployments-goservice,dns,edge,egress,egress-goservice,"
-                + "events,events-goservice,gateway,githost,githost-goservice,idp,maintenance,maintenance-goservice,mcp,network-access,network-access-goservice,"
-                + "observability,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
-                + "stt,system,toggles,toggles-goservice,workspaces,workspaces-goservice");
+                + "events,events-goservice,gateway,githost,githost-goservice,idp,idp-goservice,maintenance,maintenance-goservice,mcp,network-access,network-access-goservice,"
+                + "observability,observability-goservice,onboarding,orchestrator,orchestrator-goservice,projects,projects-goservice,public,registry,release,"
+                + "stt,stt-goservice,system,system-go,toggles,toggles-goservice,workspaces,workspaces-goservice");
     }
 
     /**
@@ -1330,7 +1331,7 @@ class PlatformModelTest {
     @Test
     void deferredToPhaseFourIsExactlyTheSatellitesAndNotBuiltTheThreeRetiredEntries() {
         assertThat(PlatformModel.DEFERRED_TO_PHASE_4.keySet()).containsExactlyInAnyOrder(
-                "stt", "observability", "orchestrator-goservice", "landing-app",
+                "stt-goservice", "observability-goservice", "orchestrator-goservice", "landing-app",
                 "bootstrap-javalib", "public",
                 // qits-3320, qits-3709, qits-4662: deployed by the train, and nothing the boot brings up calls them.
                 "egress-goservice", "toggles-goservice");

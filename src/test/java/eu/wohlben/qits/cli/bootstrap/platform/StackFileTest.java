@@ -200,9 +200,9 @@ class StackFileTest {
     @Test
     void onlyKeepsTheNamedServicesAndTheFileTheyNeed() {
         String subset = ComposeTemplate.only(stack(),
-                List.of(ENV + "-qits-idp", alias("system"), alias(PlatformModel.PRIVATE_POSTGRES)));
+                List.of(ENV + "-qits-idp-goservice", alias("system"), alias(PlatformModel.PRIVATE_POSTGRES)));
 
-        assertThat(subset).contains("  " + ENV + "-qits-idp:\n")
+        assertThat(subset).contains("  " + ENV + "-qits-idp-goservice:\n")
                 .contains("  " + alias("system") + ":\n")
                 .contains("  " + alias(PlatformModel.PRIVATE_POSTGRES) + ":\n");
         assertThat(subset).doesNotContain("  " + alias("deployments") + ":\n")

@@ -60,7 +60,7 @@ class BootOrderEstateTest {
     @Test
     void theDeploysAreTheRepositoriesThatDeclareADeployment() {
         assertThat(order.deploys()).containsExactlyInAnyOrder(
-                "observability", "idp", "stt", "projects-goservice", "workspaces-goservice", "events-goservice",
+                "observability-goservice", "idp", "stt-goservice", "projects-goservice", "workspaces-goservice", "events-goservice",
                 "artifacts-goservice", "githost-goservice", "orchestrator-goservice", "maintenance-goservice",
                 "system", "deployments-goservice", "certificates-goservice", "network-access-goservice",
                 // The direct-access chain's three, under their model names (qits-3256,
@@ -72,7 +72,9 @@ class BootOrderEstateTest {
                 // read-only, so the train deploys it.
                 "platform-access-monorepo",
                 // As release, the application qits-release, not as release-service (qits-3493).
-                "release");
+                "release",
+                // As onboarding, the application qits-onboarding (qits-4789).
+                "onboarding");
         // The retired container orchestrator is skipped while the wrapper still declares it
         // (qits-4264): nothing deploys or pushes it.
         assertThat(order.deploys()).doesNotContain("containers", "containers-service");
@@ -93,7 +95,7 @@ class BootOrderEstateTest {
     /** The reason every replay below is one (decided in qits-3). */
     private static final String PINNED_AT_A_CALVER = "pinned at a calver by another repository; a"
             + " pin is only as good as the registry behind it — being seed-built is no exemption,"
-            + " integrations-quarkus, eventstream and containers-driver are seed libraries and"
+            + " integrations-quarkus and containers-driver are seed libraries and"
             + " replays both";
 
     /**
@@ -104,9 +106,8 @@ class BootOrderEstateTest {
     void theReplaysAreThePushesAnotherRepositoryPinsAtARelease() {
         assertThat(order.replays()).as(PINNED_AT_A_CALVER).containsExactlyInAnyOrder(
                 "integrations-angular",
-                "integrations-quarkus", "eventstream", "containers-driver", "oci-workspace",
-                "workspace-godaemon", "system-runner-daemon",
-                "userflows", "runner", "oci",
+                "integrations-quarkus", "containers-driver", "oci-workspace",
+                "workspace-godaemon", "runner", "oci",
                 // The Go githost's go.mod pins both at a release (qits-3155).
                 "integrations-golib", "eventstream-golib",
                 // The Go workspaces service's go.mod pins it at a release (qits-3354).
@@ -116,6 +117,10 @@ class BootOrderEstateTest {
                         + " (NOT_BUILT: no consumer since qits-1152), so the editor is pushed only")
                 .doesNotContain("oci-workspace-editor");
         assertThat(order.pushes()).contains("oci-workspace-editor");
+        assertThat(order.pushes()).as("pinned by the retired Java services alone (qits-4784,"
+                        + " qits-4785); the Go qits-system pins its runner in a file the reader"
+                        + " passes by, and the seed pushes that image to the store itself")
+                .contains("eventstream", "userflows", "system-runner-daemon");
     }
 
     /** A push is every repository the boot hosts that it does not deploy. */
@@ -146,7 +151,7 @@ class BootOrderEstateTest {
             pair("orchestrator-goservice", "deployments-goservice"),
             pair("maintenance-goservice", "deployments-goservice"), pair("system", "deployments-goservice"),
             // idp second: every later application's tokens are minted by it (the RUNTIME edges)
-            pair("idp", "stt"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
+            pair("idp", "stt-goservice"), pair("idp", "projects-goservice"), pair("idp", "workspaces-goservice"),
             pair("idp", "events-goservice"), pair("idp", "artifacts-goservice"),
             pair("idp", "githost-goservice"),
             pair("idp", "orchestrator-goservice"), pair("idp", "maintenance-goservice"),
@@ -175,9 +180,7 @@ class BootOrderEstateTest {
             "dropped: adjacency claims; a topological order guarantees before, never next to");
 
     private static final List<String[]> REPLAY_PAIRS = List.of(
-            pair("integrations-quarkus", "eventstream"),
             pair("integrations-angular", "integrations-quarkus"),
-            pair("integrations-angular", "eventstream"),
             pair("oci-workspace", "workspace-godaemon"));
 
     private static final Map<String, String> DROPPED_REPLAY_PAIRS = named(
@@ -213,7 +216,7 @@ class BootOrderEstateTest {
         // A dropped pair the derivation keeps after all is no longer a difference: move it back.
         List<String> deploys = order.deploys();
         assertThat(deploys.getFirst()).as(DROPPED_DEPLOY_PAIRS.get("observability before *"))
-                .isNotEqualTo("observability");
+                .isNotEqualTo("observability-goservice");
         assertThat(deploys.indexOf("githost-goservice"))
                 .as(DROPPED_DEPLOY_PAIRS.get("projects before mirror, artifacts, githost, ci"))
                 .isLessThan(deploys.indexOf("projects-goservice"));

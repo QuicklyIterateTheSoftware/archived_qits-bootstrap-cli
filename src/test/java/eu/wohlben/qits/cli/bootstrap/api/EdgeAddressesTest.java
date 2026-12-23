@@ -45,7 +45,7 @@ class EdgeAddressesTest {
         assertThat(addresses.base("release", RELEASE)).isEqualTo("https://release.qits.qits-dev.eu/release");
         assertThat(addresses.base("projects", "http://prod-qits-projects:8080"))
                 .isEqualTo("https://projects.qits.qits-dev.eu");
-        assertThat(addresses.base("idp", "http://prod-qits-idp:8080/idp"))
+        assertThat(addresses.base("idp", "http://prod-qits-idp-goservice:8080/idp"))
                 .isEqualTo("https://idp.qits.qits-dev.eu/idp");
         assertThat(addresses.base("registry", "http://prod-qits-artifacts:8080/artifacts"))
                 .isEqualTo("https://registry.qits.qits-dev.eu/artifacts");
@@ -76,8 +76,8 @@ class EdgeAddressesTest {
         assertThat(platform.base("release", RELEASE)).isEqualTo(RELEASE);
         assertThat(platform.base("projects", "http://prod-qits-projects:8080"))
                 .isEqualTo("http://prod-qits-projects:8080");
-        assertThat(platform.base("idp", "http://prod-qits-idp:8080/idp"))
-                .isEqualTo("http://prod-qits-idp:8080/idp");
+        assertThat(platform.base("idp", "http://prod-qits-idp-goservice:8080/idp"))
+                .isEqualTo("http://prod-qits-idp-goservice:8080/idp");
         assertThat(platform.base("registry", "http://prod-qits-artifacts:8080/artifacts"))
                 .isEqualTo("http://prod-qits-artifacts:8080/artifacts");
         assertThat(platform.throughEdge("registry")).isFalse();

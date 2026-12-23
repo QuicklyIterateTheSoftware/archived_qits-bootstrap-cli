@@ -1,6 +1,9 @@
 package eu.wohlben.qits.cli.bootstrap.phases;
 
 import eu.wohlben.qits.cli.bootstrap.config.TestConfig;
+import eu.wohlben.qits.bootstrap.graph.manifest.DeploymentDeclaration;
+import eu.wohlben.qits.cli.bootstrap.platform.CheckoutProjectSource;
+import eu.wohlben.qits.cli.bootstrap.platform.ComposeTemplate;
 import eu.wohlben.qits.cli.bootstrap.platform.GitModules;
 import eu.wohlben.qits.cli.bootstrap.platform.GithostDeclaration;
 import eu.wohlben.qits.cli.bootstrap.platform.GoSeed;
@@ -47,28 +50,6 @@ class SeedSiblingsTest {
 
     static final String SIBLINGS = "seed.siblings";
 
-    /**
-     * <b>What the model names and the wrapper no longer declares, each with the ticket that ports
-     * it.</b> Reported as skipped. A gap that is gone fails, so its entry is removed with it. Nothing
-     * else belongs here: another failure is a bootstrap that does not work.
-     *
-     * @param name  the model name, which is in {@link PlatformModel#CORE}
-     * @param seeds the seeds that cannot be checked for as long as it is missing
-     */
-    private record Gap(String name, String ticket, String seeds) {
-    }
-
-    private static final List<Gap> GAPS = List.of(
-            // The runner's version comes from this repository's pom, and with it the runner library
-            // and the protocol jar. The contract jars are read off the poms of both Java services, and
-            // a Go module of their golden masters is packed from a release of theirs.
-            new Gap("system", "qits-4784", "seed-image-system, system-runner-image (its version), "
-                    + "seed-qits-system-runner-protocol, seed-qits-runner, seed-golden-masters, "
-                    + "seed-pacts, seed-workspace (its pin), its golden masters in a go.mod"),
-            // The one seed service with a client, so the @qits packages are read off its lock.
-            new Gap("idp", "qits-4785", "seed-image-idp, seed-npm-packages, seed-golden-masters, "
-                    + "seed-pacts, its golden masters in a go.mod"));
-
     @TempDir
     Path temp;
 
@@ -94,14 +75,8 @@ class SeedSiblingsTest {
         standBoot();
 
         List<DynamicTest> cases = new ArrayList<>();
-        for (Gap gap : GAPS) {
-            cases.add(DynamicTest.dynamicTest("gap " + gap.ticket() + ": "
-                    + PlatformModel.repo(gap.name()), () -> gap(gap)));
-        }
         for (String name : SeedPhases.namedBuilds().keySet()) {
-            if (!isGap(name)) {
-                cases.add(check("sources", name, GitModules.FILE, () -> declared(name)));
-            }
+            cases.add(check("sources", name, GitModules.FILE, () -> declared(name)));
         }
         cases.add(check("sources", null, "the declarations of every repository",
                 () -> boot.estate()));
@@ -111,13 +86,17 @@ class SeedSiblingsTest {
             cases.add(check("maven-seed", library, PinnedVersions.ROOT_POM, () -> library(library)));
         }
         for (String image : PlatformModel.CORE) {
-            if (!isGap(image)) {
-                cases.add(check("seed-image-" + image, image, PlatformModel.dockerfilePath(image),
-                        () -> SeedPhases.seedImageDockerfile(image, boot.state.repoDir(image))));
-                if (PlatformModel.goSeedImage(image)) {
-                    cases.add(check("seed-image-" + image, image, "go.mod", () -> goSources(
-                            SeedPhases.goSeedModules(boot.state.repoDir(image)))));
-                }
+            cases.add(check("seed-image-" + image, image, PlatformModel.dockerfilePath(image),
+                    () -> SeedPhases.seedImageDockerfile(image, boot.state.repoDir(image))));
+            if (PlatformModel.goSeedImage(image)) {
+                cases.add(check("seed-image-" + image, image, "go.mod", () -> goSources(
+                        SeedPhases.goSeedModules(boot.state.repoDir(image)))));
+            }
+            // The database has a deployments.yml and is no application of the stack, and the
+            // deploy-only ones get every setting from the deployer.
+            if (!image.equals("oci-postgresql") && !PlatformModel.SEED_DEPLOY_ONLY.contains(image)) {
+                cases.add(check("compose-file", image, DeploymentDeclaration.PATH,
+                        () -> stackSettings(image)));
             }
         }
         cases.add(check("seed-githost-storage", PlatformModel.GITHOST, GithostDeclaration.PATH,
@@ -168,6 +147,7 @@ class SeedSiblingsTest {
     private void standBoot() throws IOException {
         Path sources = Files.createDirectories(temp.resolve("src"));
         boot = new Boot(TestConfig.from(Map.of("QITS_DOMAIN", "example.org",
+                "QITS_PUBLIC_IP", "203.0.113.7",
                 "QITS_SRC", sources.toString())), new RunLog(temp.resolve("run.log")));
         boot.state.wrapperDir = wrapper;
         boot.state.srcDir = sources;
@@ -210,23 +190,6 @@ class SeedSiblingsTest {
         return new AssertionError(what + ": " + why, cause);
     }
 
-    private static boolean isGap(String name) {
-        return GAPS.stream().anyMatch(gap -> gap.name().equals(name));
-    }
-
-    private void gap(Gap gap) {
-        String repository = PlatformModel.repo(gap.name());
-        if (!PlatformModel.CORE.contains(gap.name()) || boot.state.wrapperDeclares(gap.name())) {
-            throw new AssertionError("the gap " + gap.ticket() + " is closed: the model no longer "
-                    + "names " + repository + ", or the wrapper declares it again. Remove it from "
-                    + "SeedSiblingsTest.GAPS, so that its seeds are checked");
-        }
-        String why = gap.ticket() + ": the model names " + repository + " and the wrapper does not "
-                + "declare it. Not checked: " + gap.seeds();
-        System.out.println("skipped " + why);
-        Assumptions.abort(why);
-    }
-
     private void declared(String name) {
         String repository = PlatformModel.repo(name);
         if (!boot.state.wrapperDeclares(name)) {
@@ -257,6 +220,114 @@ class SeedSiblingsTest {
         }
     }
 
+    /**
+     * <b>A seed service is handed what its own files say it needs</b> (qits-4784, qits-4785): what
+     * its {@code deployments.yml} declares and the deployer would inject — the databases by name,
+     * the idp client, the binds and the volumes — and the domain and the tier when its sources read
+     * them. A Go service reads no {@code QUARKUS_*} name, so one in its block belongs to a retired
+     * Java service. Every fault is named, not only the first.
+     */
+    private void stackSettings(String name) throws IOException {
+        Map<String, Object> service = stackService(PlatformModel.wireAlias(name,
+                boot.config.envName()));
+        Map<?, ?> environment = (Map<?, ?>) service.get("environment");
+        List<?> mounts = service.get("volumes") instanceof List<?> list ? list : List.of();
+        Map<String, Object> declared = yaml(read(name, DeploymentDeclaration.PATH));
+        List<String> wrong = new ArrayList<>();
+
+        for (String resource : entries(declared.get("resources"))) {
+            String[] parts = resource.split(":");
+            if (resource.equals("idp:client")) {
+                // The idp's own: it mints its tokens itself, and no client exists before it runs.
+                if (!boot.estate().application(name).equals(
+                        CheckoutProjectSource.RESOURCE_PROVIDERS.get("idp"))) {
+                    require(environment, wrong, "QITS_RESOURCE_IDP_URL",
+                            "QITS_RESOURCE_IDP_CLIENT_ID", "QITS_RESOURCE_IDP_CLIENT_SECRET");
+                }
+                continue;
+            }
+            // postgresql:<name>[:<database>], with the deployer's derivation as the default.
+            String prefix = "QITS_RESOURCE_" + parts[1].toUpperCase(java.util.Locale.ROOT);
+            String database = parts.length > 2 ? parts[2]
+                    : boot.estate().application(name).replace('-', '_');
+            require(environment, wrong, prefix + "_URL", prefix + "_USERNAME",
+                    prefix + "_PASSWORD");
+            if (!String.valueOf(environment.get(prefix + "_URL")).endsWith("/" + database)) {
+                wrong.add(prefix + "_URL does not name the declared database " + database);
+            }
+            if (!SeedPhases.SEED_DATABASES.contains(database)) {
+                wrong.add("seed-postgres creates no database " + database);
+            }
+        }
+        for (String bind : entries(declared.get("binds"))) {
+            if (!mounts.contains(bind)) {
+                wrong.add("the bind " + bind + " is not mounted");
+            }
+        }
+        for (String volume : entries(declared.get("volumes"))) {
+            String path = volume.substring(volume.lastIndexOf(':') + 1);
+            if (mounts.stream().noneMatch(mount -> String.valueOf(mount).endsWith(":" + path))) {
+                wrong.add("no volume is mounted at " + path + " (" + volume + ")");
+            }
+        }
+        String sources = goSourcesOf(name);
+        for (String platformName : List.of("QITS_DOMAIN", "QITS_ENVIRONMENT")) {
+            if (sources.contains("\"" + platformName + "\"")) {
+                require(environment, wrong, platformName);
+            }
+        }
+        environment.keySet().stream().map(String::valueOf)
+                .filter(setting -> setting.startsWith("QUARKUS_"))
+                .forEach(setting -> wrong.add(setting + " is read by no Go service"));
+        if (!wrong.isEmpty()) {
+            throw new IllegalStateException("its block in the seed stack is wrong: "
+                    + String.join("; ", wrong));
+        }
+    }
+
+    private static void require(Map<?, ?> environment, List<String> wrong, String... names) {
+        for (String name : names) {
+            // Its presence: a password or a secret has no value before its phase ran.
+            if (!environment.containsKey(name)) {
+                wrong.add(name + " is missing");
+            }
+        }
+    }
+
+    /** One service of the stack file this boot would write. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> stackService(String alias) {
+        Map<String, Object> services = (Map<String, Object>) yaml(
+                ComposeTemplate.compose(seed.tokens())).get("services");
+        if (services.get(alias) == null) {
+            throw new IllegalStateException("the seed stack has no service " + alias);
+        }
+        return (Map<String, Object>) services.get(alias);
+    }
+
+    private static Map<String, Object> yaml(String text) {
+        return new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(
+                new org.yaml.snakeyaml.LoaderOptions())).load(text);
+    }
+
+    /** A comma-separated value of a {@code deployments.yml}. */
+    private static List<String> entries(Object value) {
+        return value == null ? List.of() : Stream.of(String.valueOf(value).split(","))
+                .map(String::strip).filter(entry -> !entry.isEmpty()).toList();
+    }
+
+    /** The Go sources of a repository's own, less its tests. */
+    private String goSourcesOf(String name) throws IOException {
+        StringBuilder sources = new StringBuilder();
+        try (Stream<Path> walk = Files.walk(boot.state.repoDir(name).toRealPath())) {
+            for (Path file : walk.filter(path -> path.toString().endsWith(".go")
+                    && !path.toString().endsWith("_test.go")).toList()) {
+                sources.append(Files.readString(file, StandardCharsets.UTF_8));
+            }
+        }
+        return sources.toString();
+    }
+
     /** The library is a Maven build at every version the phase deploys. */
     private void library(String name) throws IOException {
         read(name, PinnedVersions.ROOT_POM);
@@ -267,15 +338,11 @@ class SeedSiblingsTest {
 
     /**
      * The release each platform Go module is copied from is in its repository. Every module that is
-     * not is named, not only the first. The golden masters of a {@link #GAPS gap} are part of it.
+     * not is named, not only the first.
      */
     private void goSources(List<GoSeed.Module> modules) {
         List<String> missing = new ArrayList<>();
         for (GoSeed.Module module : modules) {
-            String provider = GoSeed.goldenMastersProvider(module);
-            if (provider != null && isGap(provider)) {
-                continue;
-            }
             try {
                 seed.goSource(module);
             } catch (IllegalStateException e) {
@@ -287,13 +354,10 @@ class SeedSiblingsTest {
         }
     }
 
-    /**
-     * The runner's image stage, at its newest release: the version a boot builds is qits-system's
-     * pin, which is a gap ({@link #GAPS}).
-     */
-    private void runnerImage() {
-        String version = PlatformModel.newestRelease(boot.git.tagsNewestFirst(
-                boot.state.repoDir("system-runner-daemon"), "HEAD"));
+    /** The runner's image stage and its library, at the version qits-system pins. */
+    private void runnerImage() throws IOException {
+        String version = SeedPhases.systemRunnerVersion(boot);
+        seed.runnerVersions();
         SeedPhases.runnerImageStage(fileAt("system-runner-daemon", version,
                 PlatformModel.dockerfilePath("system-runner-daemon")), "qits-system-runner");
     }

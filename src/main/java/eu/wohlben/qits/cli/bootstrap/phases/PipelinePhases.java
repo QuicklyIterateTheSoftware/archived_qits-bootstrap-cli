@@ -3463,22 +3463,32 @@ public class PipelinePhases {
             if (decision.claim() == RunnerClaim.DECLARE) {
                 Http.Response created = boot.system.createTarget(LOCALHOST_RUNNER,
                         TARGET_DESCRIPTION, TARGET_MIN_WORKSPACE, TARGET_MIN_DESK);
-                if (created.status() != 201) {
+                Optional<JsonNode> declared = declaredWithoutLine(created);
+                if (declared.isPresent()) {
+                    // Declared, and no token yet: target-runner asks for a new one, after
+                    // names-ready, as it does for a target an earlier run declared.
+                    id = requireTargetId(Json.text(declared.get(), "id"));
+                    recordTarget(recorded, id);
+                    ctx.log("  declared target " + LOCALHOST_RUNNER + " (" + id + "), and "
+                            + "qits-onboarding did not answer qits-system yet — recorded in "
+                            + recorded.file());
+                } else if (created.status() != 201) {
                     // Only a refusal is described: a 2xx body carries the token.
                     throw new IllegalStateException("declaring target " + LOCALHOST_RUNNER
                             + " answered " + (created.ok() ? String.valueOf(created.status())
                             : created.describe()));
+                } else {
+                    JsonNode answer = Json.parse(created.body());
+                    id = requireTargetId(Json.text(SystemApi.targetOf(answer), "id"));
+                    // RECORDED BEFORE ANYTHING ELSE IS DONE WITH IT: from here on a rerun has to know
+                    // this target is ours, whatever happens to this process.
+                    recordTarget(recorded, id);
+                    issued = targetIssued(answer, "the create");
+                    ctx.log("  declared target " + LOCALHOST_RUNNER + " (" + id + "): reservations "
+                            + "workspace " + TARGET_MIN_WORKSPACE + ", desk " + TARGET_MIN_DESK
+                            + "; " + slots + " slots — recorded in "
+                            + recorded.file());
                 }
-                JsonNode answer = Json.parse(created.body());
-                id = requireTargetId(Json.text(SystemApi.targetOf(answer), "id"));
-                // RECORDED BEFORE ANYTHING ELSE IS DONE WITH IT: from here on a rerun has to know
-                // this target is ours, whatever happens to this process.
-                recordTarget(recorded, id);
-                issued = targetIssued(answer, "the create");
-                ctx.log("  declared target " + LOCALHOST_RUNNER + " (" + id + "): reservations "
-                        + "workspace " + TARGET_MIN_WORKSPACE + ", desk " + TARGET_MIN_DESK
-                        + "; " + slots + " slots — recorded in "
-                        + recorded.file());
             } else {
                 id = requireTargetId(Json.text(decision.row(), "id"));
                 registered = decision.row().path("registered").asBoolean(false);
@@ -3498,6 +3508,21 @@ public class PipelinePhases {
                     resolvers);
             ctx.note(id);
         });
+    }
+
+    /** qits-system's 503 code for a target it declared and got no install line for. */
+    private static final String ONBOARDING_UNAVAILABLE = "ONBOARDING_UNAVAILABLE";
+
+    /**
+     * The target a create declared though it answered 503 (qits-4784): qits-system stores it before
+     * it asks qits-onboarding for the install line's token, so it is there to be adopted, and a
+     * second create would be a 409. qits-onboarding was deployed moments ago, and its name may not
+     * have reached qits-dns yet.
+     */
+    private Optional<JsonNode> declaredWithoutLine(Http.Response created) {
+        return created.status() == 503
+                && ONBOARDING_UNAVAILABLE.equals(Json.text(Json.parse(created.body()), "code"))
+                ? SystemApi.targetNamed(boot.system.targets(), LOCALHOST_RUNNER) : Optional.empty();
     }
 
     /**

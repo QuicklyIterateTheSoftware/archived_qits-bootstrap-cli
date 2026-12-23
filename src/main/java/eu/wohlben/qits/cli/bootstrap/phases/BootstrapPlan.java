@@ -99,14 +99,15 @@ public final class BootstrapPlan {
             // Before the idp, the first container that refuses to boot without its database.
             phases.add(seed.seedPostgres());
             // THE RUNNER LIBRARY into the file repository (qits-1547): qits-runner-javalib is no
-            // deployable and no release publisher, so nothing else would make it, and qits-system
-            // and its runner compile against it. It resolves containers-driver and the golden
+            // deployable and no release publisher, so nothing else would make it, and
+            // qits-system-runner-daemon compiles against it. It resolves containers-driver and the golden
             // masters out of the file repository, which is why it follows maven-seed.
             phases.add(seed.runnerSeed());
             // No qits-ci image and none of its contracts (qits-4058): qits-ci is retired
             // (qits-3382), and release work runs in qits-release on qits-system leases.
             // The Go deployer (qits-4273, qits-4281): its platform modules come from the seed volume.
             phases.add(seed.seedImage(PlatformModel.DEPLOYMENTS));
+            // The Go idp (qits-4785), built with its login client.
             phases.add(seed.seedImage("idp"));
             // THE PLATFORM'S OWN CERTIFICATE AUTHORITY (qits-2524, qits-2645), right after the idp
             // whose client it holds. No database and no client bundle: its reactor resolves
@@ -119,13 +120,8 @@ public final class BootstrapPlan {
             // compiles against no daemon contract jar and serves no client.
             phases.add(seed.seedImage(PlatformModel.PROJECTS));
             // THE TARGETS' OWNER, a seed service since qits-1547 because every CI run is a lease on
-            // one of its targets. Its reactor resolves qits-eventstream, qits-db-core and
-            // qits-auth-core out of the file repository, and the runner's wire contract, which the
-            // phase before it seeds at the version qits-system pins, built from that tag. It has a
-            // client, so the seed
-            // builds it where its Dockerfile's `test -f` looks.
-            phases.add(seed.protocolSeed("system", "system-runner-daemon",
-                    "qits-system-runner-protocol", "qits.system-runner-protocol.version"));
+            // one of its targets. The Go service since qits-4784: a Go build like the projects',
+            // so it compiles against no runner protocol jar and serves no client.
             phases.add(seed.seedImage("system"));
             // THE SERVICE PHASE 1 GAINED IN qits-889, built like every other seed service. Since
             // qits-3354 it is the Go service, qits-workspaces-goservice: a Go build, like the git
@@ -139,6 +135,9 @@ public final class BootstrapPlan {
             // A pure Go build (qits-network-access-goservice): its platform libraries come from their
             // seeded Go module sources and the rest from proxy.golang.org.
             phases.add(seed.seedImage(PlatformModel.NETWORK_ACCESS));
+            // THE INSTALL LINE'S TOKENS (qits-4784): qits-system asks it for one when target-localhost
+            // declares this host's target. A Go build like the projects'.
+            phases.add(seed.seedImage("onboarding"));
             // THE TUNNEL'S NEXT HOLDER (qits-3284), seed-deployed between qits-network-access and
             // the edge. A Go build with no platform module: its production code imports none, so
             // every module comes from proxy.golang.org. Passed by while it has no release.

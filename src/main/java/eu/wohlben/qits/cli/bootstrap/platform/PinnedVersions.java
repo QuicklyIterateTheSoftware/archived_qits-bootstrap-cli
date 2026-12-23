@@ -77,12 +77,9 @@ public final class PinnedVersions {
      * says which modules, and this reader uses that answer to decide which of a tag's own pins are
      * really needed.
      * <p>
-     * <b>The daemons are the same shape</b>: qits-system pins {@code qits-system-runner-protocol},
-     * one module of the daemon's reactor ({@code qits-ci-daemon-protocol} was the other until qits-ci
-     * left the seed, qits-4058). It is here so the closure says what is pinned rather than "no repository publishes it"; the
-     * publish itself is
-     * {@code SeedPhases.protocolSeed}, which builds the pinned tag and stops the boot where it
-     * is missing.
+     * <b>The daemons are the same shape</b>: {@code qits-system-runner-protocol} is one module of
+     * the daemon's reactor. No seed service pins it since qits-system is a Go service (qits-4784);
+     * it is here so the closure says what a pin names rather than "no repository publishes it".
      */
     static final Map<String, String> PRODUCERS = Map.ofEntries(
             Map.entry("eventstream", "eventstream"),
@@ -96,11 +93,10 @@ public final class PinnedVersions {
             // Two more of that reactor's jars, pinned by qits-system and qits-runner-javalib.
             Map.entry("http-core", "integrations-quarkus"),
             Map.entry("pact-consumer", "integrations-quarkus"),
-            // qits-runner-javalib, which qits-system and its runner pin as one property for its
-            // four jars (qits-1547). Its own pins — qits-containers-driver above all — are what
+            // qits-runner-javalib, which qits-system's runner pins as one property for its four
+            // jars (qits-1547). Its own pins — qits-containers-driver above all — are what
             // this entry brings into the closure; SeedPhases.runnerSeed builds the versions.
             Map.entry("runner", "runner"),
-            // qits-system pins the target's runner the same way (qits-1535).
             Map.entry("system-runner-protocol", "system-runner-daemon"),
             Map.entry("userflows", "userflows"),
             // qits-maintenance-service pins the boot-order library by <qits.bootstrap-graph.version>

@@ -1,6 +1,6 @@
-[submodule "qits-observability-service"]
-	path = components/qits-observability/qits-observability-service
-	url = ../qits-observability-service.git
+[submodule "qits-observability-goservice"]
+	path = components/qits-observability/qits-observability-goservice
+	url = ../qits-observability-goservice.git
 	ignore = all
 	branch = main
 	update = merge
@@ -28,9 +28,9 @@
 	ignore = all
 	branch = main
 	update = merge
-[submodule "qits-stt-service"]
-	path = components/qits-stt/qits-stt-service
-	url = ../qits-stt-service.git
+[submodule "qits-stt-goservice"]
+	path = components/qits-stt/qits-stt-goservice
+	url = ../qits-stt-goservice.git
 	ignore = all
 	branch = main
 	update = merge
@@ -64,9 +64,9 @@
 	ignore = all
 	update = merge
 	branch = main
-[submodule "qits-idp-service"]
-	path = components/qits-idp/qits-idp-service
-	url = ../qits-idp-service.git
+[submodule "qits-idp-goservice"]
+	path = components/qits-idp/qits-idp-goservice
+	url = ../qits-idp-goservice.git
 	ignore = all
 	update = merge
 	branch = main
@@ -130,9 +130,9 @@
 	ignore = all
 	update = merge
 	branch = main
-[submodule "qits-system-service"]
-	path = components/qits-system/qits-system-service
-	url = ../qits-system-service.git
+[submodule "qits-system-goservice"]
+	path = components/qits-system/qits-system-goservice
+	url = ../qits-system-goservice.git
 	ignore = all
 	update = merge
 	branch = main
@@ -241,6 +241,12 @@
 [submodule "qits-release-service"]
 	path = components/qits-release/qits-release-service
 	url = ../qits-release-service.git
+	branch = main
+	ignore = all
+	update = merge
+[submodule "qits-onboarding-goservice"]
+	path = components/qits-onboarding/qits-onboarding-goservice
+	url = ../qits-onboarding-goservice.git
 	branch = main
 	ignore = all
 	update = merge

@@ -237,8 +237,8 @@ forced. Add to that list rather than deviating quietly.
   platform publishes a contract under that repository's `$QITS_VERSION`, its release tag — by
   `git archive` of the tag, or of its `release(<version>):` commit where the tag is gone (four pact
   pins on 2026-10-30), in `ContractPackager`'s layout. `maven-seed` resolves what it did not build
-  from the volume too (`-Dqits.maven.repository.url=file:///repo`). Compile-scoped jars of another
-  repository's release go through `protocolSeed` (system-runner and workspace-daemon protocols).
+  from the volume too (`-Dqits.maven.repository.url=file:///repo`). No seed service is a Maven build
+  since qits-system and qits-idp are Go (qits-4784, qits-4785), so no protocol jar is seeded either.
   qits-ci's daemon protocol and `qits-platform-access-cli-binary` left with qits-ci (qits-4058). Three pact consumers and the
   binary's producer are no pipeline repositories — `PlatformModel.READ_ONLY_REPOS` is cloned and
   nothing else. Then `seedImage` reads the checkout's poms with `MavenPins` and asks the volume for
@@ -792,9 +792,10 @@ their tags, and is skipped without one:
     ./mvnw test -Dtest=SeedSiblingsTest -Dseed.siblings=<wrapper checkout>
 
 `.config/qits/release-steps.yml` runs it in this repository's release gate on every sibling's main.
-A repository the model names and the wrapper no longer declares is in the test's `GAPS`, with the
-ticket that ports it; the test fails when that entry is no longer needed. When a seed reads a new
-file of a sibling, put the reading in a static method and add a case that calls it.
+It fails for a repository the wrapper no longer declares, for an application that is not the one its
+`deployments.yml` declares (qits-4789), and for a seed stack block without what the service's own
+files ask for: databases, idp client, binds, volumes, tier (qits-4784, qits-4785). When a seed reads
+a new file of a sibling, put the reading in a static method and add a case that calls it.
 
 The phases that shell docker are deliberately not unit-tested — a fake docker daemon would prove
 that the fake works. **A real bootstrap is their test**, and it is the gate a change to them has to

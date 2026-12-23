@@ -675,7 +675,7 @@ public final class ComposeTemplate {
                   # Protection stays ON: the bootstrap's own pushes carry the token above, and a rerun
                   # that silently disarmed the seatbelt would be the quiet failure.
                   QITS_REPOSITORIES_GIT_PROTECT_DEFAULT_BRANCH: "true"
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}
+                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_GITHOST_GOSERVICE}
                 # THE SAME VOLUME THE DEPLOYED CONTAINER GETS: <application>-<name> from the Go
                 # service's `volumes: private:<name>:<path>`. The repositories are files on it, so a
                 # cutover onto another volume would start the release with none.
@@ -759,7 +759,9 @@ public final class ComposeTemplate {
               # The SECOND holder of the host's docker socket in this file, after the deployer, on
               # the same terms: the base system panels read the daemon (`docker info`, the swarm
               # lists, this node's containers) and the admin console's terminals exec into it.
-              ${ENV_NAME}-qits-system:
+              #
+              # The Go service qits-system-goservice since qits-4784, application qits-system-go.
+              ${ALIAS_SYSTEM}:
                 image: qits/system:latest
                 # The socket group as the PRIMARY group, the deployer's spelling for the same
                 # reason: `group_add` is not a stack-file key. The successor gets --group-add.
@@ -769,7 +771,8 @@ public final class ComposeTemplate {
                   # and the eventstream outbox it publishes TargetLeaseChanged through. SPELLED HERE,
                   # AND ONLY HERE: the seed stack starts this container before any deployer exists.
                   # Every deployment after this one is handed the same six by qits-deployments, from
-                  # `resources: postgresql:db, postgresql:eventstream:qits_system_eventstream`.
+                  # `resources: postgresql:db:qits_system,
+                  # postgresql:eventstream:qits_system_eventstream, idp:client`.
                   QITS_RESOURCE_DB_URL: jdbc:postgresql://${PG_HOST_SYSTEM}:5432/qits_system
                   QITS_RESOURCE_DB_USERNAME: qits_system
                   QITS_RESOURCE_DB_PASSWORD: "${PG_SYSTEM_PASSWORD}"
@@ -778,7 +781,6 @@ public final class ComposeTemplate {
                   QITS_RESOURCE_EVENTSTREAM_PASSWORD: "${PG_SYSTEM_EVENTSTREAM_PASSWORD}"
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080
                   QITS_AUTH_MACHINE_REQUIRED: "${MACHINE_REQUIRED}"
-                  QUARKUS_OIDC_AUTH_SERVER_URL: ${IDP_DIAL}
                   # ITS OWN IDP CLIENT, as the resource triple. The targets module commissions every
                   # target's credentials with it (kinds target-runner and target-runner-registration),
                   # so without it the localhost target's create answers 503 and nothing runs.
@@ -788,13 +790,17 @@ public final class ComposeTemplate {
                   # This service writes its own docker config.json under /tmp/qits-docker from its
                   # QITS_RESOURCE_IDP_CLIENT_ID/_SECRET pair above at boot (qits-2266), so a
                   # refused pull names the service that was refused.
-                  QITS_SYSTEM_GLANCES_IMAGE_VERSION: 4.5.6-full
+                  #
                   # QITS_DOMAIN (the SEED_DOMAIN fragment) is what the targets module composes every
                   # public address a target is told from — system.qits.<domain>, registry.qits.<domain>
-                  # — and QITS_ENVIRONMENT is what it names the idp clients it commissions under.
-                  QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${TIER_ENV_SYSTEM}
+                  # — and QITS_ENVIRONMENT is the tier it belongs to. The addresses of qits-projects,
+                  # qits-egress and qits-onboarding stay derived from the domain: only the deployed
+                  # service has targets, and it resolves those names.${SEED_DOMAIN}${TIER_ENV_SYSTEM}
+                # Both `binds:` of its deployments.yml. The cgroup tree is what it samples every
+                # service container's memory from.
                 volumes:
                   - /var/run/docker.sock:/var/run/docker.sock
+                  - /sys/fs/cgroup:/qits/host-cgroup:ro
                 # Private, so on qits-private as well — see qits-idp's block above.
                 ${SEED_NETWORKS_SYSTEM}
                 deploy:

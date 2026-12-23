@@ -265,11 +265,16 @@ public final class PlatformModel {
      * <b>qits-maintenance and qits-release joined on 2026-12-17 (qits-4061)</b>: the train opens
      * one qits-release request per repository, and a consumer's request waits until
      * qits-maintenance knows what its producers released. Both have no block in the seed STACK.
+     * <p>
+     * <b>qits-onboarding joined with the Go qits-system (qits-4784)</b>: declaring a target, or
+     * giving it a new registration token, answers 503 until qits-onboarding has minted the token of
+     * the install line. So without it this host's own target could never register. It has no block in
+     * the seed STACK either.
      */
     public static final List<String> CORE = List.of(
             ARTIFACTS, GITHOST, PROJECTS,
             DEPLOYMENTS, "idp", CERTIFICATES, EVENTS, "system",
-            WORKSPACES, NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE,
+            WORKSPACES, NETWORK_ACCESS, "onboarding", "gateway", "dns", MAINTENANCE, RELEASE,
             "oci-postgresql");
 
     /**
@@ -278,14 +283,14 @@ public final class PlatformModel {
      * deployer creates each fresh at its {@code seed-deploy-} phase. qits-certificates was the first
      * (qits-2524, qits-2645), qits-network-access the second (qits-2830), qits-gateway the third
      * (qits-3284), qits-dns the fourth (qits-3256), qits-maintenance and qits-release the fifth and
-     * sixth (qits-4061); see {@link #CORE}.
+     * sixth (qits-4061), qits-onboarding the seventh (qits-4784); see {@link #CORE}.
      * <p>
      * <b>A member with no release yet is passed by</b>: its seed image is not built
      * ({@code SeedPhases.seedImage}), and its seed deploy has no version to hand over. Nothing else
      * reads its image, and a repository that has never released may hold no Dockerfile at all.
      */
     public static final java.util.Set<String> SEED_DEPLOY_ONLY =
-            java.util.Set.of(NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE);
+            java.util.Set.of(NETWORK_ACCESS, "onboarding", "gateway", "dns", MAINTENANCE, RELEASE);
 
     /**
      * <b>THE REPOSITORIES PHASE 1 DOES NOT BUILD BECAUSE NOTHING THE BOOT BRINGS UP CALLS THEM
@@ -305,11 +310,11 @@ public final class PlatformModel {
      */
     public static final Map<String, String> DEFERRED_TO_PHASE_4 = deferred(
             // Speech-to-text: nothing on the platform calls it at runtime.
-            "stt", "speech-to-text — nothing calls it at runtime",
+            "stt-goservice", "speech-to-text — nothing calls it at runtime",
             // The one public host (qits-3262): no service the boot brings up claims a path on it.
             "public", "the public host — no service the boot brings up claims a path on it",
             // Telemetry's sink: every service runs without it; its address only collects.
-            "observability", "the telemetry sink — every service runs without it",
+            "observability-goservice", "the telemetry sink — every service runs without it",
             // Technical processes (the deletion run); a caller of four peers nothing calls (qits-4212).
             ORCHESTRATOR, "technical processes — a scheduled caller nothing waits on",
             // The apex browser app; no service depends on it. Its PACTS are packed in phase 1.
@@ -375,6 +380,9 @@ public final class PlatformModel {
      * {@code names-ready}, calls its join API to give this host its {@code qits0} tunnel. Like qits-certificates it has no
      * hand-started container to adopt: the deployer creates it fresh.
      * <p>
+     * <b>qits-onboarding sits after qits-system</b> (qits-4784), which asks it for a token when
+     * {@code target-localhost} declares this host's target.
+     * <p>
      * <b>qits-gateway sits after qits-network-access</b> (qits-3284): it takes its peers from it,
      * and it holds UDP 47812, the tunnel {@code host-join} joins.
      * <p>
@@ -388,7 +396,7 @@ public final class PlatformModel {
      */
     public static final List<String> SEED_DEPLOYED = List.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, "dns",
-            GITHOST, "system", NETWORK_ACCESS, "gateway", MAINTENANCE, RELEASE,
+            GITHOST, "system", NETWORK_ACCESS, "onboarding", "gateway", MAINTENANCE, RELEASE,
             ARTIFACTS);
 
     /**
@@ -646,7 +654,8 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> GO_SEED_IMAGES =
             java.util.Set.of(GITHOST, WORKSPACES, ARTIFACTS, EVENTS, CERTIFICATES, PROJECTS,
-                    DEPLOYMENTS, NETWORK_ACCESS, "gateway", "dns", MAINTENANCE, RELEASE);
+                    DEPLOYMENTS, "idp", "system", NETWORK_ACCESS, "onboarding", "gateway", "dns",
+                    MAINTENANCE, RELEASE);
 
     /** Whether this seed image is built with Go — see {@link #GO_SEED_IMAGES}. */
     public static boolean goSeedImage(String name) {
@@ -670,7 +679,7 @@ public final class PlatformModel {
      * vocabulary, until qits-3182: no consumer pins that module any more, so the seed skips it.
      * <p>
      * <b>The daemons are the shape, with the wire contract as the module.</b>
-     * qits-system compiles against {@code qits-system-runner-protocol} — a plain jar — and the
+     * {@code qits-system-runner-protocol} is a plain jar, and the
      * other module of the reactor is a native binary nobody resolves. {@code qits-ci-runner-protocol}
      * left with the CI runner (qits-1547), and {@code qits-ci-daemon-protocol} with qits-ci
      * (qits-4058).
@@ -734,11 +743,12 @@ public final class PlatformModel {
             // qits-network-access-service is retired and no part of the boot's model any more.
             // THE GIT HOST IS THE GO SERVICE (qits-3155): qits-githost-goservice, model GITHOST by
             // the plain derivation.
-            Map.entry("observability", "qits-observability-service"),
+            // THE TELEMETRY SINK IS THE GO SERVICE: qits-observability-goservice, model
+            // observability-goservice by the plain derivation. So is speech-to-text:
+            // qits-stt-goservice, model stt-goservice. The Java ones are retired (qits-4784).
             // THE PROJECTS SERVICE IS THE GO SERVICE (qits-3398): qits-projects-goservice, model
             // PROJECTS by the plain derivation. The Java qits-projects-service is retired and no
             // part of the boot's model any more.
-            Map.entry("stt", "qits-stt-service"),
             // THE WORKSPACES SERVICE IS THE GO SERVICE (qits-3354): qits-workspaces-goservice,
             // model WORKSPACES by the plain derivation. The Java qits-workspaces-service is no part
             // of the boot's model any more.
@@ -762,11 +772,15 @@ public final class PlatformModel {
             // repositories dropped the -platform- modifier and their applications dropped the
             // qits-platform- prefix, so there is nothing left here to distinguish them from the
             // nine above. They are kept as a block only because the history is worth reading.
-            Map.entry("idp", "qits-idp-service"),
+            // THE IDP IS THE GO SERVICE (qits-4785). Its application is not derived from "idp": see
+            // SPELLED_APPLICATIONS. The Java qits-idp-service is retired and archived.
+            Map.entry("idp", "qits-idp-goservice"),
             // THE ORCHESTRATOR IS THE GO SERVICE (qits-4212): qits-orchestrator-goservice, model
             // ORCHESTRATOR by the plain derivation. The Java qits-orchestrator-service is retired
             // and no part of the boot's model any more.
-            Map.entry("system", "qits-system-service"),
+            // THE TARGETS' OWNER IS THE GO SERVICE (qits-4784). Its application is spelled in
+            // SPELLED_APPLICATIONS too. The Java qits-system-service is retired and archived.
+            Map.entry("system", "qits-system-goservice"),
             // THE DEPLOYER IS THE GO SERVICE (qits-4273, qits-4281): qits-deployments-goservice,
             // model DEPLOYMENTS by the plain derivation. The Java qits-deployments-service is
             // retired and archived, and no part of the boot's model any more.
@@ -817,12 +831,17 @@ public final class PlatformModel {
      * qits-database-oci spells {@code qits-oci-postgresql-private}, its one server since the public
      * one went (qits-4323): {@code oci-postgresql} keeps naming the repository and its image.
      * <p>
+     * The Go idp and the Go qits-system spell {@code qits-idp-goservice} (qits-4785) and
+     * {@code qits-system-go} (qits-4784), because each ran beside the Java service it replaced.
+     * <p>
      * {@code SeedSiblingsTest} compares every application of the model with the
      * {@code deployments.yml} that declares it (qits-4789).
      */
     private static final Map<String, String> SPELLED_APPLICATIONS =
             Map.of("platform-access-monorepo", "qits-platform-access-mcp-service",
-                    "oci-postgresql", "qits-oci-postgresql-private");
+                    "oci-postgresql", "qits-oci-postgresql-private",
+                    "idp", "qits-idp-goservice",
+                    "system", "qits-system-go");
 
     /**
      * <b>The model name a git-host repository belongs to</b> — the inverse of {@link #repo}: the
@@ -953,7 +972,7 @@ public final class PlatformModel {
      */
     public static final java.util.Set<String> PRIVATE_EXPOSURE = java.util.Set.of(
             "idp", CERTIFICATES, PROJECTS, WORKSPACES, EVENTS, ARTIFACTS,
-            GITHOST, "system", DEPLOYMENTS, NETWORK_ACCESS, "gateway",
+            GITHOST, "system", DEPLOYMENTS, NETWORK_ACCESS, "onboarding", "gateway",
             "dns", MAINTENANCE, RELEASE);
 
     /** Whether the application named is {@code exposure: private} — see {@link #PRIVATE_EXPOSURE}. */
@@ -1150,9 +1169,12 @@ public final class PlatformModel {
                     Map.entry(NETWORK_ACCESS, "network-access"),
                     Map.entry(DEPLOYMENTS, "deployments"),
                     Map.entry(TOGGLES, "toggles"),
+                    Map.entry("idp", "idp"),
+                    Map.entry("system", "system"),
                     // One the train deploys. Its contracts are named after the host as well, and
                     // go.mod files of seed images pin their golden masters (qits-4728).
                     Map.entry("observability-goservice", "observability"),
+                    Map.entry("stt-goservice", "stt"),
                     // The MCP service (qits-3494), served at mcp.<env>.<domain>.
                     Map.entry("platform-access-monorepo", "mcp"));
 
@@ -1239,7 +1261,7 @@ public final class PlatformModel {
         labels.addAll(EDGE_APPS);
         // The login host and the door. Both are already above; naming them is what stops a
         // refactor of the deployables from quietly handing either one to a project.
-        labels.add(browserLabel("idp"));
+        labels.add(DECLARED_HOSTS.get("idp"));
         labels.add(browserLabel("edge"));
         labels.remove(envName);
         List<String> slugs = new ArrayList<>();
@@ -1275,11 +1297,11 @@ public final class PlatformModel {
             // gitlink, its Dockerfile stages no bundle, and its client repository was retired — so
             // a seed image of any of them builds no client.
             //
-            // The idp grew its login/register client on 2026-08-14 in the prebuilt-dist shape:
-            // Quinoa's install and build are neutered, the image STAGES a bundle built before it,
-            // and a `test -f` on this path stops the build rather than shipping a service whose
-            // own segment 404s — found by the first bare-server boot.
-            case "idp" -> "service/src/main/webui/dist/qits-platform-spa-idp/browser";
+            // The idp's login/register client: the image STAGES a bundle built before it, and a
+            // `test -f` on this path stops the build rather than shipping a service whose own
+            // segment 404s — found by the first bare-server boot. The Go service (qits-4785) keeps
+            // the webui submodule at its root.
+            case "idp" -> "webui/dist/qits-platform-spa-idp/browser";
             // The Java qits-projects had a client here; the Go service (qits-3398) serves none.
             // qits-workspaces serves no client since qits-1245 — the workspace pages are
             // qits-landing-app's — so it has no line here and needs none.

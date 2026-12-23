@@ -101,7 +101,7 @@ class BootstrapPlanTest {
         // before every replay and every deploy.
         assertThat(ids(phases)).containsSubsequence(
                 "git-repos", "target-connected", "plan-train", "push-oci", "push-spa-idp",
-                "release-eventstream", "deploy-idp");
+                "release-integrations-quarkus", "deploy-idp");
         // qits-network-access is built and seed-deployed, and the host joins its private network
         // once, between the target's declaration and its runner (qits-2830). The registry's seed
         // deploy and the two proofs follow the join (qits-3273).
@@ -124,30 +124,9 @@ class BootstrapPlanTest {
     }
 
     /**
-     * <b>Each protocol jar lands immediately before the image that compiles against it, and
-     * nowhere on a warm rerun.</b> qits-system pins the target runner's contract as a released
-     * coordinate, so its image build does not resolve until the jar is in the file repository; a
-     * run that builds no image seeds none. The CI runner's contract is gone with the CI runner
-     * (qits-1547), and qits-ci's daemon contract with qits-ci (qits-4058).
-     */
-    @Test
-    void theProtocolJarsAreSeededImmediatelyBeforeTheImagesThatCompileAgainstThem() {
-        List<String> ids = ids(plan(Map.of()));
-
-        int system = ids.indexOf("seed-image-system");
-        assertThat(ids.get(system - 1)).isEqualTo("seed-qits-system-runner-protocol");
-        assertThat(ids).containsSubsequence("maven-seed", "seed-qits-system-runner-protocol");
-        assertThat(ids).doesNotContain("seed-qits-ci-runner-protocol",
-                "seed-qits-ci-daemon-protocol", "seed-image-ci");
-
-        assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1")))).doesNotContain(
-                "seed-qits-system-runner-protocol");
-    }
-
-    /**
      * <b>The golden masters and the runner library land before every build that resolves them</b>
-     * (qits-1547): after maven-seed, whose containers-driver the runner build reads, before
-     * qits-system's protocol seed and seed image, and long before the runner's native build.
+     * (qits-1547): after maven-seed, whose containers-driver the runner build reads, and long before
+     * the runner's native build.
      * Neither runs on a warm rerun, which builds nothing.
      */
     @Test
@@ -155,7 +134,7 @@ class BootstrapPlanTest {
         List<String> ids = ids(plan(Map.of()));
 
         assertThat(ids).containsSubsequence("seed-golden-masters", "maven-seed",
-                "seed-qits-runner", "seed-qits-system-runner-protocol", "seed-image-system",
+                "seed-qits-runner", "seed-image-system",
                 "musl-builder", "system-runner-image");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1"))))
                 .doesNotContain("seed-golden-masters", "seed-qits-runner");
@@ -199,10 +178,9 @@ class BootstrapPlanTest {
 
     /**
      * <b>Every compile-scoped coordinate a seed image takes from another repository's release lands
-     * before that image</b> (qits-889): qits-system's two daemon contracts. The Go qits-projects
-     * (qits-3398) compiles against no daemon contract, so qits-projects-daemon-protocol is seeded
-     * for nobody. qits-ci's pin of the {@code qits} binary and its daemon contract went with it
-     * (qits-4058).
+     * before that image</b> (qits-889): none is left. The Go qits-projects (qits-3398) and the Go
+     * qits-system (qits-4784) compile against no daemon contract. qits-ci's pin of the {@code qits}
+     * binary and its daemon contract went with it (qits-4058).
      */
     @Test
     void theDaemonContractsTheSeedImagesCompileAgainstLandBeforeThem() {
@@ -213,7 +191,7 @@ class BootstrapPlanTest {
                 "seed-qits-workspace-daemon-protocol", "seed-qits-projects-daemon-protocol",
                 "seed-image-projects");
         assertThat(ids).containsSubsequence("seed-image-projects-goservice",
-                "seed-qits-system-runner-protocol", "seed-image-system");
+                "seed-image-system");
         assertThat(ids(plan(Map.of("QITS_SKIP_BUILD", "1")))).doesNotContain(
                 "seed-qits-workspace-daemon-protocol", "seed-qits-platform-access-cli-binary",
                 "seed-image-projects-goservice");
@@ -433,8 +411,10 @@ class BootstrapPlanTest {
 
             int networkAccess = ids.indexOf("seed-deploy-network-access-goservice");
             assertThat(networkAccess).isNotNegative();
-            // The gateway straight after the peers' source (qits-3284).
-            assertThat(ids.get(networkAccess + 1)).isEqualTo("seed-deploy-gateway");
+            // qits-onboarding before the target it mints for (qits-4784), and the gateway after the
+            // peers' source (qits-3284).
+            assertThat(ids.subList(networkAccess + 1, networkAccess + 4)).containsExactly(
+                    "seed-deploy-onboarding", "seed-deploy-gateway", "target-localhost");
             int join = ids.indexOf("host-join");
             assertThat(join).isGreaterThan(ids.indexOf("target-localhost"))
                     .isLessThan(ids.indexOf("seed-deploy-artifacts-goservice"))
@@ -480,7 +460,8 @@ class BootstrapPlanTest {
                     "seed-deploy-projects-goservice", "seed-deploy-workspaces-goservice", "seed-deploy-events-goservice",
                     "seed-deploy-dns", "seed-deploy-githost-goservice",
                     "seed-deploy-system",
-                    "seed-deploy-network-access-goservice", "seed-deploy-gateway", "seed-deploy-artifacts-goservice",
+                    "seed-deploy-network-access-goservice", "seed-deploy-onboarding", "seed-deploy-gateway",
+                    "seed-deploy-artifacts-goservice",
                     "seed-deploy-maintenance-goservice", "seed-deploy-release");
             // Contiguous but the last three: nothing builds, publishes or pushes in the middle of
             // step two. The registry's waits for the host's join (qits-3273); qits-maintenance's
@@ -522,7 +503,7 @@ class BootstrapPlanTest {
                 "seed-image-events-goservice", "seed-postgres", "seed-qits-runner",
                 "seed-image-deployments-goservice", "seed-image-idp",
                 "seed-image-projects-goservice",
-                "seed-qits-system-runner-protocol", "seed-image-system", "step-image-ci-base",
+                "seed-image-system", "seed-image-onboarding", "step-image-ci-base",
                 "step-image-ci-slot", "seed-toolchain", "musl-builder", "system-runner-image");
         // The system image consumes the jars maven-seed builds, and the store holds them by then,
         // from store-seed. No qits-ci image (qits-4058).
@@ -583,7 +564,7 @@ class BootstrapPlanTest {
                     .isLessThan(ids.indexOf("deploy-" + rule.after()));
         }
         for (String name : deploys) {
-            if (!name.equals("idp") && !name.equals("observability")) {
+            if (!name.equals("idp") && !name.equals("observability-goservice")) {
                 assertThat(ids.indexOf("deploy-idp")).as("%s declares idp:client", name)
                         .isLessThan(ids.indexOf("deploy-" + name));
             }
@@ -717,13 +698,10 @@ class BootstrapPlanTest {
     void theReleasesTheWrapperBuildsInstallAreReplayedBeforeTheTrainDeploysAnything() {
         List<String> ids = ids(plan(Map.of()));
 
-        // Each pair is a manifest edge: ui-components' package.json pins @qits/angular, and
-        // eventstream's pom pins qits-db-core from the Quarkus integration release. Every replay
-        // follows every push and precedes every deploy.
+        // Every replay follows every push and precedes every deploy.
         assertThat(ids).containsSubsequence("push-integrations-angular",
                 "release-integrations-angular", "deploy-idp");
-        assertThat(ids).containsSubsequence("release-integrations-quarkus",
-                "release-eventstream", "deploy-idp");
+        assertThat(ids).containsSubsequence("release-integrations-quarkus", "deploy-idp");
     }
 
     /**
@@ -934,7 +912,7 @@ class BootstrapPlanTest {
                     .isTrue();
         }
         // The brief's, each with its one-line reason.
-        assertThat(deferred).containsKeys("stt", "observability", "orchestrator-goservice",
+        assertThat(deferred).containsKeys("stt-goservice", "observability-goservice", "orchestrator-goservice",
                 "landing-app");
         // The train needs these two, so the seed builds them (qits-4061).
         assertThat(built).containsKeys("maintenance-goservice", "release");

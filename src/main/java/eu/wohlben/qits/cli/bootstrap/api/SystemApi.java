@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 /**
  * qits-system: its readiness, and the four targets doors the {@code target-*} phases use
- * ({@code TargetController} in qits-system-service's {@code targets} module). It replaced
+ * ({@code internal/targets} of qits-system-goservice). It replaced
  * {@code WorkspacesApi}, whose runner doors were the same four, door for door, when this host's
  * target replaced its workspaces runner (qits-1535).
  * <p>
@@ -73,7 +73,8 @@ public class SystemApi {
      * <b>{@code POST /system/api/targets}: declare a target.</b> 201 answers the target under
      * {@code target}, its {@code registrationToken} and the {@code installLine} carrying it — the
      * only time either value is ever answered. 409 is a name already taken; 503 a qits-system that
-     * commissions nothing, knows no public domain to address a runner by, or pins no runner.
+     * commissions nothing, knows no public domain to address a runner by, or pins no runner — and
+     * {@code ONBOARDING_UNAVAILABLE}: the target is declared, and qits-onboarding minted no token.
      * <p>
      * <b>A machine write, with this run's own token</b> — the create takes {@code qits:system}.
      * <p>

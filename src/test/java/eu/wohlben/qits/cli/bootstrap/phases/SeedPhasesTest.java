@@ -343,26 +343,6 @@ class SeedPhasesTest {
                 .isEqualTo("rm -rf /cache/repository/eu/wohlben/qits\n");
     }
 
-    /** The other phase-1 builds, which is what phase 18 was killed in. */
-    @Test
-    void aProtocolBuildCachesAndPurgesTheSameWay() {
-        String script = new SeedPhases(
-                new Boot(TestConfig.from(Map.of()), new RunLog(temp.resolve("run.log"))))
-                .protocolScript("system-runner-daemon", List.of("2026.1.1"));
-
-        assertThat(script).contains("rm -rf /cache/repository/eu/wohlben/qits\n");
-        assertThat(script).contains("-Dmaven.repo.local=/cache/repository");
-        // The purge is before the build, and the settings before both — a mirror written after the
-        // mvn line configures nothing.
-        assertThat(script.indexOf("SETTINGS"))
-                .isLessThan(script.indexOf("rm -rf /cache/repository"));
-        assertThat(script.indexOf("rm -rf /cache/repository")).isLessThan(script.indexOf("mvn "));
-        // Still by module, and into the file repository only.
-        assertThat(script).contains(" -pl system-runner-protocol -am")
-                .contains("-DaltDeploymentRepository=seed::default::file:///repo")
-                .doesNotContain("qits::default::");
-    }
-
     // --- the versions a lagging pin adds ----------------------------------------------------------
 
     /**
@@ -428,24 +408,41 @@ class SeedPhasesTest {
         assertThat(SeedPhases.seedTree("eventstream", null)).isEqualTo("/src-eventstream");
     }
 
-    // --- the wire contract qits-system compiles against -------------------------------------------
+    // --- the runner qits-system pins ----------------------------------------------------------------
 
-    /** qits-system's root pom, which pins the target's runner — whitespace and all. */
-    private static final String SYSTEM_POM = """
-            <project>
-              <properties>
-                <qits.system-runner-protocol.version>
-                    2026.930.132340
-                </qits.system-runner-protocol.version>
-              </properties>
-            </project>
+    /** The file the Go qits-system pins its images in, cut to the runner's line. */
+    private static final String SYSTEM_PINS = """
+            ARG QITS_DOMAIN=example.org
+            ARG SYSTEM_RUNNER=registry.qits.${QITS_DOMAIN}/qits/qits-system-runner:2026.930.132340
+            FROM ${SYSTEM_RUNNER} AS system-runner
             """;
 
-    /** The pin is the consumer checkout's own property, whitespace and all. */
+    /**
+     * <b>The runner is the one qits-system pins, and only the image this boot can build</b>
+     * (qits-4784). The Go runner is another image from another repository: a pin of it stops the
+     * boot, because the runner built here would be told to leave for one no registry holds.
+     */
     @Test
-    void theProtocolVersionIsTheOneTheConsumerCheckoutPins() {
-        assertThat(SeedPhases.protocolPin(SYSTEM_POM, "qits.system-runner-protocol.version",
-                "qits-system"))
+    void theRunnerIsTheImageAndVersionQitsSystemPins() {
+        assertThat(SeedPhases.systemRunnerPin(SYSTEM_PINS)).isEqualTo("2026.930.132340");
+        for (String pins : List.of(
+                SYSTEM_PINS.replace("qits-system-runner:", "qits-system-runner-go:"),
+                SYSTEM_PINS.replace("2026.930.132340", "latest"), "FROM scratch\n")) {
+            assertThatThrownBy(() -> SeedPhases.systemRunnerPin(pins)).as(pins)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(SeedPhases.SYSTEM_PINS_FILE)
+                    .hasMessageContaining("qits-system-runner-daemon");
+        }
+    }
+
+    /** The pin is the checkout's own property, whitespace and all. */
+    @Test
+    void theRunnerLibraryVersionIsTheOneThePomPins() {
+        assertThat(SeedPhases.protocolPin("""
+                <qits.runner.version>
+                    2026.930.132340
+                </qits.runner.version>
+                """, "qits.runner.version", "qits-system-runner-daemon"))
                 .isEqualTo("2026.930.132340");
     }
 
@@ -457,62 +454,34 @@ class SeedPhasesTest {
     @Test
     void aPinThatIsNotAReleaseStopsTheBootWithItsName() {
         assertThatThrownBy(() -> SeedPhases.protocolPin(
-                "<qits.system-runner-protocol.version>1.0.0-SNAPSHOT</qits.system-runner-protocol.version>",
-                "qits.system-runner-protocol.version", "qits-system"))
+                "<qits.runner.version>1.0.0-SNAPSHOT</qits.runner.version>",
+                "qits.runner.version", "qits-system-runner-daemon"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits.system-runner-protocol.version")
+                .hasMessageContaining("qits.runner.version")
                 .hasMessageContaining("1.0.0-SNAPSHOT")
                 .hasMessageContaining("not a released version");
         assertThatThrownBy(() -> SeedPhases.protocolPin(
-                "<qits.system-runner-protocol.version>${revision}</qits.system-runner-protocol.version>",
-                "qits.system-runner-protocol.version", "qits-system"))
+                "<qits.runner.version>${revision}</qits.runner.version>",
+                "qits.runner.version", "qits-system-runner-daemon"))
                 .hasMessageContaining("not a released version");
         assertThatThrownBy(() -> SeedPhases.protocolPin("<project/>",
-                "qits.system-runner-protocol.version", "qits-system"))
+                "qits.runner.version", "qits-system-runner-daemon"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-system's root pom")
-                .hasMessageContaining("carries no <qits.system-runner-protocol.version>");
+                .hasMessageContaining("qits-system-runner-daemon's root pom")
+                .hasMessageContaining("carries no <qits.runner.version>");
     }
 
-    /**
-     * <b>One module per pinned version, from the tag's own tree, into the FILE repository and
-     * nowhere else</b> (qits-889): the seed image builds resolve from it, and the store gets the
-     * jar from {@code store-seed} once there is an idp to publish under.
-     */
-    @Test
-    void aProtocolJarIsBuiltFromItsTagIntoTheFileRegistryOnly() {
-        SeedPhases phases = new SeedPhases(
-                new Boot(TestConfig.from(Map.of()), new RunLog(temp.resolve("run.log"))));
-
-        String script = phases.protocolScript("system-runner-daemon", List.of("2026.930.132340"));
-
-        assertThat(script).startsWith("set -eu\n");
-        assertThat(script.lines().filter(line -> line.startsWith("cd ")).toList())
-                .containsExactly(
-                        "cd /src@2026.930.132340 && mvn -B -ntp -s /root/.m2/settings.xml deploy "
-                                + "-DskipTests -pl system-runner-protocol -am"
-                                + " -Dmaven.repo.local=/cache/repository"
-                                + " -Dqits.maven.repository.url=file:///repo"
-                                + " -DaltDeploymentRepository=seed::default::file:///repo");
-        // No credential, no server, no store: the settings mirror the qits repository to the volume.
-        assertThat(script).doesNotContain("<server>").doesNotContain("Authorization")
-                .doesNotContain("qits-artifacts").doesNotContain("qits-platform-mirror")
-                .contains("<mirrorOf>qits-maven</mirrorOf>").contains("<url>file:///repo</url>");
-        // Never the working tree: the checkout's own /src is not in the script at all.
-        assertThat(script).doesNotContain("cd /src &&");
-        // And the daemon's contract is the daemon's module.
-        assertThat(phases.protocolScript("system-runner-daemon", List.of("2026.929.103640")))
-                .contains("-pl system-runner-protocol -am");
+    private static void writeSystemPins(Boot boot) throws IOException {
+        Path pins = boot.state.repoDir("system").resolve(SeedPhases.SYSTEM_PINS_FILE);
+        Files.createDirectories(pins.getParent());
+        Files.writeString(pins, SYSTEM_PINS, StandardCharsets.UTF_8);
     }
-
-    private static final String RUNNER_PROTOCOL_JAR = "eu/wohlben/qits/qits-system-runner-protocol/"
-            + "2026.930.132340/qits-system-runner-protocol-2026.930.132340.jar";
 
     /**
      * A boot whose sources directory is this test's, holding a system checkout that pins the
-     * runner's contract.
+     * runner.
      */
-    private Boot protocolBoot(ScriptedRunner runner, CannedHttp http) throws IOException {
+    private Boot systemBoot(ScriptedRunner runner, CannedHttp http) throws IOException {
         Boot boot = new Boot(TestConfig.from(Map.of("QITS_MACHINE_AUTH", "0",
                 "QITS_DOMAIN", "qits-dev.eu",
                 "QITS_SRC", temp.resolve("src").toString())),
@@ -520,35 +489,8 @@ class SeedPhasesTest {
         boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
         boot.state.srcDir = temp.resolve("src");
         boot.state.wrapperDir = temp;
-        Path system = Files.createDirectories(boot.state.repoDir("system"));
-        Files.writeString(system.resolve("pom.xml"), SYSTEM_POM, StandardCharsets.UTF_8);
+        writeSystemPins(boot);
         return boot;
-    }
-
-    private static void runProtocolPublish(Boot boot, PhaseContext ctx) throws Exception {
-        new SeedPhases(boot).protocolSeed("system", "system-runner-daemon",
-                "qits-system-runner-protocol", "qits.system-runner-protocol.version").action()
-                .run(ctx);
-    }
-
-    /**
-     * <b>A tag the clone does not hold stops the boot HERE, with the tag named.</b> The
-     * alternative is a ci image build that fails minutes later on a coordinate nothing published.
-     */
-    @Test
-    void aPinnedTagMissingFromTheDaemonCheckoutStopsTheBoot() throws Exception {
-        ScriptedRunner runner = new ScriptedRunner(command ->
-                command.contains("show") ? ScriptedRunner.failed("fatal: invalid object name")
-                        : ScriptedRunner.ok());
-        Boot boot = protocolBoot(runner, new CannedHttp());
-
-        assertThatThrownBy(() -> runProtocolPublish(boot, new Recorder()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("qits-system-runner-protocol 2026.930.132340")
-                .hasMessageContaining("qits-system-runner-daemon")
-                .hasMessageContaining("no such tag");
-        // And nothing was started for a jar there is no source for.
-        assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker create"));
     }
 
     /**
@@ -572,97 +514,6 @@ class SeedPhasesTest {
                 .hasMessageContaining("qits-gateway-service has no release tag");
         assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker")
                 || line.contains("submodule"));
-    }
-
-    /** The file registry holds it: nothing is built, which is every warm rerun. */
-    @Test
-    void aProtocolJarTheFileRegistryHoldsIsNotSeededAgain() throws Exception {
-        ScriptedRunner runner = new ScriptedRunner(command ->
-                command.contains("--rm") ? ScriptedRunner.ok(RUNNER_PROTOCOL_JAR)
-                        : ScriptedRunner.ok("<project/>"));
-        CannedHttp http = new CannedHttp();
-        Boot boot = protocolBoot(runner, http);
-
-        assertThatThrownBy(() -> runProtocolPublish(boot, new Recorder()))
-                .isInstanceOf(PhaseSkipped.class)
-                .hasMessageContaining("2026.930.132340 is in the file registry");
-        // And the store was not asked: no store runs in phase 1.
-        assertThat(http.calls).isEmpty();
-        assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker create"));
-    }
-
-    /**
-     * <b>The file registry lacks it.</b> The tag's tree is what goes into the container, the volume
-     * is the one mounted, and the container is on no network of the platform's.
-     */
-    @Test
-    void aProtocolJarTheFileRegistryLacksIsSeededFromTheTag() throws Exception {
-        ScriptedRunner runner = new ScriptedRunner(command -> {
-            String line = String.join(" ", command);
-            if (line.startsWith("docker create")) {
-                return ScriptedRunner.ok("cid-1");
-            }
-            // The file registry answers with nothing: the jar is not there.
-            return line.contains("--rm") ? ScriptedRunner.ok() : ScriptedRunner.ok("<project/>");
-        });
-        Boot boot = protocolBoot(runner, new CannedHttp());
-
-        runProtocolPublish(boot, new Recorder());
-
-        List<String> create = runner.argv.stream()
-                .filter(command -> command.size() > 1 && command.get(1).equals("create"))
-                .findFirst().orElseThrow();
-        assertThat(create).doesNotContain("--network")
-                .containsSubsequence("-v", "qits-maven-seed:/repo")
-                .containsSubsequence("-v", "qits-maven-cache:/cache");
-        assertThat(create.getLast()).contains("seed::default::file:///repo")
-                .doesNotContain("qits::default::");
-        // The tag is exported as a worktree and copied in beside nothing else.
-        assertThat(runner.lines()).anyMatch(line -> line.contains("worktree add")
-                && line.contains("2026.930.132340"));
-        assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker cp ")
-                && line.endsWith("cid-1:/src@2026.930.132340"));
-        assertThat(runner.lines()).contains("docker start -a cid-1");
-    }
-
-    /**
-     * <b>A contract two seed services pin, at both of their versions, in one phase</b> (qits-889):
-     * qits-projects and qits-system compile against qits-workspace-daemon-protocol and their pins
-     * lag independently, so each version is built from its own tag into the registries it lacks.
-     */
-    @Test
-    void aContractTwoServicesPinIsSeededAtBothPins() throws Exception {
-        ScriptedRunner runner = new ScriptedRunner(command -> {
-            String line = String.join(" ", command);
-            if (line.startsWith("docker create")) {
-                return ScriptedRunner.ok("cid-2");
-            }
-            return line.contains("--rm") ? ScriptedRunner.ok() : ScriptedRunner.ok("<project/>");
-        });
-        Boot boot = protocolBoot(runner, new CannedHttp());
-        Files.writeString(Files.createDirectories(boot.state.repoDir("projects")).resolve("pom.xml"),
-                "<qits.system-runner-protocol.version>2026.1030.80103"
-                        + "</qits.system-runner-protocol.version>", StandardCharsets.UTF_8);
-        Files.writeString(boot.state.repoDir("system").resolve("pom.xml"),
-                "<qits.system-runner-protocol.version>2026.1030.124906"
-                        + "</qits.system-runner-protocol.version>", StandardCharsets.UTF_8);
-
-        new SeedPhases(boot).protocolSeed(List.of("projects", "system"), "system-runner-daemon",
-                "qits-system-runner-protocol", "qits.system-runner-protocol.version")
-                .action().run(new Recorder());
-
-        String script = runner.argv.stream()
-                .filter(command -> command.size() > 1 && command.get(1).equals("create"))
-                .findFirst().orElseThrow().getLast();
-        assertThat(script.lines().filter(line -> line.startsWith("cd ")).toList())
-                .anySatisfy(line -> assertThat(line).startsWith("cd /src@2026.1030.80103 &&")
-                        .contains("-pl system-runner-protocol -am")
-                        .endsWith("seed::default::file:///repo"))
-                .anySatisfy(line -> assertThat(line).startsWith("cd /src@2026.1030.124906 &&")
-                        .endsWith("seed::default::file:///repo"));
-        // One purge and one settings file for the container, not one per version.
-        assertThat(script.lines().filter(SeedPhases.MAVEN_PURGE_QITS.strip()::equals)).hasSize(1);
-        assertThat(runner.lines()).filteredOn(line -> line.contains("worktree add")).hasSize(2);
     }
 
     // --- the runner image -------------------------------------------------------------------------
@@ -756,7 +607,7 @@ class SeedPhasesTest {
             return line.startsWith("docker create") ? ScriptedRunner.ok("cid-7")
                     : ScriptedRunner.ok();
         });
-        Boot boot = protocolBoot(runner, new CannedHttp());
+        Boot boot = systemBoot(runner, new CannedHttp());
 
         runRunnerImage(boot, new Recorder());
 
@@ -802,7 +653,7 @@ class SeedPhasesTest {
     @Test
     void aRunnerImageThisHostHoldsIsNotBuiltAgain() throws Exception {
         ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.ok("sha256:abc"));
-        Boot boot = protocolBoot(runner, new CannedHttp());
+        Boot boot = systemBoot(runner, new CannedHttp());
 
         assertThatThrownBy(() -> runRunnerImage(boot, new Recorder()))
                 .isInstanceOf(PhaseSkipped.class)
@@ -818,7 +669,7 @@ class SeedPhasesTest {
     @Test
     void aRunnerTagMissingFromTheCheckoutStopsTheBoot() throws Exception {
         ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.failed("no"));
-        Boot boot = protocolBoot(runner, new CannedHttp());
+        Boot boot = systemBoot(runner, new CannedHttp());
 
         assertThatThrownBy(() -> runRunnerImage(boot, new Recorder()))
                 .isInstanceOf(IllegalStateException.class)
@@ -836,7 +687,7 @@ class SeedPhasesTest {
 
     private static SeedPhases.ContractJar goldenMasters() {
         return new SeedPhases.ContractJar("qits-idp-golden-masters", "2026.1027.165632", "idp",
-                "2026.1027.165632", null, "qits-idp golden masters (contracts)");
+                "2026.1027.165632", null, "qits-idp-goservice golden masters (contracts)");
     }
 
     private static SeedPhases.ContractJar edgePact() {
@@ -865,7 +716,7 @@ class SeedPhasesTest {
                         + " -Dfile=/tmp/qits-idp-golden-masters-2026.1027.165632.jar"
                         + " -DgroupId=eu.wohlben.qits -DartifactId=qits-idp-golden-masters"
                         + " -Dversion=2026.1027.165632 -Dpackaging=jar"
-                        + " '-DgeneratePom.description=qits-idp golden masters (contracts)'"
+                        + " '-DgeneratePom.description=qits-idp-goservice golden masters (contracts)'"
                         + " -Dmaven.repo.local=/cache/repository -DrepositoryId=seed"
                         + " -Durl=file:///repo");
         // No settings file, no mirror, no store: nothing of the platform is up yet.
@@ -937,8 +788,8 @@ class SeedPhasesTest {
                 .isEqualTo("qits-bootstrap-cli");
     }
 
-    /** The edge's root pom, cut to its contract pins and one library pin. */
-    private static final String EDGE_POM = """
+    /** A root pom, cut to its contract pins, the runner library's and one other library's. */
+    private static final String CONTRACT_POM = """
             <project>
               <groupId>eu.wohlben</groupId>
               <artifactId>qits</artifactId>
@@ -948,17 +799,8 @@ class SeedPhasesTest {
                 <qits.idp-frontend-pacts-qits-edge-service.version>2026.1021.191659</qits.idp-frontend-pacts-qits-edge-service.version>
                 <qits.deployments-goservice-pacts-qits-edge-service.version>2026.1028.12758</qits.deployments-goservice-pacts-qits-edge-service.version>
                 <qits.nowhere-app-pacts-qits-edge-service.version>2026.1001.1</qits.nowhere-app-pacts-qits-edge-service.version>
-                <qits.eventstream.version>2026.1018.151251</qits.eventstream.version>
-              </properties>
-            </project>
-            """;
-
-    /** qits-system's root pom with both pins the runner and golden-master closures read. */
-    private static final String SYSTEM_PINS_POM = """
-            <project>
-              <properties>
-                <qits.system-runner-protocol.version>2026.930.132340</qits.system-runner-protocol.version>
                 <qits.runner.version>2026.1029.234609</qits.runner.version>
+                <qits.eventstream.version>2026.1018.151251</qits.eventstream.version>
               </properties>
             </project>
             """;
@@ -988,6 +830,10 @@ class SeedPhasesTest {
             if (line.contains("show 2026.1021.191659:.config/qits/release.yml")) {
                 return ScriptedRunner.ok("contracts:", "  application: qits-idp");
             }
+            // Any Maven build of phase 1 will do: no seed service is one any more (qits-4785).
+            if (line.contains(" show 2026.930.132340:pom.xml")) {
+                return ScriptedRunner.ok(CONTRACT_POM.split("\n"));
+            }
             if (line.contains("ls-tree --name-only 2026.1027.165632:golden-masters")) {
                 return ScriptedRunner.ok("index.json");
             }
@@ -1010,11 +856,7 @@ class SeedPhasesTest {
         boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
         boot.state.srcDir = temp.resolve("src");
         boot.state.wrapperDir = temp;
-        // Any Maven seed image's poms will do; certificates moved to Go (qits-3708).
-        Path edge = Files.createDirectories(boot.state.repoDir("idp"));
-        Files.writeString(edge.resolve("pom.xml"), EDGE_POM, StandardCharsets.UTF_8);
-        Path system = Files.createDirectories(boot.state.repoDir("system"));
-        Files.writeString(system.resolve("pom.xml"), SYSTEM_PINS_POM, StandardCharsets.UTF_8);
+        writeSystemPins(boot);
         return boot;
     }
 
@@ -1079,7 +921,7 @@ class SeedPhasesTest {
                 .findFirst().orElseThrow().getLast();
         assertThat(script).contains("-DartifactId=qits-idp-golden-masters"
                         + " -Dversion=2026.1027.165632")
-                .contains("'-DgeneratePom.description=qits-idp golden masters (contracts)'")
+                .contains("'-DgeneratePom.description=qits-idp-goservice golden masters (contracts)'")
                 .contains("-Durl=file:///repo")
                 .doesNotContain("-pacts-");
         assertThat(runner.lines()).anyMatch(line -> line.startsWith("git -C "
@@ -1261,21 +1103,9 @@ class SeedPhasesTest {
     }
 
     @Test
-    void theMavenSeedImagesAreTheCoreLessTheDatabaseAndTheGoBuilds() {
-        assertThat(SeedPhases.mavenSeedImages()).containsExactlyElementsOf(
-                PlatformModel.CORE.stream().filter(name -> !name.equals("oci-postgresql"))
-                        .filter(name -> !name.equals(PlatformModel.GITHOST))
-                        .filter(name -> !name.equals(PlatformModel.WORKSPACES))
-                        .filter(name -> !name.equals(PlatformModel.ARTIFACTS))
-                        .filter(name -> !name.equals(PlatformModel.EVENTS))
-                        .filter(name -> !name.equals(PlatformModel.CERTIFICATES))
-                        .filter(name -> !name.equals(PlatformModel.PROJECTS))
-                        .filter(name -> !name.equals(PlatformModel.DEPLOYMENTS))
-                        .filter(name -> !name.equals(PlatformModel.NETWORK_ACCESS))
-                        .filter(name -> !name.equals("gateway"))
-                        .filter(name -> !name.equals("dns"))
-                        .filter(name -> !name.equals(PlatformModel.MAINTENANCE))
-                        .filter(name -> !name.equals(PlatformModel.RELEASE)).toList());
+    void noSeedServiceIsAMavenBuildAnyMore() {
+        // The last two, qits-idp and qits-system, are Go builds since qits-4784 and qits-4785.
+        assertThat(SeedPhases.mavenSeedImages()).isEmpty();
     }
 
     /**
@@ -1961,7 +1791,7 @@ class SeedPhasesTest {
     /** A release publisher's output is a coordinate consumers pin, so it follows its tag too. */
     @Test
     void aReleasePublisherStandsAtItsNewestRelease() {
-        assertThat(SeedPhases.bootIdentity("eventstream", ESTATE, TAGS))
+        assertThat(SeedPhases.bootIdentity("integrations-quarkus", ESTATE, TAGS))
                 .isEqualTo("2026.812.153438");
     }
 
@@ -1998,7 +1828,7 @@ class SeedPhasesTest {
     @Test
     void nothingButTheNameAndTheTagsDecidesWhatACheckoutStandsAt() {
         assertThat(SeedPhases.bootIdentity("system", ESTATE, TAGS)).isEqualTo("2026.812.153438");
-        assertThat(SeedPhases.bootIdentity("eventstream", ESTATE, TAGS)).isEqualTo("2026.812.153438");
+        assertThat(SeedPhases.bootIdentity("integrations-quarkus", ESTATE, TAGS)).isEqualTo("2026.812.153438");
         assertThat(SeedPhases.bootIdentity("spa-projects", ESTATE, TAGS)).isEmpty();
     }
 
@@ -2244,18 +2074,14 @@ class SeedPhasesTest {
      */
     @Test
     void theWorkspaceImagesAreClosedOverTheirBases() {
-        Map<String, String> poms = Map.of(
-                PlatformModel.WORKSPACES, goPin("10"),
-                "system", pom(SeedPhases.WORKSPACE_IMAGE_PIN, "11"));
+        Map<String, String> pins = Map.of(PlatformModel.WORKSPACES, goPin("10"));
         String projectsPin = "ARG " + SeedPhases.WORKSPACE_IMAGE_ARG
-                + "=registry.qits.${QITS_DOMAIN}/qits/workspace:20\n";
+                + "=registry.qits.${QITS_DOMAIN}/qits/workspace:11\n";
         Map<String, String> files = new java.util.HashMap<>();
         files.put("workspace-godaemon@10:docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:1\n");
         files.put("workspace-godaemon@11:docker/Dockerfile",
                 "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:2\n");
-        files.put("workspace-godaemon@20:docker/Dockerfile",
-                "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:1\n");
         String browser = "ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/"
                 + "node-browser-base:99\n";
         files.put("oci-workspace@1:Dockerfile", browser);
@@ -2263,11 +2089,11 @@ class SeedPhasesTest {
         files.put("oci-workspace@2:Dockerfile", browser + "ARG QITS_CLI_IMAGE=registry.qits."
                 + "${QITS_DOMAIN}/" + SeedPhases.CLI_IMAGE + ":8\n");
 
-        SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(poms, projectsPin,
+        SeedPhases.WorkspaceImages closure = SeedPhases.workspaceImages(pins, projectsPin,
                 releases(files));
 
         assertThat(closure.workspaces()).containsExactlyInAnyOrderEntriesOf(
-                Map.of("10", "1", "11", "2", "20", "1"));
+                Map.of("10", "1", "11", "2"));
         assertThat(closure.bases()).containsExactlyInAnyOrderEntriesOf(
                 Map.of("1", "99", "2", "99"));
         assertThat(closure.browserBases()).containsExactly("99");
@@ -2301,7 +2127,7 @@ class SeedPhasesTest {
     /** A consumer that pins no workspace image is owed none; a tag that is not there stops the boot. */
     @Test
     void aMissingReleaseOfAPinnedImageStopsTheBoot() {
-        assertThat(SeedPhases.workspaceImages(Map.of("system", "<project/>"), null,
+        assertThat(SeedPhases.workspaceImages(Map.of(), null,
                 releases(Map.of())).workspaces()).isEmpty();
         assertThatThrownBy(() -> SeedPhases.workspaceImages(
                 Map.of(PlatformModel.WORKSPACES, goPin("10")), null,
@@ -2326,16 +2152,13 @@ class SeedPhasesTest {
     @Test
     void theGoWorkspacesServicePinsTheWorkspaceImageInItsDockerfile() {
         assertThat(SeedPhases.WORKSPACE_IMAGE_CONSUMERS)
-                .containsExactly(PlatformModel.WORKSPACES, "system");
+                .containsExactly(PlatformModel.WORKSPACES);
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
                 goPin("2026.1206.233553")))
                 .isEqualTo("2026.1206.233553");
         assertThat(SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES, null)).isNull();
-        assertThat(SeedPhases.workspaceImagePin("system",
-                pom(SeedPhases.WORKSPACE_IMAGE_PIN, "7"))).isEqualTo("7");
-        assertThat(SeedPhases.workspaceImagePin("system", "<project/>")).isNull();
         assertThatThrownBy(() -> SeedPhases.workspaceImagePin(PlatformModel.WORKSPACES,
-                pom(SeedPhases.WORKSPACE_IMAGE_PIN, "7")))
+                pom("qits.workspace-daemon-protocol.version", "7")))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("qits-workspaces-goservice")
                 .hasMessageContaining(SeedPhases.GO_WORKSPACE_IMAGE_FILE);

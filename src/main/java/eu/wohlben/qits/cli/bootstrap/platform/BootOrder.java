@@ -60,15 +60,14 @@ import java.util.stream.Collectors;
  *       {@code qits-containers-driver}, the docker driver qits-runner-javalib,
  *       qits-system-runner-daemon, qits-deployments-service and this CLI embed; it has no
  *       dependency of its own on this platform.
- *   <li><b>qits-runner-javalib</b> (2026-10-23, qits-1547): qits-system and its runner compile
+ *   <li><b>qits-runner-javalib</b> (2026-10-23, qits-1547): qits-system's runner compiles
  *       against qits-runner-protocol and qits-runner-toolkit, and nothing on a cold platform
  *       publishes them — so the boot clones it, and {@code SeedPhases.runnerSeed} builds the
- *       versions the two pin from their tags. Model name {@code runner}, after the
- *       {@code qits.runner.version} property both pin it by.
+ *       version it pins from its tag. Model name {@code runner}, after the
+ *       {@code qits.runner.version} property it is pinned by.
  *   <li><b>qits-system-runner-daemon</b> (2026-10-23, qits-1535): the {@code target-localhost}
  *       phase starts this host's target from {@code qits/qits-system-runner} at the version
- *       qits-system pins, and only that repository's own release run puts the image — and the
- *       {@code qits-system-runner-protocol} jar qits-system's build resolves — in the store.
+ *       qits-system pins, and only that repository's own release run puts a later image in the store.
  *   <li><b>qits-bootstrap-javalib</b> (qits-3) publishes {@code qits-bootstrap-graph}, the
  *       manifest readers and project graph qits-maintenance-service pins and this CLI links.
  *   <li><b>Gone, and why:</b> qits-ci-runner-daemon (2026-09-30, qits-588, to 2026-10-23,
@@ -101,8 +100,8 @@ import java.util.stream.Collectors;
  *       other replays nothing among the replays depends on go where the name tie-break puts them;
  *       every replay precedes every deploy, which is the one order their consumers need —
  *       qits-maintenance-service's build in the train resolves qits-bootstrap-graph,
- *       qits-deployments-service resolves qits-containers-driver, qits-system's resolves
- *       qits-system-runner-protocol, all from the registry the replays fill.
+ *       qits-deployments-service resolves qits-containers-driver, both from the registry the
+ *       replays fill.
  * </ul>
  * <b>Phase 1 builds the workspace-side images too since qits-889</b>, at the versions the
  * platform PINS, and images-publish pushes them — so a replay of a pinned version finds its images

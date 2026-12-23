@@ -161,7 +161,7 @@ class BootstrapConfigTest {
         // THE IDP'S ADDRESS IS QUALIFIED LIKE EVERY OTHER. Its issuer is no longer this program's
         // concern at all (qits-730): the idp derives its own `iss` from QITS_DOMAIN in code and
         // there is no BootstrapConfig accessor for it any more.
-        assertThat(config.idpDialUrl()).isEqualTo("http://preprod-qits-idp:8080/idp");
+        assertThat(config.idpDialUrl()).isEqualTo("http://preprod-qits-idp-goservice:8080/idp");
     }
 
     /**

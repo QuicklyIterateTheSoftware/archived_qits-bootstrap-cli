@@ -1646,14 +1646,14 @@ public class SeedPhases {
         return version == null ? "/src" : "/src@" + version;
     }
 
-    // --- the wire contracts seed services compile against -----------------------------------------
+    // --- the pins of a pom, and where a jar sits in a repository -----------------------------------------
 
     /** The Maven group every qits library is published under, as a path. */
     static final String QITS_GROUP_PATH = "eu/wohlben/qits";
 
     /**
-     * <b>The version of one jar a service's root pom pins</b> — the value of a property such as
-     * {@code qits.system-runner-protocol.version}. Refusals name {@code owner}.
+     * <b>The version of one jar a root pom pins</b> — the value of a property such as
+     * {@code qits.runner.version}. Refusals name {@code owner}.
      * <p>
      * It stops the boot rather than answering null, and says which of the three things is wrong:
      * the property is gone, it names a snapshot, or it is a reference to something else. A cold
@@ -1681,123 +1681,6 @@ public class SeedPhases {
     static String protocolStorePath(String artifactId, String version) {
         return QITS_GROUP_PATH + "/" + artifactId + "/" + version + "/" + artifactId + "-" + version
                 + ".jar";
-    }
-
-    /**
-     * One protocol module per version, built from its release tag, into the file repository.
-     * {@code mvn deploy} is what writes the checksums and the metadata a Maven client expects beside
-     * a jar, and the store gets those same files from {@code store-seed}.
-     */
-    String protocolScript(String repoName, List<String> versions) {
-        StringBuilder script = new StringBuilder("set -eu\n").append(seedSettings())
-                .append(MAVEN_PURGE_QITS);
-        for (String version : versions) {
-            script.append("cd ").append(publishTree(version))
-                    .append(" && mvn -B -ntp -s /root/.m2/settings.xml deploy -DskipTests")
-                    .append(mavenModuleArgs(repoName)).append(MAVEN_REPO_LOCAL)
-                    .append(SEED_DEPLOYMENT).append('\n');
-        }
-        return script.toString();
-    }
-
-    /**
-     * <b>A wire contract a seed service compiles against, seeded at the version that service
-     * PINS — before its seed image, which cannot be built without it.</b>
-     * <p>
-     * qits-ci's reactor, the first such consumer, dropped its own {@code ci-daemon-protocol} module
-     * for a dependency on the released jar: an external coordinate, belonging to a daemon repository
-     * rather than to a library. No phase published it, so a bootstrap died in the ci image build on
-     * {@code qits-ci-daemon-protocol:jar (absent)}. The live platform never saw it — its store holds
-     * every version ever released. qits-ci left the seed (qits-4058); qits-system is the consumer
-     * now.
-     * <p>
-     * <b>The version is read out of the consumer's checkout, because that checkout is what is about
-     * to be built.</b> It is the value of a root-pom property, and it is rarely the daemon's newest
-     * release: the pin moves with a bump in the consumer, days behind the daemon.
-     * <p>
-     * <b>Built from the release TAG and never from the daemon's working tree.</b> A released
-     * coordinate is immutable, and the store refuses to overwrite one; the checkout stands on main,
-     * whose pom says the daemon's NEWEST release and may carry commits past it, so the working
-     * tree is neither the pinned version nor provably any released one. A tag the clone does not
-     * hold stops the boot here, with the tag named, rather than in a native build that resolves
-     * nothing.
-     * <p>
-     * <b>Into the FILE repository only (qits-889).</b> The seed image builds resolve from it and
-     * from nothing else of this platform. The store needs the jar as well — the consumer's release
-     * build resolves from there — and gets it from {@code store-seed}, which
-     * uploads the file repository once the idp exists. A version the file repository already holds
-     * is left alone. The build resolves Maven Central direct: no mirror runs in phase 1.
-     * <p>
-     * <b>qits-system compiles against {@code qits-system-runner-protocol}</b> (qits-1547), and its
-     * seed image is built after this phase for that reason.
-     *
-     * @param consumer    the model name of the service whose root pom pins it — {@code system}
-     * @param repoName    the model name of the daemon repository — {@code system-runner-daemon}
-     * @param artifactId  the jar, {@code qits-system-runner-protocol}
-     * @param pomProperty the property in the consumer's root pom that pins it
-     */
-    public Phase protocolSeed(String consumer, String repoName, String artifactId,
-                              String pomProperty) {
-        return protocolSeed(List.of(consumer), repoName, artifactId, pomProperty);
-    }
-
-    /**
-     * The same, for a contract more than one seed service pins — each at its own version, the
-     * pins lagging independently. {@code qits-workspace-daemon-protocol} is the case: qits-projects
-     * and qits-system both compile against it (qits-889). One phase, every version, before the
-     * first of the consumers' images.
-     */
-    public Phase protocolSeed(List<String> consumers, String repoName, String artifactId,
-                              String pomProperty) {
-        String owners = consumers.stream().map(PlatformModel::application)
-                .collect(Collectors.joining(" and "));
-        return new Phase("seed-" + artifactId,
-                "seed " + artifactId + " at the version " + owners + " pin"
-                        + (consumers.size() == 1 ? "s" : ""), ctx -> {
-            java.util.LinkedHashSet<String> pinned = new java.util.LinkedHashSet<>();
-            for (String consumer : consumers) {
-                pinned.add(protocolPin(Files.readString(
-                        boot.state.repoDir(consumer).resolve(PinnedVersions.ROOT_POM),
-                        StandardCharsets.UTF_8), pomProperty, PlatformModel.application(consumer)));
-            }
-            List<String> versions = List.copyOf(pinned);
-            String repo = PlatformModel.repo(repoName);
-            for (String version : versions) {
-                if (boot.git.fileAt(boot.state.repoDir(repoName), version, PinnedVersions.ROOT_POM)
-                        == null) {
-                    throw new IllegalStateException(owners + " pins " + artifactId + " " + version
-                            + " and the " + repo + " checkout has no such tag, so there is nothing "
-                            + "to build the jar from. Fetch the tags of "
-                            + boot.state.repoDir(repoName) + " (git fetch --tags) and rerun");
-                }
-            }
-            boot.docker.ensureVolume(SEED_REPO_VOLUME, ctx::log);
-            boot.docker.ensureVolume(MAVEN_CACHE_VOLUME, ctx::log);
-            List<String> held = fileRegistryHolds(versions.stream()
-                    .map(v -> protocolStorePath(artifactId, v)).toList());
-            List<String> owed = new ArrayList<>();
-            for (String version : versions) {
-                String path = protocolStorePath(artifactId, version);
-                boolean seeded = held.contains(path);
-                ctx.log("  " + path + " — file registry: " + (seeded ? "held" : "to seed"));
-                if (!seeded) {
-                    owed.add(version);
-                }
-            }
-            if (owed.isEmpty()) {
-                ctx.skip(artifactId + " " + String.join(", ", versions)
-                        + " is in the file registry");
-            }
-            String cid = create(ctx, temporary("maven:3.9-eclipse-temurin-25")
-                    .user("root").entrypoint("sh")
-                    .volume(SEED_REPO_VOLUME + ":/repo").volume(MAVEN_CACHE_MOUNT)
-                    .args("-c", protocolScript(repoName, owed)));
-            for (String version : owed) {
-                copyTag(ctx, repoName, version, cid, publishTree(version));
-            }
-            startAndReap(ctx, cid, artifactId + " seed failed");
-            ctx.note(String.join(", ", versions));
-        });
     }
 
     /**
@@ -2027,25 +1910,25 @@ public class SeedPhases {
 
     // --- the runner library, and the golden masters the seed's builds resolve ---------------------
 
-    /** The property qits-system and qits-system-runner-daemon pin the runner library by. */
+    /** The property qits-system-runner-daemon pins the runner library by. */
     static final String RUNNER_PIN_PROPERTY = "qits.runner.version";
 
     /**
-     * <b>Every {@code qits.runner.version} the seed's two runner consumers pin</b> — qits-system's
-     * checkout and qits-system-runner-daemon at the tag qits-system pins — each once, in that order.
-     * The two lag independently, so either may name a version the other does not.
+     * <b>The {@code qits.runner.version} the seed's one runner consumer pins</b>:
+     * qits-system-runner-daemon at the tag qits-system pins. The Go qits-system (qits-4784)
+     * compiles against no runner jar.
      */
     List<String> runnerVersions() throws IOException {
-        java.util.LinkedHashSet<String> versions = new java.util.LinkedHashSet<>();
-        versions.add(protocolPin(Files.readString(boot.state.repoDir("system")
-                .resolve(PinnedVersions.ROOT_POM), StandardCharsets.UTF_8),
-                RUNNER_PIN_PROPERTY, "qits-system"));
+        String version = systemRunnerVersion(boot);
         String runnerPom = boot.git.fileAt(boot.state.repoDir("system-runner-daemon"),
-                systemRunnerVersion(boot), PinnedVersions.ROOT_POM);
-        if (runnerPom != null) {
-            versions.add(protocolPin(runnerPom, RUNNER_PIN_PROPERTY, "qits-system-runner-daemon"));
+                version, PinnedVersions.ROOT_POM);
+        if (runnerPom == null) {
+            throw new IllegalStateException("qits-system pins the runner at " + version + " and the "
+                    + PlatformModel.repo("system-runner-daemon") + " checkout has no such tag. Fetch "
+                    + "the tags of " + boot.state.repoDir("system-runner-daemon") + " (git fetch "
+                    + "--tags) and rerun");
         }
-        return List.copyOf(versions);
+        return List.of(protocolPin(runnerPom, RUNNER_PIN_PROPERTY, "qits-system-runner-daemon"));
     }
 
     // --- the contract jars: golden masters and pacts (qits-1547, qits-889) -----------------------
@@ -2472,11 +2355,11 @@ public class SeedPhases {
     /**
      * <b>qits-runner-javalib — qits-runner-protocol, qits-runner-toolkit, the harness and
      * qits-runner-toolkit-contracts — at every version the seed's runner consumers pin, into the
-     * file repository.</b> Built from the release TAG, the whole reactor, as {@link #protocolSeed}
-     * builds a daemon's contract; the store gets the jars from {@code store-seed}.
+     * file repository.</b> Built from the release TAG, the whole reactor; the store gets the jars
+     * from {@code store-seed}.
      * <p>
-     * qits-system's targets module compiles against the protocol and the toolkit, its runner's
-     * native build against both and the contracts module at test scope, and nothing else on a
+     * The native build of qits-system's runner compiles against the protocol and the toolkit, and
+     * against the contracts module at test scope, and nothing else on a
      * cold platform could put any of the four in a registry: the library is no deployable and no
      * release publisher. Before qits-1547 the CI runner's build read the same jars from the
      * PUBLIC registry by its pom default, which a cold host with no credential for it cannot.
@@ -2550,21 +2433,40 @@ public class SeedPhases {
     /** The qits-system-runner's image repository, as its own release publishes it. */
     static final String SYSTEM_RUNNER_IMAGE = "qits/qits-system-runner";
 
-    /** The property in qits-system's root pom that says which runner every target is pinned to. */
-    static final String SYSTEM_RUNNER_PIN_PROPERTY = "qits.system-runner-protocol.version";
+    /** The file of qits-system that pins the images every target runs. It embeds this file. */
+    static final String SYSTEM_PINS_FILE = "internal/config/Dockerfile.pins";
+
+    /** The {@code ARG} of that file that says which runner every target is pinned to. */
+    static final String SYSTEM_RUNNER_ARG = "SYSTEM_RUNNER";
 
     /**
-     * <b>WHICH RUNNER THIS BOOT BUILDS AND STARTS: the one qits-system pins.</b> qits-system takes
-     * its runner version from the protocol jar it compiles against
-     * ({@code SystemRunnerBinary.VERSION}) and tells every connected runner of another version to
-     * upgrade to it — so a runner built at any other version would be told to pull an image no
-     * registry of a cold platform holds. Read from the system checkout on every ask, so the build
-     * arm, a warm rerun and the protocol publish cannot disagree.
+     * <b>WHICH RUNNER THIS BOOT BUILDS AND STARTS: the one qits-system pins.</b> qits-system tells
+     * every connected runner of another version to upgrade to its pin — so a runner built at any
+     * other version would be told to pull an image no registry of a cold platform holds. Read from
+     * the system checkout on every ask, so the build arm and a warm rerun cannot disagree.
+     * <p>
+     * <b>The pin names the image too, and only {@link #SYSTEM_RUNNER_IMAGE} is built here</b>: it is
+     * qits-system-runner-daemon's. The Go runner publishes another image, so the day qits-system
+     * pins that one, the boot stops here and says so instead of building the wrong runner.
      */
     static String systemRunnerVersion(Boot boot) throws IOException {
-        String pom = Files.readString(boot.state.repoDir("system")
-                .resolve(PinnedVersions.ROOT_POM), StandardCharsets.UTF_8);
-        return protocolPin(pom, SYSTEM_RUNNER_PIN_PROPERTY, "qits-system");
+        return systemRunnerPin(Files.readString(boot.state.repoDir("system")
+                .resolve(SYSTEM_PINS_FILE), StandardCharsets.UTF_8));
+    }
+
+    /** The runner version {@link #SYSTEM_PINS_FILE} pins, or a refusal that names what is wrong. */
+    static String systemRunnerPin(String pins) {
+        String reference = SeedDockerfile.argDefault(pins, SYSTEM_RUNNER_ARG);
+        String version = SeedDockerfile.tagOf(reference);
+        if (version == null || !version.matches("[0-9][0-9.]*")
+                || !reference.endsWith("/" + SYSTEM_RUNNER_IMAGE + ":" + version)) {
+            throw new IllegalStateException("qits-system's " + SYSTEM_PINS_FILE + " says `ARG "
+                    + SYSTEM_RUNNER_ARG + "=" + reference + "`, and this boot builds a released "
+                    + SYSTEM_RUNNER_IMAGE + " from " + PlatformModel.repo("system-runner-daemon")
+                    + " and no other runner. If the pin moved to another image, teach "
+                    + "SeedPhases.systemRunnerImage to build that one");
+        }
+        return version;
     }
 
     /** The image as the host daemon holds it after the build: {@code qits/qits-system-runner:<pin>}. */
@@ -2775,7 +2677,7 @@ public class SeedPhases {
         }
         built.put("oci", "the step images and qits/build-images/node-browser-base");
         built.put("system-runner-daemon",
-                "qits/qits-system-runner, its protocol and the musl builder image");
+                "qits/qits-system-runner and the musl builder image");
         built.put("runner", "qits-runner-javalib into " + SEED_REPO_VOLUME);
         built.put(PlatformModel.WORKSPACE_DAEMON, "qits/workspace");
         built.put("oci-workspace", "qits/workspace-base");
@@ -2788,9 +2690,6 @@ public class SeedPhases {
     }
 
     // --- the images the platform starts workspaces and agents from (qits-889) -------------------
-
-    /** The pin every workspace-image consumer names {@code qits/workspace} by: the jar IS the tag. */
-    static final String WORKSPACE_IMAGE_PIN = "qits.workspace-daemon-protocol.version";
 
     /**
      * <b>Where the Go services pin {@code qits/workspace}</b> — qits-projects (qits-4214) and
@@ -2854,31 +2753,27 @@ public class SeedPhases {
 
     /**
      * The services that start a container from {@code qits/workspace} at the version they pin:
-     * qits-workspaces-goservice its workspaces, qits-system the login probe of a target's workspace
-     * slot. Each lags independently. qits-system pins it in its root pom
-     * ({@link #WORKSPACE_IMAGE_PIN}); the Go workspaces service has no pom and pins it in its
-     * Dockerfile ({@link #GO_WORKSPACE_IMAGE_FILE}, qits-3931). The Java qits-projects pinned it for its
+     * qits-workspaces-goservice its workspaces, in its Dockerfile
+     * ({@link #GO_WORKSPACE_IMAGE_FILE}, qits-3931). The Java qits-projects pinned it for its
      * refinement rooms; the Go one (qits-3398) pins none in its build, so it left this list.
+     * <p>
+     * <b>The Go qits-system is not one (qits-4784).</b> It carries a version for its login probe,
+     * read only until a lease or a release names a newer one, and that version was released by the
+     * retired qits-workspace-daemon: no repository of a fresh platform can build it. The train
+     * releases qits/workspace, and the probe uses that.
      */
-    static final List<String> WORKSPACE_IMAGE_CONSUMERS =
-            List.of(PlatformModel.WORKSPACES, "system");
+    static final List<String> WORKSPACE_IMAGE_CONSUMERS = List.of(PlatformModel.WORKSPACES);
 
     /**
-     * The workspace image version one consumer pins, or null when it pins none (no file, or a pom
-     * without the property). {@code pinFile} is the root pom of a Java consumer and
-     * {@link #GO_WORKSPACE_IMAGE_FILE} of a Go one.
+     * The workspace image version one consumer pins, or null when it has no
+     * {@link #GO_WORKSPACE_IMAGE_FILE}, whose text {@code pinFile} is.
      *
-     * @throws IllegalStateException for a Go service's file without the argument, or a pin that
-     *                               is no release of {@code qits/workspace}
+     * @throws IllegalStateException for a file without the argument, or a pin that is no release
+     *                               of {@code qits/workspace}
      */
     static String workspaceImagePin(String consumer, String pinFile) {
         if (pinFile == null) {
             return null;
-        }
-        if (!PlatformModel.goSeedImage(consumer)) {
-            return pinFile.contains("<" + WORKSPACE_IMAGE_PIN + ">")
-                    ? protocolPin(pinFile, WORKSPACE_IMAGE_PIN, PlatformModel.application(consumer))
-                    : null;
         }
         String version = workspaceImageArg(pinFile, consumer);
         if (version == null) {
@@ -2930,7 +2825,7 @@ public class SeedPhases {
      * <b>EVERY VERSION OF EVERY WORKSPACE-SIDE IMAGE THE PLATFORM NEEDS, closed over their bases</b>
      * (qits-889, qits-4214) — read from the checkouts, never guessed:
      * <ul>
-     *   <li>{@code qits/workspace} at every {@link #WORKSPACE_IMAGE_PIN} a consumer pins and at
+     *   <li>{@code qits/workspace} at every version a consumer pins ({@link #workspaceImagePin}) and at
      *       the version qits-projects pins in {@link #WORKSPACE_IMAGE_ARG} — the image the platform
      *       STARTS, under {@code registry.qits.<domain>/qits/workspace:<pin>};
      *   <li>{@code qits/workspace-base} at every version those images' Dockerfiles name at their
@@ -2961,12 +2856,12 @@ public class SeedPhases {
      * A tag that is not in a checkout, or a Dockerfile that names no base, stops the boot by name:
      * an image built at anything else is not the image the platform asks for.
      */
-    static WorkspaceImages workspaceImages(Map<String, String> consumerPoms,
+    static WorkspaceImages workspaceImages(Map<String, String> consumerPins,
                                            String projectsDockerfile, ReleaseFiles files) {
         java.util.LinkedHashMap<String, String> workspaces = new java.util.LinkedHashMap<>();
         for (String consumer : WORKSPACE_IMAGE_CONSUMERS) {
             // A consumer that pins no workspace image starts none, and is owed none.
-            String version = workspaceImagePin(consumer, consumerPoms.get(consumer));
+            String version = workspaceImagePin(consumer, consumerPins.get(consumer));
             if (version == null) {
                 continue;
             }
@@ -3030,19 +2925,18 @@ public class SeedPhases {
 
     /** The closure for THIS boot's checkouts. */
     WorkspaceImages workspaceImages() throws IOException {
-        Map<String, String> poms = new LinkedHashMap<>();
+        Map<String, String> pins = new LinkedHashMap<>();
         for (String consumer : WORKSPACE_IMAGE_CONSUMERS) {
-            Path pom = boot.state.repoDir(consumer).resolve(PlatformModel.goSeedImage(consumer)
-                    ? GO_WORKSPACE_IMAGE_FILE : PinnedVersions.ROOT_POM);
-            if (Files.isRegularFile(pom)) {
-                poms.put(consumer, Files.readString(pom, StandardCharsets.UTF_8));
+            Path pinFile = boot.state.repoDir(consumer).resolve(GO_WORKSPACE_IMAGE_FILE);
+            if (Files.isRegularFile(pinFile)) {
+                pins.put(consumer, Files.readString(pinFile, StandardCharsets.UTF_8));
             }
         }
         Path projectsPin = boot.state.repoDir(PlatformModel.PROJECTS)
                 .resolve(GO_WORKSPACE_IMAGE_FILE);
         String projectsPinFile = Files.isRegularFile(projectsPin)
                 ? Files.readString(projectsPin, StandardCharsets.UTF_8) : null;
-        return workspaceImages(poms, projectsPinFile,
+        return workspaceImages(pins, projectsPinFile,
                 (repository, version, path) -> boot.git.fileAt(boot.state.repoDir(repository),
                         version, path));
     }
@@ -3924,9 +3818,9 @@ public class SeedPhases {
                 // and it rotates them when it has to. See PgAdmin.ensureRoleIfMissing.
                 provision(ctx, admin, "qits_platform_idp", platformIdp, false);
                 // THE IDP'S OWN OUTBOX, since qits-1977: the idp joined the event bus and its
-                // deployments.yml now declares `resources: postgresql:db:qits_platform_idp,
-                // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair the
-                // deployer, the git host and qits-system already carry. Created
+                // deployments.yml declares `resources: postgresql:db,
+                // postgresql:eventstream:qits_idp_eventstream, idp:client`, the same pair
+                // the deployer, the git host and qits-system already carry. Created
                 // once here, never altered again — from the first pipeline deployment the
                 // deployer's registry owns it.
                 provision(ctx, admin, "qits_idp_eventstream",
@@ -3990,7 +3884,7 @@ public class SeedPhases {
                 // THE TARGETS' STORE AND ITS OUTBOX, in the seed since qits-1547: every CI run is
                 // a lease on a qits-system target now, so qits-system boots from the seed stack
                 // before the first release replay and refuses to boot without either. The names
-                // are the deployer's own derivation from `resources: postgresql:db,
+                // are the ones its deployments.yml spells, `resources: postgresql:db:qits_system,
                 // postgresql:eventstream:qits_system_eventstream`, so the rows it registers on the
                 // first pipeline deployment are the rows this creates.
                 provision(ctx, admin, "qits_system", system, false);
