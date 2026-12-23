@@ -140,6 +140,7 @@ class SeedSiblingsTest {
                 SeedPhases.WORKSPACE_DOCKERFILE, this::workspaces));
         cases.add(check("seed-workspace", PlatformModel.WORKSPACE_DAEMON, "go.mod",
                 this::workspaceModules));
+        cases.add(check("store-seed", null, "the Go modules of every go.mod", this::goStore));
         return cases.stream();
     }
 
@@ -352,6 +353,31 @@ class SeedSiblingsTest {
             } catch (IllegalStateException e) {
                 missing.add(e.getMessage());
             }
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", missing));
+        }
+    }
+
+    /**
+     * <b>Every platform Go module version a hosted repository pins can be packed from a release, and
+     * is what its {@code go.sum} holds</b> (qits-4819): the train's releases download them from a
+     * store that only this fills. Every one that nobody provides is named, not only the first.
+     */
+    private void goStore() throws IOException {
+        Map<GoSeed.Module, Map<String, GoSeed.Sums>> pins = seed.goPins();
+        List<String> missing = new ArrayList<>();
+        for (Map.Entry<GoSeed.Module, Map<String, GoSeed.Sums>> pin : pins.entrySet()) {
+            try {
+                seed.goModule(pin.getKey(), pin.getValue());
+            } catch (IllegalStateException e) {
+                missing.add(e.getMessage());
+            }
+        }
+        System.out.println("        " + (pins.size() - missing.size()) + " of " + pins.size()
+                + " platform Go module versions are what go.sum holds");
+        if (pins.isEmpty()) {
+            throw new IllegalStateException("no go.mod pins a platform module, so none was read");
         }
         if (!missing.isEmpty()) {
             throw new IllegalStateException(String.join("; ", missing));

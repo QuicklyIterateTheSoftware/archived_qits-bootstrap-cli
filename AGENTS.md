@@ -632,7 +632,11 @@ forced. Add to that list rather than deviating quietly.
   which uploads the volume's whole `eu/wohlben/qits` subtree in one container, a `curl -T` PUT per
   file with the bearer on every request (preemptively: the maven surface answers an uncredentialed
   PUT with a plain 401 and no challenge). It HEADs each file first and leaves what the store holds
-  alone, because a release path is immutable and a rebuilt seed jar's bytes differ (403). Then the
+  alone, because a release path is immutable and a rebuilt seed jar's bytes differ (403). The same
+  phase then uploads the platform's Go modules (qits-4819, `goStoreSeed`): a release reads them from
+  the store alone, and several services pin each other's golden masters, so no release order fills
+  it. `GoModuleZip` packs a module as `internal/publish` of qits-release-service does, and only one
+  that hashes to the consumers' `go.sum` is sent: change the two together. Then the
   image pushes, through docker's token dance with the pair, and the daemon binary on its PUT.
   **`Boot.publishAuthorization` never answers null**: no idp, no recorded bootstrap secret, or a
   refused commission fails the phase; with the machine gate OFF the credential is still
@@ -801,7 +805,9 @@ their tags, and is skipped without one:
 `.config/qits/release-steps.yml` runs it in this repository's release gate on every sibling's main.
 It fails for a repository the wrapper no longer declares, for an application that is not the one its
 `deployments.yml` declares (qits-4789), and for a seed stack block without what the service's own
-files ask for: databases, idp client, binds, volumes, tier (qits-4784, qits-4785). When a seed reads
+files ask for: databases, idp client, binds, volumes, tier (qits-4784, qits-4785). It fails for a
+platform Go module version that a `go.mod` or `go.sum` names and no release provides (qits-4819):
+the repair is in the repository that pins it. When a seed reads
 a new file of a sibling, put the reading in a static method and add a case that calls it.
 
 The phases that shell docker are deliberately not unit-tested — a fake docker daemon would prove
