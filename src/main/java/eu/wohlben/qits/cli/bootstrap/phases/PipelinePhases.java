@@ -750,22 +750,23 @@ public class PipelinePhases {
      * The step images, release-tools and the target's runner image, in the order they are asked
      * for and pushed.
      */
-    static List<StoreImage> storeImages(String systemRunnerVersion) {
-        return storeImages(systemRunnerVersion, List.of());
+    static List<StoreImage> storeImages(SeedPhases.SystemRunner runner) {
+        return storeImages(runner, List.of());
     }
 
     /**
      * The same, then the workspace-side images phase 1 built (qits-889) — the bases, the
      * workspace images, the projects daemons and the agents, at their pinned versions.
      */
-    static List<StoreImage> storeImages(String systemRunnerVersion, List<StoreImage> workspace) {
+    static List<StoreImage> storeImages(SeedPhases.SystemRunner runner,
+                                        List<StoreImage> workspace) {
         List<StoreImage> images = new ArrayList<>();
         for (String name : SeedPhases.STEP_IMAGES) {
             images.add(new StoreImage("qits/build-images/" + name, "latest"));
         }
         // Every qits-release step runs in it (qits-4061).
         images.add(new StoreImage(SeedPhases.RELEASE_TOOLS_IMAGE, "latest"));
-        images.add(new StoreImage(SeedPhases.SYSTEM_RUNNER_IMAGE, systemRunnerVersion));
+        images.add(new StoreImage(runner.image(), runner.version()));
         images.addAll(workspace);
         return images;
     }
@@ -783,7 +784,7 @@ public class PipelinePhases {
      * {@code ci-slot:latest} (qits-4061); the others ride along for the recipes that name them.
      * <p>
      * <b>The target's runner image rides with them for a different reason</b>: nothing pins it,
-     * but a runner told to upgrade pulls {@code <registry>/qits/qits-system-runner:<version>}, and
+     * but a runner told to upgrade pulls {@code <registry>/<runner image>:<version>}, and
      * the version this boot built is the one a store of a fresh platform would otherwise not hold.
      * <p>
      * <b>So do the workspace-side images phase 1 built (qits-889, qits-4214)</b>, and they are
@@ -817,7 +818,7 @@ public class PipelinePhases {
                 "push the step, runner and workspace images into the registry", ctx -> {
             requireRegistryCertificate(boot);
             String registryHost = boot.registryHost();
-            List<StoreImage> images = storeImages(SeedPhases.systemRunnerVersion(boot),
+            List<StoreImage> images = storeImages(SeedPhases.systemRunner(boot),
                     new SeedPhases(boot).workspaceStoreImages());
             List<StoreImage> missing = new ArrayList<>();
             for (StoreImage image : images) {
@@ -3267,14 +3268,14 @@ public class PipelinePhases {
     }
 
     /**
-     * {@code registry.qits.<domain>/qits/qits-system-runner:<pin>} — the reference qits-system
+     * {@code registry.qits.<domain>/<runner image>:<pin>} — the reference qits-system
      * hands every runner it tells to upgrade, so the container this boot starts is already named
      * the way its successor will be. Pulled by the HOST's daemon by that name; the registry is
      * private, so the daemon reaches it through this host's {@code qits0} node tunnel, which
      * {@code host-join} joins before {@code target-runner} pulls anything.
      */
-    static String targetRunnerImage(String domain, String version) {
-        return publicRegistryHost(domain) + "/" + SeedPhases.SYSTEM_RUNNER_IMAGE + ":" + version;
+    static String targetRunnerImage(String domain, SeedPhases.SystemRunner runner) {
+        return publicRegistryHost(domain) + "/" + runner.localName();
     }
 
     /** {@code registry.qits.<domain>}: the registry every runner pulls from. */
@@ -3290,6 +3291,9 @@ public class PipelinePhases {
      * its own successor, the volume holds its client, the two labels are what a rollover finds its
      * predecessor by. The three values go in the template's order and the token after them, by
      * NAME; then the page's tuning in the page's order — the three shared volumes of this host.
+     * <p>
+     * <b>The Go runner takes the same contract</b> (qits-4812): its names, labels, volumes and
+     * variables are the Java runner's, and it carries them over to its successor the same way.
      * <p>
      * <b>A {@code docker create}, with qits-dns's {@code --dns} list</b> (qits-2811) —
      * qits-2775's successor shape, which {@link #createJoinStart} joins to {@code qits-private} and
@@ -3434,19 +3438,19 @@ public class PipelinePhases {
                         + "with the gate on");
             }
             String domain = boot.config.requiredDomain();
-            String version = SeedPhases.systemRunnerVersion(boot);
-            String image = targetRunnerImage(domain, version);
+            SeedPhases.SystemRunner runner = SeedPhases.systemRunner(boot);
+            String version = runner.version();
+            String image = targetRunnerImage(domain, runner);
             if (!boot.docker.imageExists(image)
-                    && boot.docker.imageExists(SeedPhases.systemRunnerImage(version))) {
-                Boot.must(boot.docker.tag(SeedPhases.systemRunnerImage(version), image, ctx::log),
+                    && boot.docker.imageExists(runner.localName())) {
+                Boot.must(boot.docker.tag(runner.localName(), image, ctx::log),
                         "tagging the runner image under the registry host failed");
             }
             // Asked of the store now, pulled by target-runner: the pull is a host pull of the
             // private registry, so it waits for host-join (qits-2830).
             boolean pull = !boot.docker.imageExists(image);
-            if (pull && !boot.artifacts.imagePublished(SeedPhases.SYSTEM_RUNNER_IMAGE, version)) {
-                throw new IllegalStateException(SeedPhases.SYSTEM_RUNNER_IMAGE + ":"
-                        + version + " is neither on this host nor in the registry, and only a "
+            if (pull && !boot.artifacts.imagePublished(runner.image(), version)) {
+                throw new IllegalStateException(runner.localName() + " is neither on this host nor in the registry, and only a "
                         + "build makes it: nothing is declared for a runner that cannot be "
                         + "started — rerun without QITS_SKIP_BUILD");
             }

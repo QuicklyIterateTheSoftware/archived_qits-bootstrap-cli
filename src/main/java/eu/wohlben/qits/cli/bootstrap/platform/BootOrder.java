@@ -68,6 +68,9 @@ import java.util.stream.Collectors;
  *   <li><b>qits-system-runner-daemon</b> (2026-10-23, qits-1535): the {@code target-localhost}
  *       phase starts this host's target from {@code qits/qits-system-runner} at the version
  *       qits-system pins, and only that repository's own release run puts a later image in the store.
+ *       <b>qits-system-runner-godaemon</b> (qits-4812) is the same for the Go runner,
+ *       {@code qits/qits-system-runner-go}. Neither is replayed: qits-system pins the runner in a
+ *       file the derivation does not read, and the seed pushes the pinned image itself.
  *   <li><b>qits-bootstrap-javalib</b> (qits-3) publishes {@code qits-bootstrap-graph}, the
  *       manifest readers and project graph qits-maintenance-service pins and this CLI links.
  *   <li><b>Gone, and why:</b> qits-ci-runner-daemon (2026-09-30, qits-588, to 2026-10-23,

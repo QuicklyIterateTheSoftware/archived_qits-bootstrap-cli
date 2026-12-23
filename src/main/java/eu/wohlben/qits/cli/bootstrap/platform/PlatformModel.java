@@ -615,7 +615,7 @@ public final class PlatformModel {
     public static String repoPath(String name) {
         return switch (name) {
             case "workspace-godaemon", "workspaces-runner-daemon",
-                 "system-runner-daemon" ->
+                 "system-runner-daemon", "system-runner-godaemon" ->
                     "daemons/" + repo(name);
             case "oci", "oci-postgresql", "oci-workspace", "oci-workspace-editor" ->
                     "images/" + repo(name);

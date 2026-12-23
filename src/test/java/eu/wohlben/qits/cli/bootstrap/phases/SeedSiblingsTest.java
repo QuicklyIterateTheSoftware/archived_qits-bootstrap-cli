@@ -115,8 +115,12 @@ class SeedSiblingsTest {
         cases.add(check("musl-builder", SeedPhases.TOOLCHAIN_REPO,
                 SeedPhases.MUSL_BUILDER_DOCKERFILE, () -> SeedPhases.muslBuilderDockerfile(
                         read(SeedPhases.TOOLCHAIN_REPO, SeedPhases.MUSL_BUILDER_DOCKERFILE))));
-        cases.add(check("system-runner-image", "system-runner-daemon",
-                PlatformModel.dockerfilePath("system-runner-daemon"), this::runnerImage));
+        cases.add(check("seed-golden-masters", "runner", PinnedVersions.ROOT_POM,
+                this::runnerLibraryPins));
+        cases.add(check("system-runner-image", "system", SeedPhases.SYSTEM_PINS_FILE,
+                () -> runnerImage(SeedPhases.systemRunner(boot))));
+        cases.add(check("system-runner-image", "system-runner-godaemon", "its newest release",
+                this::newestGoRunnerImage));
         cases.add(check("workspace image pin", PlatformModel.WORKSPACES,
                 SeedPhases.GO_WORKSPACE_IMAGE_FILE, () -> SeedPhases.workspaceImagePin(
                         PlatformModel.WORKSPACES,
@@ -354,12 +358,43 @@ class SeedSiblingsTest {
         }
     }
 
-    /** The runner's image stage and its library, at the version qits-system pins. */
-    private void runnerImage() throws IOException {
-        String version = SeedPhases.systemRunnerVersion(boot);
-        seed.runnerVersions();
-        SeedPhases.runnerImageStage(fileAt("system-runner-daemon", version,
-                PlatformModel.dockerfilePath("system-runner-daemon")), "qits-system-runner");
+    /** What a runner's image is built from, at one release: the Java runner's or the Go one's. */
+    private void runnerImage(SeedPhases.SystemRunner runner) throws IOException {
+        String dockerfile = fileAt(runner.repository(), runner.version(),
+                PlatformModel.dockerfilePath(runner.repository()));
+        if (runner.go()) {
+            List<GoSeed.Module> modules = GoSeed.modules(
+                    fileAt(runner.repository(), runner.version(), "go.mod"));
+            SeedPhases.goSystemRunnerDockerfile(dockerfile, runner, modules);
+            goSources(modules);
+        } else {
+            seed.runnerVersions();
+            SeedPhases.runnerImageStage(dockerfile, "qits-system-runner");
+        }
+    }
+
+    /**
+     * The golden masters qits-runner-javalib pins are packed whichever runner is pinned (qits-4812):
+     * its release in the train reads them from the store.
+     */
+    private void runnerLibraryPins() throws IOException {
+        List<String> versions = seed.runnerVersions();
+        List<String> poms = seed.contractPoms(new Recorder());
+        if (versions.isEmpty() ? !poms.contains(read("runner", PinnedVersions.ROOT_POM))
+                : !poms.contains(fileAt("runner", versions.getFirst(), PinnedVersions.ROOT_POM))) {
+            throw new IllegalStateException("seed-golden-masters does not read its pins");
+        }
+    }
+
+    /**
+     * The Go runner's newest release, whatever qits-system pins (qits-4812): a change there that
+     * this boot cannot build is found before the pin moves to it.
+     */
+    private void newestGoRunnerImage() throws IOException {
+        String name = SeedPhases.SYSTEM_RUNNERS.get(SeedPhases.GO_SYSTEM_RUNNER_IMAGE);
+        runnerImage(new SeedPhases.SystemRunner(SeedPhases.GO_SYSTEM_RUNNER_IMAGE, name,
+                PlatformModel.newestRelease(boot.git.tagsNewestFirst(boot.state.repoDir(name),
+                        "main"))));
     }
 
     private void qitsCli() throws IOException {

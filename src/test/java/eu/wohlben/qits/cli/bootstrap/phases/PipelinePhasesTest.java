@@ -1978,6 +1978,21 @@ class PipelinePhasesTest {
                 .containsExactly("registry.qits.qits-dev.eu/qits/qits-system-runner:" + PIN);
     }
 
+    /** The registry gets the runner qits-system pins, the Go one too (qits-4812). */
+    @Test
+    void aPinnedGoRunnerIsTheRunnerImageThatIsPushed() throws Exception {
+        ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.ok());
+        Boot boot = pushBoot(runner, store(STORE_IMAGES.subList(0, 7)),
+                Map.of("QITS_MACHINE_AUTH", "0"));
+        writeRunnerPin(boot, SeedPhases.GO_SYSTEM_RUNNER_IMAGE, PIN);
+
+        new PipelinePhases(boot).imagesPublish().action().run(new Recorder());
+
+        assertThat(runner.argv.stream().filter(command -> command.contains("push"))
+                .map(List::getLast))
+                .containsExactly("registry.qits.qits-dev.eu/qits/qits-system-runner-go:" + PIN);
+    }
+
     /** An image that is nowhere stops the boot and says which flag hid its build. */
     @Test
     void anImageThatIsNeitherStoredNorBuiltStopsTheBoot() throws Exception {
@@ -3281,6 +3296,9 @@ class PipelinePhasesTest {
     private static final String TG_MANIFEST = "GET http://prod-qits-artifacts-goservice:8080/v2/"
             + "qits/qits-system-runner/manifests/" + TG_PIN;
 
+    private static final SeedPhases.SystemRunner TG_JAVA = new SeedPhases.SystemRunner(
+            SeedPhases.SYSTEM_RUNNER_IMAGE, "system-runner-daemon", TG_PIN);
+
     private static final List<String> TG_SHARED = List.of(
             "-e", "QITS_SYSTEM_RUNNER_CREDENTIAL_VOLUME=qits_shared_dot_claude",
             "-e", "QITS_SYSTEM_RUNNER_M2_VOLUME=qits_shared_m2",
@@ -3715,10 +3733,14 @@ class PipelinePhasesTest {
 
     /** The line qits-system pins its runner in. */
     private static void writeRunnerPin(Boot boot, String version) throws Exception {
+        writeRunnerPin(boot, SeedPhases.SYSTEM_RUNNER_IMAGE, version);
+    }
+
+    private static void writeRunnerPin(Boot boot, String image, String version) throws Exception {
         Path pins = boot.state.repoDir("system").resolve(SeedPhases.SYSTEM_PINS_FILE);
         Files.createDirectories(pins.getParent());
         Files.writeString(pins, "ARG SYSTEM_RUNNER=registry.qits.${QITS_DOMAIN}/"
-                + SeedPhases.SYSTEM_RUNNER_IMAGE + ":" + version + "\n", StandardCharsets.UTF_8);
+                + image + ":" + version + "\n", StandardCharsets.UTF_8);
     }
 
     /** The boot a target phase runs in, with qits-system's runner pin. */
@@ -3837,6 +3859,42 @@ class PipelinePhasesTest {
 
         assertThat(boot.state.targetId).isEqualTo(RUNNER_ID);
         assertThat(boot.state.targetContainer).isEqualTo(TG_CONTAINER);
+    }
+
+    /**
+     * <b>A pinned Go runner is started on the same container contract</b> (qits-4812): only the
+     * image differs. Asked of the store, pulled and started under its own name.
+     */
+    @Test
+    void aPinnedGoRunnerIsStartedOnTheSameContract() throws Exception {
+        List<List<String>> creates = new ArrayList<>();
+        for (String image : List.of(SeedPhases.SYSTEM_RUNNER_IMAGE,
+                SeedPhases.GO_SYSTEM_RUNNER_IMAGE)) {
+            Files.deleteIfExists(temp.resolve(".qits-bootstrap.env"));
+            ScriptedRunner runner = new ScriptedRunner(command -> {
+                String line = String.join(" ", command);
+                ProcessResult edge = edgeAndCreate(line);
+                return edge != null ? edge : line.startsWith("docker image inspect")
+                        || line.startsWith("docker volume inspect")
+                        ? ScriptedRunner.failed("absent") : ScriptedRunner.ok();
+            });
+            CannedHttp http = new CannedHttp()
+                    .answer("GET " + TARGETS, 200, tgListing())
+                    .answer(TG_MANIFEST.replace(SeedPhases.SYSTEM_RUNNER_IMAGE, image), 200, "")
+                    .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
+            Boot boot = tgPhaseBoot(runner, http);
+            writeRunnerPin(boot, image, TG_PIN);
+
+            startTarget(boot, new Recorder());
+
+            String reference = "registry.qits.qits-dev.eu/" + image + ":" + TG_PIN;
+            assertThat(runner.lines()).anyMatch(line -> line.endsWith(" pull " + reference));
+            assertThat(runOf(runner)).endsWith(reference);
+            assertThat(boot.state.targetContainer).isEqualTo(TG_CONTAINER);
+            creates.add(runOf(runner));
+        }
+        assertThat(creates.getLast().subList(0, creates.getLast().size() - 1))
+                .isEqualTo(creates.getFirst().subList(0, creates.getFirst().size() - 1));
     }
 
     /**
@@ -4353,14 +4411,14 @@ class PipelinePhasesTest {
     /** The workspace-side images are pushed after the step and runner images, in the order given. */
     @Test
     void theWorkspaceImagesArePushedAfterTheStepAndRunnerImages() {
-        List<PipelinePhases.StoreImage> images = PipelinePhases.storeImages("7", List.of(
+        List<PipelinePhases.StoreImage> images = PipelinePhases.storeImages(TG_JAVA, List.of(
                 new PipelinePhases.StoreImage("qits/workspace-base", "1"),
                 new PipelinePhases.StoreImage("qits/workspace", "10")));
 
         assertThat(images.stream().map(image -> image.repository() + ":" + image.tag()))
-                .endsWith("qits/qits-system-runner:7", "qits/workspace-base:1", "qits/workspace:10");
+                .endsWith("qits/qits-system-runner:" + TG_PIN, "qits/workspace-base:1", "qits/workspace:10");
         // The step images, then release-tools (qits-4061), then the runner.
-        assertThat(PipelinePhases.storeImages("7")).hasSize(SeedPhases.STEP_IMAGES.size() + 2);
+        assertThat(PipelinePhases.storeImages(TG_JAVA)).hasSize(SeedPhases.STEP_IMAGES.size() + 2);
     }
 
     /**

@@ -417,21 +417,32 @@ class SeedPhasesTest {
             FROM ${SYSTEM_RUNNER} AS system-runner
             """;
 
+    /** The same file once the pin has moved to the Go runner (qits-4812). */
+    private static final String GO_SYSTEM_PINS =
+            SYSTEM_PINS.replace("qits-system-runner:", "qits-system-runner-go:");
+
     /**
-     * <b>The runner is the one qits-system pins, and only the image this boot can build</b>
-     * (qits-4784). The Go runner is another image from another repository: a pin of it stops the
-     * boot, because the runner built here would be told to leave for one no registry holds.
+     * <b>The runner is the one qits-system pins, Java or Go</b> (qits-4784, qits-4812): the image
+     * name says which repository it is built from. An image this boot cannot build stops it, because
+     * another runner would be told to leave for one no registry holds.
      */
     @Test
     void theRunnerIsTheImageAndVersionQitsSystemPins() {
-        assertThat(SeedPhases.systemRunnerPin(SYSTEM_PINS)).isEqualTo("2026.930.132340");
+        assertThat(SeedPhases.systemRunnerPin(SYSTEM_PINS)).isEqualTo(new SeedPhases.SystemRunner(
+                "qits/qits-system-runner", "system-runner-daemon", "2026.930.132340"));
+        assertThat(SeedPhases.systemRunnerPin(GO_SYSTEM_PINS)).isEqualTo(
+                new SeedPhases.SystemRunner("qits/qits-system-runner-go", "system-runner-godaemon",
+                        "2026.930.132340"));
         for (String pins : List.of(
-                SYSTEM_PINS.replace("qits-system-runner:", "qits-system-runner-go:"),
-                SYSTEM_PINS.replace("2026.930.132340", "latest"), "FROM scratch\n")) {
+                SYSTEM_PINS.replace("qits-system-runner:", "qits-system-runner-rust:"),
+                SYSTEM_PINS.replace("2026.930.132340", "latest"),
+                GO_SYSTEM_PINS.replace("2026.930.132340", "latest"), "FROM scratch\n")) {
             assertThatThrownBy(() -> SeedPhases.systemRunnerPin(pins)).as(pins)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining(SeedPhases.SYSTEM_PINS_FILE)
-                    .hasMessageContaining("qits-system-runner-daemon");
+                    .hasMessageContaining("ARG " + SeedPhases.SYSTEM_RUNNER_ARG)
+                    .hasMessageContaining("qits-system-runner-daemon")
+                    .hasMessageContaining("qits-system-runner-godaemon");
         }
     }
 
@@ -472,9 +483,13 @@ class SeedPhasesTest {
     }
 
     private static void writeSystemPins(Boot boot) throws IOException {
+        writeSystemPins(boot, SYSTEM_PINS);
+    }
+
+    private static void writeSystemPins(Boot boot, String text) throws IOException {
         Path pins = boot.state.repoDir("system").resolve(SeedPhases.SYSTEM_PINS_FILE);
         Files.createDirectories(pins.getParent());
-        Files.writeString(pins, SYSTEM_PINS, StandardCharsets.UTF_8);
+        Files.writeString(pins, text, StandardCharsets.UTF_8);
     }
 
     /**
@@ -676,6 +691,109 @@ class SeedPhasesTest {
                 .hasMessageContaining("pins the runner at 2026.930.132340")
                 .hasMessageContaining("no such tag");
         assertThat(runner.lines()).noneMatch(line -> line.startsWith("docker create"));
+    }
+
+    private static String runnerFixture(String file) throws IOException {
+        return Files.readString(Path.of("src/test/resources/estate/qits-system-runner-godaemon/"
+                + "files/" + file + ".fixture"));
+    }
+
+    /**
+     * <b>With a Go pin the image is the Go runner's own Dockerfile at the pinned tag</b>
+     * (qits-4812), built as every Go image of the seed: its platform modules from the volume, no
+     * platform server, no native build. The build is told the version, because the runner says it
+     * in its hello.
+     */
+    @Test
+    void aPinOfTheGoRunnerBuildsTheGoRunnersImage() throws Exception {
+        String goMod = runnerFixture("go.mod");
+        String committed = runnerFixture("docker/Dockerfile");
+        List<String> built = new java.util.ArrayList<>();
+        ScriptedRunner runner = new ScriptedRunner(command -> {
+            String line = String.join(" ", command);
+            if (line.startsWith("docker image inspect")) {
+                return ScriptedRunner.failed("Error: No such image");
+            }
+            if (line.contains(" show 2026.930.132340:docker/Dockerfile")) {
+                return ScriptedRunner.ok(committed.split("\n"));
+            }
+            if (line.contains(" worktree add ")) {
+                try {
+                    Path tree = Files.createDirectories(Path.of(command.get(command.size() - 2)));
+                    Files.writeString(tree.resolve("go.mod"), goMod);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            if (line.contains("name=qits/qits-system-runner-go:")) {
+                String mount = command.stream().filter(arg -> arg.contains("/dockerfile-"))
+                        .findFirst().orElseThrow();
+                try {
+                    built.add(Files.readString(Path.of(mount.substring(0, mount.indexOf(':')),
+                            "Dockerfile")));
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            return line.startsWith("docker create") ? ScriptedRunner.ok("cid-7")
+                    : ScriptedRunner.ok("2026.930.132340");
+        });
+        // The modules' repositories are looked up among the wrapper's submodules.
+        Files.copy(Path.of("src/test/resources/estate/.gitmodules.fixture"),
+                temp.resolve(".gitmodules"));
+        Boot boot = systemBoot(runner, new CannedHttp());
+        writeSystemPins(boot, GO_SYSTEM_PINS);
+
+        runRunnerImage(boot, new Recorder());
+
+        assertThat(runner.lines()).anyMatch(line -> line.contains("/qits-system-runner-godaemon ")
+                && line.contains(" worktree add ") && line.endsWith(" 2026.930.132340"));
+        assertThat(runner.lines()).anyMatch(line ->
+                line.contains("name=qits/qits-system-runner-go:2026.930.132340")
+                        && line.contains("build-arg:QITS_VERSION=2026.930.132340")
+                        && line.contains("-v qits-maven-seed:"));
+        assertThat(runner.lines()).contains("docker tag qits/qits-system-runner-go:2026.930.132340 "
+                + "registry.qits.qits-dev.eu/qits/qits-system-runner-go:2026.930.132340");
+        assertThat(runner.lines()).noneMatch(line -> line.contains("graalvmce-musl-builder")
+                || line.contains("mvnw"));
+        assertThat(built).singleElement().asString()
+                .contains("FROM docker.io/library/golang:1.27 AS build")
+                .contains("FROM docker.io/library/docker:29.8.1-cli AS image")
+                .contains("GOPROXY=https://proxy.golang.org,off go mod download")
+                .contains("-replace=qits.wohlben.eu/qits-system-golib="
+                        + "/qits-m2/go/qits-system-golib@2026.1222.232125")
+                .doesNotContain("RUN --mount=type=secret");
+    }
+
+    /**
+     * <b>What only the Java runner's build needs is not made for a Go pin</b> (qits-4812): the
+     * runner library and the musl builder image. The musl tarballs still are, because the store
+     * gets them from this volume and other releases read them there.
+     */
+    @Test
+    void aPinOfTheGoRunnerSkipsTheJavaRunnersSeeds() throws Exception {
+        ScriptedRunner runner = new ScriptedRunner(command -> command.contains("create")
+                ? ScriptedRunner.ok("cid-7") : ScriptedRunner.ok());
+        Boot boot = systemBoot(runner, new CannedHttp());
+        writeSystemPins(boot, GO_SYSTEM_PINS);
+        SeedPhases seed = new SeedPhases(boot);
+
+        for (eu.wohlben.qits.cli.bootstrap.engine.Phase phase : List.of(seed.runnerSeed(),
+                seed.muslBuilder())) {
+            assertThatThrownBy(() -> phase.action().run(new Recorder())).as(phase.id())
+                    .isInstanceOf(PhaseSkipped.class)
+                    .hasMessageContaining("qits/qits-system-runner-go:2026.930.132340");
+        }
+        assertThat(seed.runnerVersions()).isEmpty();
+        assertThat(runner.lines()).isEmpty();
+
+        Path dockerfile = boot.state.repoDir(SeedPhases.TOOLCHAIN_REPO)
+                .resolve(SeedPhases.MUSL_BUILDER_DOCKERFILE);
+        Files.createDirectories(dockerfile.getParent());
+        Files.writeString(dockerfile, MUSL_DOCKERFILE);
+        seed.toolchainSeed().action().run(new Recorder());
+        assertThat(runner.lines()).anyMatch(line -> line.startsWith("docker create")
+                && line.contains("x86_64-linux-musl-native"));
     }
 
     // --- the contract jars: golden masters and pacts (qits-1547, qits-889) -----------------------

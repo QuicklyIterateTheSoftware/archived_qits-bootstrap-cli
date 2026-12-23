@@ -101,7 +101,8 @@ public final class BootstrapPlan {
             // THE RUNNER LIBRARY into the file repository (qits-1547): qits-runner-javalib is no
             // deployable and no release publisher, so nothing else would make it, and
             // qits-system-runner-daemon compiles against it. It resolves containers-driver and the golden
-            // masters out of the file repository, which is why it follows maven-seed.
+            // masters out of the file repository, which is why it follows maven-seed. Skipped, as
+            // musl-builder below, when qits-system pins the Go runner (qits-4812).
             phases.add(seed.runnerSeed());
             // No qits-ci image and none of its contracts (qits-4058): qits-ci is retired
             // (qits-3382), and release work runs in qits-release on qits-system leases.

@@ -350,6 +350,8 @@ class PlatformModelTest {
         expected.put("workspace-godaemon", "qits-workspace-godaemon");
         // The target's runner, the same shape (qits-1535).
         expected.put("system-runner-daemon", "qits-system-runner-daemon");
+        // And the Go one (qits-4812).
+        expected.put("system-runner-godaemon", "qits-system-runner-godaemon");
         // The runner library its consumers pin, seeded since qits-1547.
         expected.put("runner", "qits-runner-javalib");
         // The boot-order library (qits-3): the default qits-<name> is already its repository.
@@ -800,6 +802,18 @@ class PlatformModelTest {
         assertThat(PlatformModel.repoPath("system-runner-daemon"))
                 .isEqualTo("daemons/qits-system-runner-daemon");
         assertThat(ESTATE.carriesVersionIdentity("system-runner-daemon")).isFalse();
+    }
+
+    /** qits-system-runner-godaemon is the same for the Go runner (qits-4812), and only an image. */
+    @Test
+    void theGoSystemRunnerIsAPushedImagePublisher() {
+        assertThat(ESTATE.order().pushes()).contains("system-runner-godaemon");
+        assertThat(ESTATE.deploys()).doesNotContain("system-runner-godaemon");
+        assertThat(ESTATE.order().replays()).doesNotContain("system-runner-godaemon");
+        assertThat(ESTATE.publishes("system-runner-godaemon")).containsExactly(
+                new Coordinate(Ecosystem.DOCKER, "qits/qits-system-runner-go"));
+        assertThat(PlatformModel.repoPath("system-runner-godaemon"))
+                .isEqualTo("daemons/qits-system-runner-godaemon");
     }
 
     /**
