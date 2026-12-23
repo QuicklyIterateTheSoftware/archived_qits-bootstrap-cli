@@ -161,7 +161,10 @@ public record AndroidSigningKey(Mode mode, Path keystore, Path passwordFile, Pat
     public String stopAfterNew() {
         return "copy both files somewhere safe outside this machine, then run again with "
                 + "--android-signing-key=" + out.resolve(KEYSTORE_FILE)
-                + " --android-signing-key-password-file=" + out.resolve(PASSWORD_FILE);
+                + " --android-signing-key-password-file=" + out.resolve(PASSWORD_FILE)
+                + ". In .env, set QITS_ANDROID_SIGNING_KEY and "
+                + "QITS_ANDROID_SIGNING_KEY_PASSWORD_FILE to those two paths instead, and delete "
+                + "QITS_ANDROID_SIGNING_KEY_OUT, which is refused beside a path.";
     }
 
     /** The files the launcher has to mount for this answer, at their own paths. */

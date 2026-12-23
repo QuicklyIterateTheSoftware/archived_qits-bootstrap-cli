@@ -81,7 +81,7 @@ public class UnwrapCommand implements Callable<Integer> {
         // anything. unwrap runs in the container for the same reason bootstrap does: it disconnects
         // itself from the platform's networks before it removes them, which only a member can do.
         if (!effective.inContainer()) {
-            return HostLauncher.run(effective, List.of(args), System.out);
+            return HostLauncher.run(effective, List.of(args), false, System.out);
         }
 
         try (RunLog log = new RunLog(Path.of(effective.logFile()))) {

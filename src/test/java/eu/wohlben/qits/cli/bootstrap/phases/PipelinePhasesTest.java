@@ -475,21 +475,36 @@ class PipelinePhasesTest {
 
     // --- the register token in the closing report --------------------------------------------------
 
+    private static final String STATE = "/home/me/code/qits-qits/.qits-bootstrap.env";
+
+    private static String register(String minted, boolean recorded) {
+        return String.join("\n", PipelinePhases.registerLines(
+                "https://idp.qits.qits-dev.eu/idp/register", "https://qits.qits-dev.eu",
+                "203.0.113.7", minted, recorded, STATE, PipelinePhases.mintLines(
+                        "http://prod-qits-idp-goservice:8080/idp", "prod", STATE)));
+    }
+
     /**
-     * The run that minted it prints it, and says the two things that make it usable: where it is
-     * spent, and that it is spent only once.
+     * <b>Every run ends with the whole way in</b> (qits-4837): the login page is private, so the
+     * address and a token alone lead nowhere. A run that minted nothing says so and how to mint.
      */
     @Test
-    void theRunThatMintedTheTokenPrintsIt() {
-        List<String> lines = PipelinePhases.registerLines(
-                "https://idp.qits.qits-dev.eu/idp/register", "rt-0123456789", false,
-                "/home/me/code/qits-qits/.qits-bootstrap.env");
+    void everyReportSaysHowTheFirstPersonReachesTheLoginPage() {
+        for (String report : List.of(register("rt-0123456789", false), register(null, true),
+                register("", false))) {
+            assertThat(report).contains("ssh -N -D 1080 <user>@203.0.113.7")
+                    .contains("--proxy-server=socks5://127.0.0.1:1080")
+                    .contains("https://idp.qits.qits-dev.eu/idp/register")
+                    .contains("https://qits.qits-dev.eu/onboarding")
+                    .contains("http://prod-qits-idp-goservice:8080/idp/api/register-tokens");
+        }
+        assertThat(register("", false)).contains("NO token");
+    }
 
-        assertThat(String.join("\n", lines))
-                .contains("https://idp.qits.qits-dev.eu/idp/register")
-                .contains("rt-0123456789")
-                .contains("ONE-TIME")
-                .contains("/home/me/code/qits-qits/.qits-bootstrap.env");
+    @Test
+    void theRunThatMintedTheTokenPrintsIt() {
+        assertThat(register("rt-0123456789", false))
+                .contains("rt-0123456789").contains("ONE-TIME").contains(STATE);
     }
 
     /**
@@ -499,21 +514,22 @@ class PipelinePhasesTest {
      */
     @Test
     void aRerunPointsAtTheStateFileRatherThanReprintingTheToken() {
-        List<String> lines = PipelinePhases.registerLines(
-                "https://idp.qits.qits-dev.eu/idp/register", null, true,
-                "/home/me/code/qits-qits/.qits-bootstrap.env");
-
-        assertThat(String.join("\n", lines)).contains("IDP_REGISTER_TOKEN")
-                .contains("/home/me/code/qits-qits/.qits-bootstrap.env")
-                .contains("Delete that line");
+        assertThat(register(null, true)).contains("IDP_REGISTER_TOKEN in " + STATE);
     }
 
-    /** Nothing minted and nothing recorded: the phase warned, and the report stays quiet. */
+    /** The printed command, run by a real shell: it reads the secret the state file really holds. */
     @Test
-    void aBootThatMintedNothingSaysNothingHere() {
-        assertThat(PipelinePhases.registerLines(
-                "https://idp.qits.qits-dev.eu/idp/register", "", false,
-                "/tmp/.qits-bootstrap.env")).isEmpty();
+    void theMintCommandHandsCurlTheBootstrapsOwnClient(@TempDir Path dir) throws Exception {
+        BootstrapState state = new BootstrapState(dir.resolve(BootstrapState.FILE_NAME));
+        state.write("prod-qits-bootstrap", "0123abcd");
+        String command = String.join("\n", PipelinePhases.mintLines("http://idp/idp", "prod",
+                state.file().toString()));
+
+        Process shell = new ProcessBuilder("sh", "-c",
+                "docker() { cat; }\n" + command).redirectErrorStream(true).start();
+
+        assertThat(new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
+                .isEqualTo("user = \"prod-qits-bootstrap:0123abcd\"\n");
     }
 
     // --- the domain in the closing report ---------------------------------------------------------

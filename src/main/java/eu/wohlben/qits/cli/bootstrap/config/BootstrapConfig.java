@@ -19,8 +19,11 @@ import java.util.Optional;
 @ConfigMapping(prefix = "qits")
 public interface BootstrapConfig {
 
+    /** The org that holds the platform's own estate. */
+    String ORG_URL = "https://github.com/QuicklyIterateTheSoftware";
+
     /** Git org used when a repository has no local checkout to clone from. */
-    @WithDefault("https://github.com/QuicklyIterateTheSoftware")
+    @WithDefault(ORG_URL)
     String orgUrl();
 
     /**
