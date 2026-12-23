@@ -372,7 +372,8 @@ forced. Add to that list rather than deviating quietly.
   and `DeploymentSettingsGuardTest` fails the build on any code that dials or writes
   qits-configuration again. What the image defaults cannot know is `DeploymentSettings` — the
   domain, the passwords this run generated, the push token, the ACME account, the
-  daemon override, the port when it is not 8080 — and `deployment-settings` PUTs each row to
+  daemon override, the port when it is not 8080, the names the sources carry where they are not this
+  platform's — and `deployment-settings` PUTs each row to
   `/deployments/api/settings/{application}/{environment}/{key}` under the bootstrap's `qits:system`
   bearer, values never printed. **The TLS PEM paths, the reload period, and ACME on/production are
   the edge image's own defaults now (qits-2009)**: a row is stated only where this installation
@@ -639,7 +640,11 @@ forced. Add to that list rather than deviating quietly.
   phase then uploads the platform's Go modules (qits-4819, `goStoreSeed`): a release reads them from
   the store alone, and several services pin each other's golden masters, so no release order fills
   it. `GoModuleZip` packs a module as `internal/publish` of qits-release-service does, and only one
-  that hashes to the consumers' `go.sum` is sent: change the two together. Last come the `@qits` npm
+  that hashes to the consumers' `go.sum` is sent: change the two together. **The modules carry the
+  domain of the SOURCES, not this platform's** (qits-4823): `SourceNames` holds what the sources call
+  the platform, read from their files, and is the one list of the services told it, for the deployer's
+  rows and the seed stack alike. It states nothing on the sources' own domain. A further such name
+  goes there. Last come the `@qits` npm
   versions the train's `package-lock.json` files pin (qits-4824, `npmStoreSeed`), out of
   `qits-npm-seed`: only a tarball with the integrity of every lock is sent, and under the dist-tag
   `bootstrap`, because the store never moves `latest` back. `NpmSeed.NODE_IMAGE` is an exact version
@@ -817,6 +822,8 @@ platform Go module version that a `go.mod` or `go.sum` names and no release prov
 the repair is in the repository that pins it. It fails for a platform image version that a
 Dockerfile, compose file or `.config/qits` file of the train's repositories pins and this boot does
 not push (qits-4828): correct the pin, or teach the seed the image (`SeedPhases.PINNED_IMAGES`).
+It fails when the `go.mod` files disagree on the prefix of the platform's modules, and when a
+deployable reads a setting for that prefix that `SourceNames` does not give it (qits-4823).
 When a seed reads
 a new file of a sibling, put the reading in a static method and add a case that calls it.
 
