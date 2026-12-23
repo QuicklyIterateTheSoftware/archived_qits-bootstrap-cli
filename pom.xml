@@ -18,7 +18,7 @@
          verify` runs the tests and packages nothing. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-cli-bootstrap</artifactId>
-    <version>2026.1223.70824</version>
+    <version>2026.1223.72620</version>
     <name>qits-cli-bootstrap</name>
 
     <properties>
@@ -73,7 +73,7 @@
              because createTarget lost its ci reservation in that same release. qits-workspaces has
              no pin any more: the bootstrap calls none of its doors since the target replaced its
              runner. -->
-        <qits.system-golden-masters.version>2026.1223.5328</qits.system-golden-masters.version>
+        <qits.system-golden-masters.version>2026.1223.70806</qits.system-golden-masters.version>
         <!-- qits-certificates': certificate-ready asks what it holds (qits-4836). -->
         <qits.certificates-golden-masters.version>2026.1218.144305</qits.certificates-golden-masters.version>
         <!-- pact-jvm, test scope only. An external library, so it moves by hand; the same version
