@@ -157,6 +157,12 @@ public class SystemApi {
         return Optional.empty();
     }
 
+    /** The target with this id in a {@link #targets()} answer, whatever its name is now. */
+    public static Optional<JsonNode> targetWithId(Http.Response listing, String id) {
+        return targetsIn(listing).stream().filter(target -> id.equals(Json.text(target, "id")))
+                .findFirst();
+    }
+
     /** The target a create or a rotation answered, under {@code target}. */
     public static JsonNode targetOf(JsonNode registration) {
         return registration.path("target");

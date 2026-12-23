@@ -15,9 +15,6 @@ import java.util.Optional;
  */
 public final class PhaseReads {
 
-    /** The name the target phases give the target they own. */
-    public static final String LOCALHOST_RUNNER = PipelinePhases.LOCALHOST_RUNNER;
-
     /** The bearer {@code seed-health}'s auth-plane probes present: one no idp issued. */
     public static final Map<String, String> PROBE_BEARER = PipelinePhases.PROBE_BEARER;
 
@@ -95,7 +92,7 @@ public final class PhaseReads {
     /** {@code target-localhost}: the decision a listing makes, with nothing recorded. */
     public static String targetClaim(Http.Response listing) {
         return PipelinePhases.targetDecision(
-                eu.wohlben.qits.cli.bootstrap.api.SystemApi.targetsIn(listing), Optional.empty())
-                .claim().name();
+                eu.wohlben.qits.cli.bootstrap.api.SystemApi.targetsIn(listing), Optional.empty(),
+                () -> "platform-host").claim().name();
     }
 }

@@ -546,7 +546,8 @@ forced. Add to that list rather than deviating quietly.
   writes any of them — `SeedPhases.dockerConfig` and the `docker-configs` phase are gone.
 - **This host's TARGET holds the socket as a CONTAINER, and never as a deployment.** Every CI run
   is a lease on a qits-system target since qits-1547 (and every workspace one since qits-1535), so
-  `target-localhost` declares target `localhost` at `POST /system/api/targets` (reservations:
+  `target-localhost` declares a target at `POST /system/api/targets` (named after the host, or
+  `QITS_TARGET_NAME`; an unusable name is refused, never altered, qits-4999; reservations:
   workspace 1, desk 1; total slots from `TargetSlots`), offers release memory on it with a `PATCH`
   (qits-4827: the create takes none; a target that registered or offers some is never changed), and
   `target-runner` starts the
@@ -564,9 +565,11 @@ forced. Add to that list rather than deviating quietly.
   deployer replacing the container would race the runner's own rollover. It replaced the CI runner
   (`runner-localhost`, `qits/qits-ci-runner`) and the workspaces runner.
   **Whose target it is decides whether anything is started**: the phase acts only when qits-system
-  lists no target, or its `localhost` target carries the `LOCALHOST_TARGET_ID` this installation
-  recorded in `.qits-bootstrap.env` (plus the crash window: a lone `localhost` that never
-  registered and was never seen). Every other listing is somebody's and a skip —
+  lists no target, or one of its targets carries the `LOCALHOST_TARGET_ID` this installation
+  recorded in `.qits-bootstrap.env`, whatever its name (plus the crash window: a lone target that
+  never registered and was never seen, named as this run would name it or `localhost`, the name
+  before qits-4999). Find our target by its id, never by its name: a person may rename it.
+  Every other listing is somebody's and a skip —
   `PipelinePhases.targetDecision` is the one place that decides it, and its tests are the live
   platform's protection.
 - **The platform host joins its own private network, between the target's declaration and its

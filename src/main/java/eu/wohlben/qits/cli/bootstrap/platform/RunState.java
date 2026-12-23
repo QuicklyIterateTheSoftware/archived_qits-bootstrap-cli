@@ -174,6 +174,8 @@ public class RunState {
      * no node to join as and {@code target-connected} there is nothing of ours to wait for.
      */
     public String targetId;
+    /** That target's name, for messages: every read finds it by its id. */
+    public String targetName;
     /** That target's runner container, for the log a failed wait quotes and the closing report. */
     public String targetContainer;
     public final List<String> summary = new ArrayList<>();

@@ -255,6 +255,11 @@ public class OverridableConfig implements BootstrapConfig {
     }
 
     @Override
+    public Optional<String> targetName() {
+        return base.targetName();
+    }
+
+    @Override
     public boolean machineAuth() {
         return base.machineAuth();
     }

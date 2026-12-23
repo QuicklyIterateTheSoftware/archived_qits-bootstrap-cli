@@ -129,6 +129,13 @@ public interface BootstrapConfig {
     Optional<String> publicIp();
 
     /**
+     * <b>The name of this host's target in qits-system</b> (qits-4999), {@code QITS_TARGET_NAME} in
+     * {@code .env}. Unset, it is the hostname the docker daemon reports, up to its first dot and in
+     * lower case. Read only when a target is declared: one that exists keeps its name.
+     */
+    Optional<String> targetName();
+
+    /**
      * <b>Whether this run orders a real certificate, and from which Let's Encrypt directory.</b>
      * {@code staging} (the default), {@code production}, or {@code off}.
      * <p>

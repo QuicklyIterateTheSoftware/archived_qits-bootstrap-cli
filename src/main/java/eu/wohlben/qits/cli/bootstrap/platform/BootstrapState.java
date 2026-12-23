@@ -97,7 +97,8 @@ public class BootstrapState {
 
     /**
      * <b>The id of the TARGET this installation declared for its own host.</b> It is what makes a
-     * {@code localhost} target in qits-system ours: the bootstrap starts, restarts or re-registers
+     * target in qits-system ours, whatever its name is (qits-4999; the key keeps the name every
+     * target of a bootstrap had before, because installations carry it): the bootstrap starts, restarts or re-registers
      * only the target whose id it wrote here, so a platform whose targets somebody else installed
      * — an operator's, another host's — is never given a second one by a rerun. Written the moment
      * qits-system answers the create, before the container exists. It replaced

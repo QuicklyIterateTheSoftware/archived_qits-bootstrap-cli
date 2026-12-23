@@ -530,6 +530,25 @@ class SeedPhasesTest {
         new SeedPhases(boot).recordedState().action().run(new Recorder());
     }
 
+    /** A first boot on a host whose name no target can have is refused at once too (qits-4999). */
+    @Test
+    void aFirstBootOnAHostWithNoUsableNameIsRefusedBeforeAnyBuild() throws Exception {
+        String[] host = {"my_host.example.org"};
+        Boot boot = systemBoot(new ScriptedRunner(command -> ScriptedRunner.ok(host[0])),
+                new CannedHttp());
+        boot.hostMemory = () -> 16L << 30;
+
+        assertThatThrownBy(() -> new SeedPhases(boot).recordedState().action().run(new Recorder()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("'my_host' cannot be the name of this host's target")
+                .hasMessageContaining("QITS_TARGET_NAME");
+
+        host[0] = "Ubuntu-16GB-fsn1-1.example.org";
+        Recorder ctx = new Recorder();
+        new SeedPhases(boot).recordedState().action().run(ctx);
+        assertThat(ctx.logs).anyMatch(line -> line.endsWith("named ubuntu-16gb-fsn1-1"));
+    }
+
     private static void runRunnerImage(Boot boot, PhaseContext ctx) throws Exception {
         new SeedPhases(boot).systemRunnerImage().action().run(ctx);
     }

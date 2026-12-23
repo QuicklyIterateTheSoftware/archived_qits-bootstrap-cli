@@ -3727,16 +3727,67 @@ public class PipelinePhases {
     // --- the platform host's target: the decision and the rerun arms ------------------------------
 
     /**
-     * The target's name in qits-system, and the name the CI runner's row had in qits-ci before
-     * the target replaced it (qits-1547).
+     * What every bootstrap called this host's target until qits-4999. Nothing is declared under it
+     * any more; it is read only to recognise a target an older run declared and did not record.
      */
-    static final String LOCALHOST_RUNNER = "localhost";
+    static final String FORMER_TARGET_NAME = "localhost";
+
+    /** The setting that names this host's target in the place of its hostname. */
+    static final String TARGET_NAME_SETTING = "QITS_TARGET_NAME";
+
+    /** qits-system's rule for a new name: a DNS label that begins with a letter. */
+    private static final java.util.regex.Pattern NEW_TARGET_NAME =
+            java.util.regex.Pattern.compile("[a-z]([a-z0-9-]{0,61}[a-z0-9])?");
+
+    /** What qits-system reads as an id, with its hyphens or without. */
+    private static final java.util.regex.Pattern READS_AS_ID = java.util.regex.Pattern.compile(
+            "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}");
+
+    /** The names qits-system's API has paths of, and the one that names no host in the network. */
+    private static final java.util.Set<String> NO_TARGET_NAMES =
+            java.util.Set.of("capacity", "usage", "warm-images", FORMER_TARGET_NAME);
+
+    /**
+     * The name this host's target is to have (qits-4999): {@code QITS_TARGET_NAME}, or the host's
+     * short name as the docker daemon reports it — up to the first dot, in lower case. It may be no
+     * valid name: {@link #requireNewTargetName} says so when one is declared.
+     */
+    static String wantedTargetName(Boot boot) {
+        return boot.config.targetName().map(String::strip)
+                .orElseGet(() -> HostJoin.shortName(boot.docker.hostName()));
+    }
+
+    /**
+     * <b>A name that is no DNS label is refused, never repaired</b>: the node carries the name in
+     * the private network, and a name this program made up is one nobody looks for. Capitals and the
+     * domain are gone already ({@link HostJoin#shortName}); an underscore or a leading digit is a
+     * person's to decide about.
+     */
+    static String requireNewTargetName(String name) {
+        if (NEW_TARGET_NAME.matcher(name).matches() && !READS_AS_ID.matcher(name).matches()
+                && !NO_TARGET_NAMES.contains(name)) {
+            return name;
+        }
+        throw new IllegalStateException((name.isBlank()
+                ? "the docker daemon named no host, so this host's target has no name"
+                : "'" + name + "' cannot be the name of this host's target")
+                + ". The name is " + TARGET_NAME_SETTING + ", or else the hostname up to its first "
+                + "dot in lower case. It is a lower-case letter, then lower-case letters, digits and "
+                + "hyphens, at most 63 in all, with no hyphen at the end; not in the form of an id, "
+                + "and not one of " + String.join(", ", new java.util.TreeSet<>(NO_TARGET_NAMES))
+                + ". Set " + TARGET_NAME_SETTING + " in .env and rerun. Nothing was declared");
+    }
+
+    /** This host's target as a message names it. */
+    private String targetLabel() {
+        return boot.state.targetName == null ? boot.state.targetId : boot.state.targetName;
+    }
 
     /** What the guard decided about the targets qits-system lists. */
     enum RunnerClaim {
         /** qits-system lists no target at all: this installation declares its own. */
         DECLARE,
-        /** The {@code localhost} target is this installation's. */
+        /** One of the targets is this installation's. */
         OURS,
         /** Anything else. Nothing is started. */
         NOT_OURS
@@ -3745,7 +3796,7 @@ public class PipelinePhases {
     /**
      * The decision, the row it is about, and the sentence a skip is made of.
      *
-     * @param row    the {@code localhost} row when it is ours, null otherwise
+     * @param row    this installation's row when there is one, null otherwise
      * @param reason why nothing is started, when nothing is
      */
     record RunnerDecision(RunnerClaim claim, JsonNode row, String reason) {
@@ -3853,12 +3904,13 @@ public class PipelinePhases {
      * ({@link #createJoinStart}): created with qits-dns's {@code --dns} list, joined to
      * {@code qits-private}, then started.
      *
+     * @param name      the runner's name, for messages only
      * @param issued    what the create answered, or nothing when the row was found rather than made
      * @param resolvers qits-dns's, from {@code target-localhost}'s own lookup
      * @return the container the runner runs as
      */
-    private String startOrResume(PhaseContext ctx, RunnerKind kind, String id, boolean registered,
-                                 Issued issued, String version, String image, int slots,
+    private String startOrResume(PhaseContext ctx, RunnerKind kind, String id, String name,
+                                 boolean registered, Issued issued, String version, String image, int slots,
                                  PrivateEdgeResolvers.Resolvers resolvers)
             throws IOException {
         String token = issued.token();
@@ -3901,12 +3953,12 @@ public class PipelinePhases {
                 registered = true;
             } else if (!rotated.ok()) {
                 throw new IllegalStateException("a fresh registration token for " + kind.noun()
-                        + " " + LOCALHOST_RUNNER + " answered " + rotated.describe());
+                        + " " + name + " answered " + rotated.describe());
             } else {
                 Issued fresh = kind.issued().read(Json.parse(rotated.body()), "the rotation");
                 token = fresh.token();
                 url = fresh.url();
-                ctx.log("  " + kind.noun() + " " + LOCALHOST_RUNNER + " (" + id + ") never "
+                ctx.log("  " + kind.noun() + " " + name + " (" + id + ") never "
                         + "registered — a fresh registration token was minted");
             }
         }
@@ -3914,7 +3966,7 @@ public class PipelinePhases {
         if (registered) {
             token = null;
             if (!boot.docker.volumeExists(volume)) {
-                throw new IllegalStateException(kind.noun() + " " + LOCALHOST_RUNNER + " (" + id
+                throw new IllegalStateException(kind.noun() + " " + name + " (" + id
                         + ") is registered, and neither a container nor the volume "
                         + volume + " that held its client is on this host. Its "
                         + "credential is gone and a registered runner is given no new "
@@ -4025,57 +4077,63 @@ public class PipelinePhases {
      * id {@code LOCALHOST_TARGET_ID} records.
      * <p>
      * A bootstrap is rerun over live platforms, and a live platform's targets are somebody's: a
-     * person installed them from the Targets page, they sit on other machines, and a second
-     * {@code localhost} started beside them would take work nobody sized this host for. So this
-     * acts in two cases and no others:
+     * person installed them from the Targets page, they sit on other machines, and another one
+     * started beside them would take work nobody sized this host for. So this acts in two cases and
+     * no others:
      * <ul>
      *   <li><b>qits-system lists no target.</b> That is a cold platform, and a platform with no
      *       target executes nothing — so the boot declares its own.
-     *   <li><b>The {@code localhost} target carries the id THIS installation recorded</b>
+     *   <li><b>A target carries the id THIS installation recorded</b>
      *       ({@code LOCALHOST_TARGET_ID} in {@code .qits-bootstrap.env}). It is the target an earlier
-     *       run of this program declared here, and a rerun keeps it running.
+     *       run of this program declared here, and a rerun keeps it running. <b>Its name does not
+     *       matter</b> (qits-4999): it is {@code localhost} on an older installation, the hostname
+     *       on a newer one, and what a person renamed it to on any.
      * </ul>
-     * <b>One more target is read as ours: a {@code localhost} that is the ONLY target, has never
-     * registered and has never been seen.</b> That is the crash window — a boot that died between
-     * qits-system answering the create and the id reaching the state file. Nothing runs as that
+     * <b>One more target is read as ours: one that is the ONLY target, has never registered, has
+     * never been seen, and has a name a bootstrap gives here</b> — the one this run would declare,
+     * or {@code localhost}, which every run declared until qits-4999. That is the
+     * crash window — a boot that died between qits-system answering the create and the id reaching
+     * the state file. Nothing runs as that
      * target and nothing ever has, so adopting it takes nobody's; refusing it would leave a cold
      * platform with a name it can neither use nor re-declare.
      * <p>
-     * Everything else stands aside, with one sentence: another target beside an unrecorded
-     * {@code localhost}, a {@code localhost} with a different id, a listing with targets and no
-     * {@code localhost} at all. The live estate is the last one.
+     * Everything else stands aside, with one sentence: an unrecorded target beside another, a used
+     * one with a different id, a lone unused one of any other name — a person may have declared it a
+     * minute ago. A name alone never makes a target ours: another machine's may have this
+     * host's name.
      * <p>
      * <b>The CI claim the workspace step added is gone with the CI runner</b> (qits-1547): there is
      * no second runner left whose ownership could vouch for this host.
+     *
+     * @param wantedName the name this run would declare, valid or not ({@link #wantedTargetName}).
+     *                   Asked only about a lone target nothing ever ran as: over anybody else's
+     *                   targets this program runs no docker command, not even to read a name
      */
-    static RunnerDecision targetDecision(List<JsonNode> targets, Optional<String> recordedId) {
+    static RunnerDecision targetDecision(List<JsonNode> targets, Optional<String> recordedId,
+                                         java.util.function.Supplier<String> wantedName) {
         if (targets.isEmpty()) {
             return new RunnerDecision(RunnerClaim.DECLARE, null, null);
         }
-        JsonNode localhost = null;
         for (JsonNode target : targets) {
-            if (LOCALHOST_RUNNER.equals(Json.text(target, "name"))) {
-                localhost = target;
+            if (recordedId.isPresent() && recordedId.get().equals(Json.text(target, "id"))) {
+                return new RunnerDecision(RunnerClaim.OURS, target, null);
+            }
+        }
+        if (targets.size() == 1 && neverUsed(targets.getFirst())) {
+            String name = Json.text(targets.getFirst(), "name");
+            if (name.equals(FORMER_TARGET_NAME) || name.equals(wantedName.get())) {
+                return new RunnerDecision(RunnerClaim.OURS, targets.getFirst(), null);
             }
         }
         String recorded = recordedId.map(id -> "recorded " + id)
                 .orElse("recorded no target of its own");
-        if (localhost == null) {
-            return new RunnerDecision(RunnerClaim.NOT_OURS, null, "qits-system lists "
-                    + targets.size() + (targets.size() == 1 ? " target" : " targets")
-                    + " and no " + LOCALHOST_RUNNER + ", and this installation " + recorded
-                    + " — they are somebody's, so no target is started beside them");
-        }
-        String id = Json.text(localhost, "id");
-        if (recordedId.isPresent() && recordedId.get().equals(id)) {
-            return new RunnerDecision(RunnerClaim.OURS, localhost, null);
-        }
-        if (targets.size() == 1 && neverUsed(localhost)) {
-            return new RunnerDecision(RunnerClaim.OURS, localhost, null);
-        }
-        return new RunnerDecision(RunnerClaim.NOT_OURS, null, "qits-system's target "
-                + LOCALHOST_RUNNER + " is " + id + " and this installation " + recorded
-                + " — it is somebody else's, so it is neither started nor re-registered here");
+        String listed = targets.stream()
+                .map(target -> Json.text(target, "name") + " " + Json.text(target, "id"))
+                .collect(java.util.stream.Collectors.joining(", "));
+        return new RunnerDecision(RunnerClaim.NOT_OURS, null, "qits-system lists "
+                + targets.size() + (targets.size() == 1 ? " target" : " targets") + " (" + listed
+                + "), and this installation " + recorded + " — they are somebody's, so none is "
+                + "started, re-registered or declared here");
     }
 
     /** {@code qits-system-runner-<id8>-<version>}: the install line's, as a rollover names it. */
@@ -4184,8 +4242,8 @@ public class PipelinePhases {
      */
     private static Issued targetIssued(JsonNode answer, String what) {
         String token = SystemApi.registrationToken(answer)
-                .orElseThrow(() -> new IllegalStateException(what + " of target "
-                        + LOCALHOST_RUNNER + " answered no registration token"));
+                .orElseThrow(() -> new IllegalStateException(what
+                        + " of this host's target answered no registration token"));
         return new Issued(token,
                 SystemApi.runnerUrl(Json.text(answer, "installLine")).orElse(null));
     }
@@ -4244,6 +4302,7 @@ public class PipelinePhases {
         return new Phase("target-localhost",
                 "declare this host's target in qits-system", ctx -> {
             boot.state.targetId = null;
+            boot.state.targetName = null;
             boot.state.targetContainer = null;
             pendingTarget = null;
             BootstrapState recorded = new BootstrapState(
@@ -4256,7 +4315,7 @@ public class PipelinePhases {
                         + "are already there");
             }
             RunnerDecision decision = targetDecision(SystemApi.targetsIn(listing),
-                    recorded.localhostTargetId());
+                    recorded.localhostTargetId(), () -> wantedTargetName(boot));
             if (decision.claim() == RunnerClaim.NOT_OURS) {
                 ctx.skip(decision.reason());
             }
@@ -4266,6 +4325,10 @@ public class PipelinePhases {
                         + "validates none — the runner would register and never connect. Rerun "
                         + "with the gate on");
             }
+            // Only a new target is held to the rule: one that is ours keeps the name it has.
+            String name = decision.claim() == RunnerClaim.DECLARE
+                    ? requireNewTargetName(wantedTargetName(boot))
+                    : Json.text(decision.row(), "name");
             String domain = boot.config.requiredDomain();
             String version = SeedPhases.systemRunnerVersion(boot);
             String local = SeedPhases.image(SeedPhases.SYSTEM_RUNNER_IMAGE, version);
@@ -4300,20 +4363,20 @@ public class PipelinePhases {
                 if (tooSmall != null) {
                     throw new IllegalStateException(tooSmall);
                 }
-                Http.Response created = boot.system.createTarget(LOCALHOST_RUNNER,
+                Http.Response created = boot.system.createTarget(name,
                         TARGET_DESCRIPTION, TARGET_MIN_WORKSPACE, TARGET_MIN_DESK);
-                Optional<JsonNode> declared = declaredWithoutLine(created);
+                Optional<JsonNode> declared = declaredWithoutLine(created, name);
                 if (declared.isPresent()) {
                     // Declared, and no token yet: target-runner asks for a new one, after
                     // names-ready, as it does for a target an earlier run declared.
                     id = requireTargetId(Json.text(declared.get(), "id"));
                     recordTarget(recorded, id);
-                    ctx.log("  declared target " + LOCALHOST_RUNNER + " (" + id + "), and "
+                    ctx.log("  declared target " + name + " (" + id + "), and "
                             + "qits-onboarding did not answer qits-system yet — recorded in "
                             + recorded.file());
                 } else if (created.status() != 201) {
                     // Only a refusal is described: a 2xx body carries the token.
-                    throw new IllegalStateException("declaring target " + LOCALHOST_RUNNER
+                    throw new IllegalStateException("declaring target " + name
                             + " answered " + (created.ok() ? String.valueOf(created.status())
                             : created.describe()));
                 } else {
@@ -4323,7 +4386,7 @@ public class PipelinePhases {
                     // this target is ours, whatever happens to this process.
                     recordTarget(recorded, id);
                     issued = targetIssued(answer, "the create");
-                    ctx.log("  declared target " + LOCALHOST_RUNNER + " (" + id + "): reservations "
+                    ctx.log("  declared target " + name + " (" + id + "): reservations "
                             + "workspace " + TARGET_MIN_WORKSPACE + ", desk " + TARGET_MIN_DESK
                             + "; " + slots + " slots — recorded in "
                             + recorded.file());
@@ -4333,11 +4396,11 @@ public class PipelinePhases {
                 registered = decision.row().path("registered").asBoolean(false);
                 if (!recorded.localhostTargetId().map(id::equals).orElse(false)) {
                     recordTarget(recorded, id);
-                    ctx.log("  target " + LOCALHOST_RUNNER + " (" + id + ") is the only target, "
+                    ctx.log("  target " + name + " (" + id + ") is the only target, "
                             + "never registered and never seen — an earlier run declared it and "
                             + "did not get to record it. Recorded now in " + recorded.file());
                 } else {
-                    ctx.log("  target " + LOCALHOST_RUNNER + " (" + id + ") is this "
+                    ctx.log("  target " + name + " (" + id + ") is this "
                             + "installation's" + (registered ? ", and registered" : ""));
                 }
             }
@@ -4345,13 +4408,14 @@ public class PipelinePhases {
             // registered or offers any keeps what it has: a person may have set it (qits-4827).
             if (!registered && (decision.claim() == RunnerClaim.DECLARE
                     || !decision.row().path("releaseMemory").isObject())) {
-                offerReleaseMemory(ctx, id, hostMemory);
+                offerReleaseMemory(ctx, id, name, hostMemory);
             }
 
             boot.state.targetId = id;
-            pendingTarget = new PendingTarget(id, registered, issued, version, image, pull, slots,
+            boot.state.targetName = name;
+            pendingTarget = new PendingTarget(id, name, registered, issued, version, image, pull, slots,
                     resolvers);
-            ctx.note(id);
+            ctx.note(name + " " + id);
         });
     }
 
@@ -4359,12 +4423,13 @@ public class PipelinePhases {
      * Release memory on the target, which the create cannot set: without it qits-system passes the
      * target over for every release, and the train's first request waits for ever.
      */
-    private void offerReleaseMemory(PhaseContext ctx, String id, long hostMemory) {
+    private void offerReleaseMemory(PhaseContext ctx, String id, String name,
+                                    long hostMemory) {
         int megabytes = TargetSlots.releaseMemoryFor(hostMemory);
         Http.Response offered = boot.system.offerReleaseMemory(id, megabytes);
         if (!offered.ok()) {
             throw new IllegalStateException("offering " + megabytes + " MB of release memory on "
-                    + "target " + LOCALHOST_RUNNER + " answered " + offered.describe()
+                    + "target " + name + " answered " + offered.describe()
                     + " — without it no release of this platform finds a node");
         }
         ctx.log("  release memory " + megabytes + " MB (" + TargetSlots.describe(hostMemory)
@@ -4380,18 +4445,18 @@ public class PipelinePhases {
      * second create would be a 409. qits-onboarding was deployed moments ago, and its name may not
      * have reached qits-dns yet.
      */
-    private Optional<JsonNode> declaredWithoutLine(Http.Response created) {
+    private Optional<JsonNode> declaredWithoutLine(Http.Response created, String name) {
         return created.status() == 503
                 && ONBOARDING_UNAVAILABLE.equals(Json.text(Json.parse(created.body()), "code"))
-                ? SystemApi.targetNamed(boot.system.targets(), LOCALHOST_RUNNER) : Optional.empty();
+                ? SystemApi.targetNamed(boot.system.targets(), name) : Optional.empty();
     }
 
     /**
      * What {@code target-localhost} settled and {@code target-runner} starts. Held in memory only:
      * the registration token in it is a value answered once and never written down.
      */
-    private record PendingTarget(String id, boolean registered, Issued issued, String version,
-                                 String image, boolean pull, int slots,
+    private record PendingTarget(String id, String name, boolean registered, Issued issued,
+                                 String version, String image, boolean pull, int slots,
                                  PrivateEdgeResolvers.Resolvers resolvers) {
     }
 
@@ -4609,9 +4674,9 @@ public class PipelinePhases {
                 Boot.must(boot.docker.ensureVolume(shared[1], null),
                         "creating the shared volume " + shared[1] + " failed");
             }
-            String container = startOrResume(ctx, targetKind(), target.id(), target.registered(),
-                    target.issued(), target.version(), target.image(), target.slots(),
-                    target.resolvers());
+            String container = startOrResume(ctx, targetKind(), target.id(), target.name(),
+                    target.registered(), target.issued(), target.version(), target.image(),
+                    target.slots(), target.resolvers());
             boot.state.targetContainer = container;
             ctx.note(container);
         });
@@ -4619,8 +4684,7 @@ public class PipelinePhases {
 
     private static String requireTargetId(String id) {
         if (id.isBlank()) {
-            throw new IllegalStateException("qits-system named no id for target "
-                    + LOCALHOST_RUNNER);
+            throw new IllegalStateException("qits-system named no id for this host's target");
         }
         return id;
     }
@@ -4677,7 +4741,7 @@ public class PipelinePhases {
      * (and {@code slots}) checks are reported and never quarantine it, and CI leases are not
      * gated by sign-in at all; so a cold host nobody has signed in on yet passes here, runs every
      * release request, and holds its WORKSPACE and DESK leases QUEUED until someone runs
-     * {@code qits targets sign-in --target localhost} — or until the shared
+     * {@code qits targets sign-in --target <its name>} — or until the shared
      * {@code qits_shared_dot_claude} volume already carries a login.
      * <p>
      * <b>Skipped whenever {@code target-localhost} stood aside.</b>
@@ -4692,14 +4756,14 @@ public class PipelinePhases {
             }
             JsonNode target;
             try {
-                target = Waiter.await(ctx, "target " + LOCALHOST_RUNNER
+                target = Waiter.await(ctx, "target " + targetLabel()
                                 + " connected to qits-system",
                         boot.config.edgeReadyTimeout(), boot.config.pollInterval(),
                         () -> targetConnection(boot.system.targets(), id));
             } catch (TimeoutException gaveUp) {
                 throw new IllegalStateException(gaveUp.getMessage() + "\n" + targetEvidence(id));
             }
-            ctx.log("  target " + LOCALHOST_RUNNER + " (" + id + ") is connected");
+            ctx.log("  target " + targetLabel() + " (" + id + ") is connected");
             if (!target.path("quarantined").asBoolean(false)) {
                 ctx.note("connected, in service");
                 return;
@@ -4708,14 +4772,14 @@ public class PipelinePhases {
                     + " — greenlighting it");
             Http.Response lifted = boot.system.greenlight(id);
             if (!lifted.ok()) {
-                throw new IllegalStateException("greenlighting target " + LOCALHOST_RUNNER
+                throw new IllegalStateException("greenlighting target " + targetLabel()
                         + " answered " + lifted.describe() + "\n" + targetEvidence(id));
             }
-            JsonNode after = SystemApi.targetNamed(boot.system.targets(), LOCALHOST_RUNNER)
+            JsonNode after = SystemApi.targetWithId(boot.system.targets(), id)
                     .orElse(null);
             if (after == null || !after.has("quarantined")
                     || after.path("quarantined").asBoolean(true)) {
-                throw new IllegalStateException("target " + LOCALHOST_RUNNER + " is still "
+                throw new IllegalStateException("target " + targetLabel() + " is still "
                         + "quarantined after the greenlight\n" + targetEvidence(id));
             }
             ctx.note("connected, greenlit");
@@ -4745,20 +4809,20 @@ public class PipelinePhases {
             if (targets.stream().noneMatch(target -> id.equals(Json.text(target, "id"))
                     && offersReleaseMemory(target))) {
                 if (targets.stream().anyMatch(PipelinePhases::offersReleaseMemory)) {
-                    ctx.skip("target " + LOCALHOST_RUNNER + " offers no release memory and another "
+                    ctx.skip("target " + targetLabel() + " offers no release memory and another "
                             + "target does: releases run there");
                 }
                 throw new IllegalStateException("no target offers release memory, so the train's "
                         + "first release would wait for ever. This run changes no setting of a "
                         + "registered target: set it with `qits targets update --target "
-                        + LOCALHOST_RUNNER + " --release-memory "
+                        + targetLabel() + " --release-memory "
                         + TargetSlots.releaseMemoryFor(boot.hostMemory.getAsLong())
                         + "` and rerun");
             }
             // Only a check this phase asked for counts: the last one may be from before a restart.
             java.util.Set<String> asked = new java.util.HashSet<>();
             try {
-                ctx.note(Waiter.await(ctx, "the node mirror of target " + LOCALHOST_RUNNER,
+                ctx.note(Waiter.await(ctx, "the node mirror of target " + targetLabel(),
                         boot.config.edgeReadyTimeout(), boot.config.pollInterval(), () -> {
                     Http.Response check = boot.system.requestHealthCheck(id);
                     if (!check.ok()) {
@@ -4810,13 +4874,9 @@ public class PipelinePhases {
         if (!listing.ok()) {
             return Waiter.Poll.pending("targets: " + listing.describe());
         }
-        Optional<JsonNode> target = SystemApi.targetNamed(listing, LOCALHOST_RUNNER);
+        Optional<JsonNode> target = SystemApi.targetWithId(listing, id);
         if (target.isEmpty()) {
-            return Waiter.Poll.pending("qits-system lists no target " + LOCALHOST_RUNNER);
-        }
-        if (!id.equals(Json.text(target.get(), "id"))) {
-            return Waiter.Poll.pending("qits-system's " + LOCALHOST_RUNNER + " is "
-                    + Json.text(target.get(), "id") + ", not " + id);
+            return Waiter.Poll.pending("qits-system lists no target " + id);
         }
         if (target.get().path("connected").asBoolean(false)) {
             return Waiter.Poll.done(target.get(), "connected");
@@ -4832,7 +4892,7 @@ public class PipelinePhases {
      */
     private String targetEvidence(String id) {
         StringBuilder evidence = new StringBuilder();
-        SystemApi.targetNamed(boot.system.targets(), LOCALHOST_RUNNER).ifPresent(row -> {
+        SystemApi.targetWithId(boot.system.targets(), id).ifPresent(row -> {
             String reason = Json.text(row, "quarantineReason");
             evidence.append("qits-system: registered=")
                     .append(row.path("registered").asBoolean(false))
@@ -5166,7 +5226,7 @@ public class PipelinePhases {
             // THE TARGET THIS RUN STARTED OR FOUND, by container — the one name a person needs to
             // read its log. It is not a deployment, so nothing else here names it.
             if (boot.state.targetContainer != null) {
-                report.add("target:    " + boot.state.targetContainer + " (" + LOCALHOST_RUNNER
+                report.add("target:    " + boot.state.targetContainer + " (" + targetLabel()
                         + ") — a plain container on this host, not a");
                 report.add("           deployment: it rolls itself over when qits-system pins a "
                         + "newer version.");

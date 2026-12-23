@@ -2055,6 +2055,9 @@ class PipelinePhasesTest {
         if (line.startsWith("docker create ")) {
             return ScriptedRunner.ok(CREATED_ID);
         }
+        if (line.equals("docker info --format {{.Name}}")) {
+            return ScriptedRunner.ok("Platform-Host.example.org");
+        }
         return resolverEdge(line);
     }
 
@@ -4033,9 +4036,12 @@ class PipelinePhasesTest {
     private static final String TG_EXTERNAL = tgRow(OTHER_ID, "node-2", true, true,
             "2026-10-23T10:00:00Z", null);
 
+    /** The short name of the host every test here runs on. */
+    private static final String HOST_NAME = "platform-host";
+
     private static PipelinePhases.RunnerClaim tgClaim(java.util.Optional<String> recorded,
                                                       String... rows) {
-        return PipelinePhases.targetDecision(tgTargets(rows), recorded).claim();
+        return PipelinePhases.targetDecision(tgTargets(rows), recorded, () -> HOST_NAME).claim();
     }
 
     /** A cold platform: qits-system lists no target, so this installation declares its own. */
@@ -4049,10 +4055,21 @@ class PipelinePhasesTest {
 
     /** The recorded id is proof on its own, beside somebody else's targets too. */
     @Test
-    void theLocalhostTargetWithTheRecordedIdIsOurs() {
-        assertThat(tgClaim(java.util.Optional.of(RUNNER_ID), TG_EXTERNAL,
-                tgRow(RUNNER_ID, "localhost", true, true, "2026-10-23T10:00:00Z", null)))
-                .isEqualTo(PipelinePhases.RunnerClaim.OURS);
+    void theTargetWithTheRecordedIdIsOursWhateverItsName() {
+        for (String name : List.of("localhost", HOST_NAME, "ubuntu-16gb-fsn1-1")) {
+            assertThat(tgClaim(java.util.Optional.of(RUNNER_ID), TG_EXTERNAL,
+                    tgRow(RUNNER_ID, name, true, true, "2026-10-23T10:00:00Z", null)))
+                    .as(name).isEqualTo(PipelinePhases.RunnerClaim.OURS);
+        }
+        // Another target took the old name, or has this host's: the id decides, not the name.
+        for (String name : List.of("localhost", HOST_NAME)) {
+            PipelinePhases.RunnerDecision decision = PipelinePhases.targetDecision(tgTargets(
+                    tgRow(OTHER_ID, name, true, true, "2026-10-23T10:00:00Z", null),
+                    tgRow(RUNNER_ID, "renamed", true, true, "2026-10-23T10:00:00Z", null)),
+                    java.util.Optional.of(RUNNER_ID), () -> HOST_NAME);
+            assertThat(decision.claim()).isEqualTo(PipelinePhases.RunnerClaim.OURS);
+            assertThat(decision.row().path("id").asText()).isEqualTo(RUNNER_ID);
+        }
     }
 
     /**
@@ -4060,12 +4077,87 @@ class PipelinePhasesTest {
      * that died between the create and the record left it, and nothing ever ran as it.
      */
     @Test
-    void aLoneNeverUsedLocalhostTargetIsAdopted() {
-        PipelinePhases.RunnerDecision lone = PipelinePhases.targetDecision(
-                tgTargets(tgRow(RUNNER_ID, "localhost", false, false, null, null)),
-                java.util.Optional.empty());
-        assertThat(lone.claim()).isEqualTo(PipelinePhases.RunnerClaim.OURS);
-        assertThat(lone.row().path("id").asText()).isEqualTo(RUNNER_ID);
+    void aLoneNeverUsedTargetOfABootstrapsNameIsAdopted() {
+        // The hostname is this version's name, localhost that of every version before qits-4999.
+        for (String name : List.of(HOST_NAME, "localhost")) {
+            PipelinePhases.RunnerDecision lone = PipelinePhases.targetDecision(
+                    tgTargets(tgRow(RUNNER_ID, name, false, false, null, null)),
+                    java.util.Optional.empty(), () -> HOST_NAME);
+            assertThat(lone.claim()).as(name).isEqualTo(PipelinePhases.RunnerClaim.OURS);
+            assertThat(lone.row().path("id").asText()).isEqualTo(RUNNER_ID);
+        }
+        // Declared by a person a minute ago, perhaps: nothing says it is this host's.
+        assertThat(tgClaim(java.util.Optional.empty(),
+                tgRow(RUNNER_ID, "node-2", false, false, null, null)))
+                .isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
+        // Used once, or not alone: a name proves nothing.
+        for (String name : List.of(HOST_NAME, "localhost")) {
+            assertThat(tgClaim(java.util.Optional.empty(),
+                    tgRow(RUNNER_ID, name, true, false, null, null)))
+                    .isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
+            assertThat(tgClaim(java.util.Optional.empty(),
+                    tgRow(RUNNER_ID, name, false, false, "2026-10-23T10:00:00Z", null)))
+                    .isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
+            assertThat(tgClaim(java.util.Optional.empty(), TG_EXTERNAL,
+                    tgRow(RUNNER_ID, name, false, false, null, null)))
+                    .isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
+        }
+    }
+
+    /** The hostname up to its first dot in lower case, or the setting; what is no name is refused. */
+    @Test
+    void aNewTargetsNameIsADnsLabelOrRefused() {
+        for (String name : List.of("ubuntu-16gb-fsn1-1", "a", "a".repeat(63), "xn--caf-dma")) {
+            assertThat(PipelinePhases.requireNewTargetName(name)).isEqualTo(name);
+        }
+        for (String name : List.of("", "1host", "my_host", "host-", "-host", "Host", "a.b",
+                "a".repeat(64), "localhost", "capacity", "usage", "warm-images",
+                "a1a25641-1c9d-764b-89ef-c5cfb830e3f9", "a1a256411c9d764b89efc5cfb830e3f9")) {
+            assertThatThrownBy(() -> PipelinePhases.requireNewTargetName(name)).as(name)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Set QITS_TARGET_NAME in .env and rerun");
+        }
+    }
+
+    /** The setting names the target in the hostname's place, and a bad one declares nothing. */
+    @Test
+    void theSettingNamesTheTargetInTheHostnamesPlace() throws Exception {
+        CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 200, tgListing())
+                .answer("POST " + TARGETS, 201, tgRegistration(RUNNER_ID, TOKEN));
+        startTarget(runnerPhaseBoot(docker(List.of(), true, true), http,
+                Map.of("QITS_TARGET_NAME", "build-box")), new Recorder());
+        assertThat(http.bodies.get("POST " + TARGETS)).startsWith("{\"name\":\"build-box\",");
+
+        CannedHttp refused = new CannedHttp().answer("GET " + TARGETS, 200, tgListing());
+        assertThatThrownBy(() -> startTarget(runnerPhaseBoot(docker(List.of(), true, true), refused,
+                Map.of("QITS_TARGET_NAME", "build_box")), new Recorder()))
+                .hasMessageContaining("'build_box' cannot be the name of this host's target");
+        assertThat(tgCalls(refused)).containsExactly("GET " + TARGETS);
+    }
+
+    /**
+     * <b>A rerun over a renamed target</b> keeps it: nothing is declared and nothing renamed, the
+     * hostname's own validity included, which only a new target needs.
+     */
+    @Test
+    void aRerunKeepsARenamedTargetOnAHostWhoseNameIsNoTargetName() throws Exception {
+        Files.writeString(temp.resolve(".qits-bootstrap.env"),
+                "LOCALHOST_TARGET_ID=" + RUNNER_ID + "\n", StandardCharsets.UTF_8);
+        CannedHttp http = new CannedHttp().answer("GET " + TARGETS, 200, tgListing(TG_EXTERNAL,
+                tgRow(RUNNER_ID, "renamed", true, true, "2026-10-23T10:00:00Z",
+                        "\"quarantined\":false")));
+        Boot boot = runnerPhaseBoot(docker(List.of(TG_CONTAINER + " running"), true, true), http,
+                Map.of("QITS_TARGET_NAME", "1_host"));
+
+        startTarget(boot, new Recorder());
+        new PipelinePhases(boot).localhostTargetConnected().action().run(new Recorder());
+
+        assertThat(boot.state.targetId).isEqualTo(RUNNER_ID);
+        assertThat(boot.state.targetName).isEqualTo("renamed");
+        assertThat(boot.state.targetContainer).isEqualTo(TG_CONTAINER);
+        assertThat(beyondTheBearer(http)).containsOnly("GET " + TARGETS);
+        assertThat(Files.readString(temp.resolve(".qits-bootstrap.env")))
+                .contains("LOCALHOST_TARGET_ID=" + RUNNER_ID + "\n");
     }
 
     /**
@@ -4076,16 +4168,16 @@ class PipelinePhasesTest {
     void aForeignLocalhostTargetOrOtherTargetsAreSomebodyElses() {
         PipelinePhases.RunnerDecision foreign = PipelinePhases.targetDecision(
                 tgTargets(tgRow(RUNNER_ID, "localhost", true, true, "2026-10-23T10:00:00Z",
-                        null)), java.util.Optional.of(OTHER_ID));
+                        null)), java.util.Optional.of(OTHER_ID), () -> HOST_NAME);
         assertThat(foreign.claim()).isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
         assertThat(foreign.reason()).contains(RUNNER_ID).contains("recorded " + OTHER_ID);
         assertThat(tgClaim(java.util.Optional.empty(),
                 tgRow(RUNNER_ID, "localhost", true, false, null, null)))
                 .isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
         PipelinePhases.RunnerDecision others = PipelinePhases.targetDecision(
-                tgTargets(TG_EXTERNAL), java.util.Optional.empty());
+                tgTargets(TG_EXTERNAL), java.util.Optional.empty(), () -> HOST_NAME);
         assertThat(others.claim()).isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
-        assertThat(others.reason()).contains("1 target").contains("no localhost");
+        assertThat(others.reason()).contains("1 target").contains("recorded no target");
         assertThat(tgClaim(java.util.Optional.empty(), TG_EXTERNAL,
                 tgRow(RUNNER_ID, "localhost", false, false, null, null)))
                 .isEqualTo(PipelinePhases.RunnerClaim.NOT_OURS);
@@ -4523,7 +4615,7 @@ class PipelinePhasesTest {
         int slots = eu.wohlben.qits.cli.bootstrap.platform.TargetSlots.targetSlotsFor(
                 16L << 30, 2);
         assertThat(http.bodies.get("POST " + TARGETS))
-                .isEqualTo("{\"name\":\"localhost\",\"description\":\"this platform's own host,"
+                .isEqualTo("{\"name\":\"platform-host\",\"description\":\"this platform's own host,"
                         + " declared by qits-bootstrap\",\"reservations\":{\"workspace\":1,"
                         + "\"desk\":1}}");
         assertThat(http.headers.get("POST " + TARGETS))
@@ -4902,7 +4994,7 @@ class PipelinePhasesTest {
         CannedHttp http = new CannedHttp()
                 .answer("GET " + TARGETS, () -> new Http.Response(200, ++listings[0] == 1
                         ? tgListing()
-                        : tgListing(tgRow(RUNNER_ID, "localhost", false, false, null, null))))
+                        : tgListing(tgRow(RUNNER_ID, HOST_NAME, false, false, null, null))))
                 .answer("POST " + TARGETS, 503, "{\"code\":\"ONBOARDING_UNAVAILABLE\","
                         + "\"message\":\"declared, and qits-onboarding did not answer\"}")
                 .answer(rotate, 200, tgRegistration(RUNNER_ID, "qits_tok_rotated789"));
@@ -4919,7 +5011,7 @@ class PipelinePhasesTest {
         CannedHttp none = new CannedHttp().answer("GET " + TARGETS, 200, tgListing())
                 .answer("POST " + TARGETS, 503, "{\"code\":\"IDP_UNAVAILABLE\"}");
         assertThatThrownBy(() -> startTarget(tgPhaseBoot(docker(List.of(), true, true), none),
-                new Recorder())).hasMessageContaining("declaring target localhost answered");
+                new Recorder())).hasMessageContaining("declaring target platform-host answered");
     }
 
     /**
@@ -5131,7 +5223,7 @@ class PipelinePhasesTest {
         http.answer(OFFER, 403, "{\"message\":\"insufficient roles\"}");
 
         assertThatThrownBy(() -> startTarget(boot, new Recorder()))
-                .hasMessageContaining("offering 10240 MB of release memory on target localhost")
+                .hasMessageContaining("offering 10240 MB of release memory on target platform-host")
                 .hasMessageContaining("insufficient roles");
         assertThat(runOf(runner)).isNull();
     }
@@ -5173,6 +5265,7 @@ class PipelinePhasesTest {
         Boot boot = runnerPhaseBoot(docker(List.of(), true, true), http, Map.of(
                 "QITS_POLL_INTERVAL", "PT0.001S", "QITS_EDGE_READY_TIMEOUT", "PT0.2S"));
         boot.state.targetId = RUNNER_ID;
+        boot.state.targetName = "localhost";
         new PipelinePhases(boot).localhostTargetMirrors().action().run(ctx);
     }
 
@@ -5219,10 +5312,10 @@ class PipelinePhasesTest {
     @Test
     void theTargetConnectionPollWaitsForOurConnectedTarget() {
         assertThat(PipelinePhases.targetConnection(new Http.Response(200, tgListing()),
-                RUNNER_ID).observed()).isEqualTo("qits-system lists no target localhost");
+                RUNNER_ID).observed()).isEqualTo("qits-system lists no target " + RUNNER_ID);
         assertThat(PipelinePhases.targetConnection(new Http.Response(200, tgListing(
                 tgRow(OTHER_ID, "localhost", true, true, null, null))), RUNNER_ID).observed())
-                .contains(OTHER_ID);
+                .isEqualTo("qits-system lists no target " + RUNNER_ID);
         assertThat(PipelinePhases.targetConnection(new Http.Response(200, tgListing(
                 tgRow(RUNNER_ID, "localhost", true, false, null, null))), RUNNER_ID).observed())
                 .isEqualTo("registered, not connected");

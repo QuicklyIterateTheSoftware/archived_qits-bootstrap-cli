@@ -718,6 +718,8 @@ public class SeedPhases {
                 if (tooSmall != null) {
                     throw new IllegalStateException(tooSmall);
                 }
+                ctx.log("  this host's target will be named "
+                        + PipelinePhases.requireNewTargetName(PipelinePhases.wantedTargetName(boot)));
                 ctx.note("first boot");
                 return;
             }
