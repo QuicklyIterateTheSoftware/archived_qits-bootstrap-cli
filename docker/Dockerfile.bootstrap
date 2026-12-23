@@ -10,15 +10,22 @@ WORKDIR /src
 # Keep this list in lockstep with PayloadImage.CONTENT.  Tests are deliberately absent: the image
 # is a recovery vehicle and the source test suite is run before it is promoted.
 COPY pom.xml ./
+COPY docker/cold-build.sh docker/
 COPY src/main/ src/main/
 
+# From public addresses alone (qits-4814): this build carries no credential, and the platform's
+# registry may not exist. The script builds the platform's own jars from their release tags first.
+#
 # Use the Maven binary baked into the builder rather than mvnw.  A recovery host may have a broken
 # wrapper distribution cache, whereas this tagged builder is the independently validated path.
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -ntp package -DskipTests \
-        -Dquarkus.build.skip=false \
-        -Dquarkus.package.jar.enabled=true \
-        -Dquarkus.package.jar.type=fast-jar
+    docker/cold-build.sh
+
+# What bootstrap.sh takes out to start the launcher on a host without a JDK. No part of the payload.
+FROM scratch AS launcher
+
+COPY --from=build /opt/java/openjdk/ /jdk/
+COPY --from=build /src/target/quarkus-app/ /app/
 
 FROM eclipse-temurin:25-jre-alpine
 

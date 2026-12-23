@@ -24,6 +24,7 @@ class PayloadImageTest {
         Files.createDirectories(root.resolve(".mvn/wrapper"));
         Files.createDirectories(root.resolve("src/main/java"));
         Files.writeString(root.resolve("docker/Dockerfile.bootstrap"), "FROM scratch\n");
+        Files.writeString(root.resolve("docker/cold-build.sh"), "#!/bin/sh\n");
         Files.writeString(root.resolve("pom.xml"), "<project/>\n");
         Files.writeString(root.resolve("mvnw"), "#!/bin/sh\n");
         Files.writeString(root.resolve(".mvn/wrapper/maven-wrapper.properties"), "wrapper=3\n");

@@ -12,9 +12,9 @@
          with no monorepo and no parent to inherit from. Versions that must stay in step with the
          platform (Quarkus, the JDK release) are duplicated here deliberately.
 
-         ONE form. `./mvnw package -Dnative -DskipTests` makes the native binary, which is what
-         this program is — there is no jar, in development or anywhere else. Three lines below
-         keep it that way; the comment on the first says how they fit together. `./mvnw clean
+         `./mvnw package -Dnative -DskipTests` makes the native binary. The jar is made only by
+         docker/cold-build.sh, for the payload image and bootstrap.sh. Three lines below keep it
+         out of every other build; the comment on the first says how they fit together. `./mvnw clean
          verify` runs the tests and packages nothing. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-cli-bootstrap</artifactId>
@@ -93,10 +93,9 @@
         <!-- Surefire's @{argLine} has no value unless something (jacoco/quarkus) sets it. -->
         <argLine/>
 
-        <!-- No runnable jar, ever, and here rather than in the native profile so an ordinary
-             `./mvnw package` cannot make one either. A jar would be a second form of this program
-             that nothing runs: the payload image builds the binary from source, the wrapper's shim
-             runs the binary, and a workstation is handed that one file.
+        <!-- No runnable jar, and here rather than in the native profile so an ordinary
+             `./mvnw package` cannot make one either. docker/cold-build.sh turns both lines around
+             on its command line, and nothing else needs a jar.
 
              The two lines here go together, and the third is maven-jar-plugin's `default-jar`
              below. Quarkus' build goal fails outright when it is asked for

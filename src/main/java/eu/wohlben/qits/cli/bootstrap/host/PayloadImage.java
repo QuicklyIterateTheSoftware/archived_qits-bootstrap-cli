@@ -47,7 +47,8 @@ public final class PayloadImage {
      * {@code src/test} is in neither. The tests are the {@code ./mvnw clean verify} gate on the
      * host; the image build skips them, so a test-only edit is not a new image.
      */
-    static final List<String> CONTENT = List.of(DOCKERFILE, "pom.xml", "src/main");
+    static final List<String> CONTENT = List.of(DOCKERFILE, "docker/cold-build.sh",
+            "pom.xml", "src/main");
 
     private PayloadImage() {
     }
