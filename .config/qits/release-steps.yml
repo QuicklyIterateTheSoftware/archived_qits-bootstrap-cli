@@ -75,3 +75,38 @@ build:
       export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
       ./mvnw -B -ntp -s .qits-maven-settings.xml test \
         -Dtest=SeedSiblingsTest -Dseed.siblings="$siblings"
+
+  # THE BUILD OF A BARE MACHINE (qits-4814): docker/cold-build.sh, which the payload image and
+  # bootstrap.sh run, with an empty Maven repository and the script's empty directory in the place of
+  # the platform's. A platform jar the script does not build stops this step.
+  #
+  # What it does not prove: the Docker build itself (a step has no builder), that GitHub serves the
+  # siblings to everybody (they come from the node's git mirror), and that Maven Central has every
+  # third-party jar (they come through the platform's cache of it).
+  #
+  # 3000 MB: Maven and one Quarkus fast-jar, one after another.
+  - name: build without the platform registry
+    memory: 3000
+    timeout: 1200
+    script: |
+      set -eu
+      node_git=${QITS_NODE_GIT_URL:?this step reads the siblings from the git mirror of the node, and the lease named none: the mirror of this target is missing or unhealthy}
+      repository_url=${QITS_CI_REPOSITORY_URL:?this step was given no repository url, so no sibling is addressable}
+      project_seg=${repository_url#https://*/}
+      project_seg=${project_seg#git/}
+      export QITS_ORG_URL="${node_git%/}/${project_seg%%/*}"
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$qits_domain/artifacts/maven/central}"
+
+      # The files the image copies, and the wrapper for a Maven. Outside the worktree, so nothing
+      # another step left in target/ helps.
+      cold="${QITS_STEP_TMP:-$(mktemp -d)}/cold"
+      mkdir -p "$cold/cli/src" "$cold/cli/docker"
+      cp -R pom.xml mvnw .mvn "$cold/cli/"
+      cp docker/cold-build.sh "$cold/cli/docker/"
+      cp -R src/main "$cold/cli/src/"
+
+      # The last one wins, over the shared repository the step's own MAVEN_OPTS names.
+      export MAVEN_OPTS="${MAVEN_OPTS:-} -Dmaven.repo.local=$cold/m2"
+      "$cold/cli/docker/cold-build.sh"
+      test -f "$cold/cli/target/quarkus-app/quarkus-run.jar"
