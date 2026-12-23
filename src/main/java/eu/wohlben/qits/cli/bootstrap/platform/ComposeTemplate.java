@@ -353,7 +353,13 @@ public final class ComposeTemplate {
                   QITS_RESOURCE_IDP_CLIENT_SECRET: "${IDP_CLIENT_SECRET_CERTIFICATES_GOSERVICE}"
                   QITS_EVENTS_URL: http://${DIAL_EVENTS_GOSERVICE}:8080${TIER_ENV_CERTIFICATES_GOSERVICE}
                   QITS_OBSERVABILITY_URL: http://${ENV_NAME}-qits-observability:8080${SEED_DOMAIN}${CERTIFICATES_ACME}
-                ${SEED_NETWORKS_CERTIFICATES_GOSERVICE}
+                # ALSO AT ITS PUBLIC NAME, the one its certificate covers: whoever holds a key gets
+                # it over TLS alone, and no zone names this service before its own seed deploy.
+                networks:
+                  qits-net:
+                    aliases: ["${CERTIFICATES_HOST}"]
+                  qits-private:
+                    aliases: ["${CERTIFICATES_HOST}"]
                 deploy:
                   replicas: 1
                   restart_policy:
@@ -486,8 +492,10 @@ public final class ComposeTemplate {
                   QITS_PLATFORM_DEPLOYMENTS_GIT_HOST_URL: http://${DIAL_GITHOST_GOSERVICE}:8080
                   # ITS SEED PEERS, AT THEIR ALIASES. Unset, the Go deployer derives
                   # https://<app>.qits.<domain> for each, which does not resolve during cold seed
-                  # deploys before the gateway and DNS are live.
-                  QITS_DEPLOYMENTS_CERTIFICATES_URL: http://${DIAL_CERTIFICATES_GOSERVICE}:8080/certificates/api/public-certificate
+                  # deploys before the gateway and DNS are live. qits-certificates alone is left to
+                  # that default: it hands a key out over TLS only, and it answers the name here (its
+                  # networks block). The deployer trusts public roots only, so the first seed deploy
+                  # waits for the Let's Encrypt certificate (certificate-ready).
                   QITS_DEPLOYMENTS_PROJECTS_URL: http://${DIAL_PROJECTS_GOSERVICE}:8080/projects/api
                   QITS_DEPLOYMENTS_ARTIFACTS_URL: http://${DIAL_ARTIFACTS_GOSERVICE}:8080
                   # THE ADMIN CREDENTIAL, and what makes this component a provisioner rather than only a

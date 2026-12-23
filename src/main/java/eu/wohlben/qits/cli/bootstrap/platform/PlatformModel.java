@@ -84,9 +84,8 @@ public final class PlatformModel {
     /**
      * <b>The certificates service's model name: {@code certificates-goservice}</b> (qits-3708). It
      * is qits-certificates-goservice, the Go service that replaced the retired Java
-     * qits-certificates-service; it deploys as {@code qits-certificates-goservice}, carries the
-     * network alias {@code <env>-qits-certificates} for 8443 callers, and serves the host
-     * {@code certificates}.
+     * qits-certificates-service; it deploys as {@code qits-certificates-goservice} and serves the
+     * host {@code certificates}.
      */
     public static final String CERTIFICATES = "certificates-goservice";
 
@@ -1070,16 +1069,6 @@ public final class PlatformModel {
      * them without having to know that the answer does not vary by either.
      */
     public static String seedNetworks(String name, String envName, String indent) {
-        if (CERTIFICATES.equals(name)) {
-            String legacyAlias = wireAlias("certificates", envName);
-            return "networks:\n"
-                    + indent + "  qits-net:\n"
-                    + indent + "    aliases:\n"
-                    + indent + "      - " + legacyAlias + "\n"
-                    + indent + "  " + PRIVATE_NETWORK + ":\n"
-                    + indent + "    aliases:\n"
-                    + indent + "      - " + legacyAlias;
-        }
         return privateExposure(name)
                 ? "networks: [qits-net, " + PRIVATE_NETWORK + "]"
                 : "networks: [qits-net]";

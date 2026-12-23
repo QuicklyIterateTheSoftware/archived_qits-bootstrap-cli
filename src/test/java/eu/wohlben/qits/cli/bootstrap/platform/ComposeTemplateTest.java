@@ -366,13 +366,8 @@ class ComposeTemplateTest {
                     .as("%s declaring its own name as an alias", name)
                     .isEmpty();
         }
-        // And no long networks: form is left at all. No seed service is public any more: the
-        // edge, the one that was, is retired (qits-3273).
+        // No seed service is public any more: the edge, the one that was, is retired (qits-3273).
         assertThat(compose).doesNotContain("\n  " + ENV + "-qits-edge:\n");
-        assertThat(serviceBlock(compose, ENV + "-qits-certificates-goservice"))
-                .contains("qits-net:")
-                .contains("qits-private:")
-                .contains("- " + ENV + "-qits-certificates");
         assertThat(serviceBlock(compose, ENV + "-qits-system-go"))
                 .contains("networks: [qits-net, qits-private]");
     }
@@ -396,10 +391,9 @@ class ComposeTemplateTest {
             }
             String block = serviceBlock(compose, PlatformModel.wireAlias(name, ENV));
             if (PlatformModel.CERTIFICATES.equals(name)) {
-                assertThat(block).as("%s's networks", name)
-                        .contains("qits-net:")
-                        .contains("qits-private:")
-                        .contains("- " + ENV + "-qits-certificates");
+                String alias = "        aliases: [\"certificates.qits." + DOMAIN + "\"]\n";
+                assertThat(block).as("%s's networks", name).contains("    networks:\n"
+                        + "      qits-net:\n" + alias + "      qits-private:\n" + alias);
                 continue;
             }
             List<String> networks = block.lines().map(String::strip)
@@ -547,6 +541,25 @@ class ComposeTemplateTest {
     void noExtraSansSpellsNoKey() {
         assertThat(ComposeTemplate.compose(tokens(DOMAIN)))
                 .doesNotContain("ADDITIONAL_NAMES");
+    }
+
+    /**
+     * <b>The seed deployer reads the certificate over TLS, at the name it covers</b> (qits-4836).
+     * qits-certificates answers its key routes 404 without TLS, and the deployer then deployed
+     * every service without a certificate and said so only in its log. It derives the public name
+     * itself, so this file spells no address, and the seed service answers that name on both
+     * networks.
+     */
+    @Test
+    void theSeedDeployerReadsTheCertificateAtItsPublicNameOverTls() {
+        String compose = ComposeTemplate.compose(tokens());
+
+        assertThat(compose).doesNotContain("QITS_DEPLOYMENTS_CERTIFICATES_URL:")
+                .doesNotContain("/certificates/api/public-certificate");
+        assertThat(serviceBlock(compose, ENV + "-qits-deployments-goservice"))
+                .contains("QITS_DOMAIN: " + DOMAIN);
+        assertThat(serviceBlock(compose, ENV + "-qits-certificates-goservice"))
+                .contains("aliases: [\"certificates.qits." + DOMAIN + "\"]");
     }
 
     /**

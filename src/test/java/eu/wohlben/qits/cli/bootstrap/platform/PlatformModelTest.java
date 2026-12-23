@@ -195,13 +195,6 @@ class PlatformModelTest {
     @Test
     void privateSeedTwinsJoinQitsPrivateAndThePublicOnesDoNot() {
         for (String name : PlatformModel.CORE) {
-            if (PlatformModel.CERTIFICATES.equals(name)) {
-                assertThat(PlatformModel.seedNetworks(name, "dev", "    ")).as(name)
-                        .contains("qits-net:")
-                        .contains(PlatformModel.PRIVATE_NETWORK + ":")
-                        .contains("- dev-qits-certificates");
-                continue;
-            }
             String expected = name.equals("edge") || name.equals("oci-postgresql")
                     ? "networks: [qits-net]" : "networks: [qits-net, qits-private]";
             assertThat(PlatformModel.seedNetworks(name, "dev", "    ")).as(name).isEqualTo(expected);

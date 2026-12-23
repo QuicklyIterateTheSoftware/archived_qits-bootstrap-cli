@@ -1,5 +1,7 @@
 package eu.wohlben.qits.cli.bootstrap.platform;
 
+import eu.wohlben.qits.cli.bootstrap.api.EdgeAddresses;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +82,8 @@ public final class DomainTokens {
         values.put("REGISTRY_TLS", registryTls(domain));
         values.put("REGISTRY_TLS_VOLUME", REGISTRY_TLS_VOLUME);
         values.put("SEED_DOMAIN", seedDomain(domain));
+        values.put("CERTIFICATES_HOST", EdgeAddresses.host(
+                SeedRecords.hostLabel(PlatformModel.CERTIFICATES), domain));
         return values;
     }
 
