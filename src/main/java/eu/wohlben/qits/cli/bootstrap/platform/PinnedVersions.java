@@ -77,7 +77,6 @@ public final class PinnedVersions {
      * needed.
      */
     static final Map<String, String> PRODUCERS = Map.ofEntries(
-            Map.entry("eventstream", "eventstream"),
             Map.entry("containers-driver", "containers-driver"),
             Map.entry("integrations-quarkus", "integrations-quarkus"),
             Map.entry("db-core", "integrations-quarkus"),
@@ -88,7 +87,6 @@ public final class PinnedVersions {
             // Two more of that reactor's jars.
             Map.entry("http-core", "integrations-quarkus"),
             Map.entry("pact-consumer", "integrations-quarkus"),
-            Map.entry("userflows", "userflows"),
             // qits-maintenance-service pins the boot-order library by <qits.bootstrap-graph.version>
             // (qits-3); its release replay publishes it, and a lagging pin is one more tag to replay.
             Map.entry("bootstrap-graph", "bootstrap-javalib"));

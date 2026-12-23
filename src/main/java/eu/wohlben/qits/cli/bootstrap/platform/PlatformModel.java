@@ -514,10 +514,14 @@ public final class PlatformModel {
      * qits-system-runner-daemon and qits-runner-javalib, the Java runner and its library, are
      * retired (qits-4858): every target runs qits-system-runner-godaemon. No other repository
      * consumes either, so a boot is the same with their submodules and without them.
+     * <p>
+     * qits-eventstream-javalib and qits-userflows-javalib are retired the same way (qits-4978):
+     * every service is a Go service, and no pom resolves either library any more.
      */
     public static final java.util.Set<String> RETIRED_REPOS =
             java.util.Set.of("qits-containers-service", "qits-toggles-service",
-                    "qits-docs-service", "qits-system-runner-daemon", "qits-runner-javalib");
+                    "qits-docs-service", "qits-system-runner-daemon", "qits-runner-javalib",
+                    "qits-eventstream-javalib", "qits-userflows-javalib");
 
     /**
      * Whether a repository name (or the last segment of a submodule path) is in
@@ -618,7 +622,7 @@ public final class PlatformModel {
             // Framework glue is shared code, so the integrations sit in libs/ like any other lib —
             // and so does the byte plane's own, a library by the same test: three services consume
             // it and it is not deployed.
-            case "eventstream", "containers-driver", "userflows", "bootstrap-javalib",
+            case "containers-driver", "bootstrap-javalib",
                  "integrations-angular", "integrations-quarkus" ->
                     "libs/" + repo(name);
             // Anything served at a URL is a frontend, and there is one spelling now. It was two
@@ -693,7 +697,7 @@ public final class PlatformModel {
      * and nothing on the running platform moved with it.
      * <p>
      * <b>Keyed by the application name, because that is the one that never moves.</b> The published
-     * coordinates the renamed repositories carry — {@code eu.wohlben.qits:qits-eventstream},
+     * coordinates the renamed repositories carry — {@code eu.wohlben.qits:qits-containers-driver},
      * {@code @qits/angular}, {@code qits/build-images/*}, {@code qits/workspace-base} — are
      * independent of both names and stay where they are. {@code qits/qits-oci-postgresql-private}
      * follows the application name, because the release check requires it (qits-4323).
@@ -717,9 +721,7 @@ public final class PlatformModel {
             Map.entry("oci-postgresql", "qits-database-oci"),
             Map.entry("oci-workspace", "qits-workspace-oci"),
             Map.entry("oci-workspace-editor", "qits-workspace-editor-oci"),
-            Map.entry("eventstream", "qits-eventstream-javalib"),
             Map.entry("containers-driver", "qits-containers-javalib"),
-            Map.entry("userflows", "qits-userflows-javalib"),
             Map.entry("integrations-angular", "qits-integrations-angular-jslib"),
             Map.entry("integrations-quarkus", "qits-integrations-quarkus-javalib"),
 

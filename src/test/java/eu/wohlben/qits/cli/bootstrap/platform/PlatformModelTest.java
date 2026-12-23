@@ -51,8 +51,6 @@ class PlatformModelTest {
                 .isEqualTo("images/qits-workspace-editor-oci");
         // An image repository, not a service: the default arm would clone services/ from GitHub.
         assertThat(PlatformModel.repoPath("oci-postgresql")).isEqualTo("images/qits-database-oci");
-        assertThat(PlatformModel.repoPath("eventstream"))
-                .isEqualTo("libs/qits-eventstream-javalib");
         assertThat(PlatformModel.repoPath("containers-driver"))
                 .isEqualTo("libs/qits-containers-javalib");
         // There is ONE frontend spelling now. It was two while a client took its service's plane
@@ -89,8 +87,6 @@ class PlatformModelTest {
 
         assertThat(PlatformModel.repo("oci")).isEqualTo("qits-build-images-oci");
         assertThat(PlatformModel.repo("oci-workspace")).isEqualTo("qits-workspace-oci");
-        assertThat(PlatformModel.repo("eventstream")).isEqualTo("qits-eventstream-javalib");
-        assertThat(PlatformModel.repo("userflows")).isEqualTo("qits-userflows-javalib");
         assertThat(PlatformModel.repo("integrations-angular"))
                 .isEqualTo("qits-integrations-angular-jslib");
         assertThat(PlatformModel.repo("integrations-quarkus"))
@@ -325,11 +321,9 @@ class PlatformModelTest {
         // service's component and plane.
         expected.put("spa-idp", "qits-idp-frontend");
         // The libraries and the image builds, renamed on 2026-08-30.
-        expected.put("eventstream", "qits-eventstream-javalib");
         expected.put("containers-driver", "qits-containers-javalib");
         expected.put("integrations-angular", "qits-integrations-angular-jslib");
         expected.put("integrations-quarkus", "qits-integrations-quarkus-javalib");
-        expected.put("userflows", "qits-userflows-javalib");
         // The Go libraries the Go githost builds against (qits-3155).
         expected.put("integrations-golib", "qits-integrations-golib");
         expected.put("eventstream-golib", "qits-eventstream-golib");
@@ -699,9 +693,8 @@ class PlatformModelTest {
         // The container orchestrator published its client module here until it retired
         // (qits-4264); no service repository is seeded by module any more.
         assertThat(PlatformModel.mavenModule("containers")).isEmpty();
-        assertThat(PlatformModel.mavenModule("eventstream")).isEmpty();
-        // qits-containers-driver is a repository of its own now, seeded on eventstream's terms —
-        // published whole, like eventstream, rather than filtered to one module of a reactor.
+        // qits-containers-driver is a repository of its own now: published whole rather than
+        // filtered to one module of a reactor.
         assertThat(PlatformModel.mavenModule("containers-driver")).isEmpty();
         // Whole, and that is how the blob store is seeded: it is a module of this reactor.
         assertThat(PlatformModel.mavenModule("registries")).isEmpty();

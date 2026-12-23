@@ -79,13 +79,10 @@ import java.util.stream.Collectors;
  * <p>
  * <b>The replays</b> are the pushes another repository pins at a release version, replayed on a
  * fresh platform because a pin is only as good as the registry behind it (decided in qits-3:
- * being seed-built is no exemption — qits-integrations-quarkus, qits-eventstream and
- * qits-containers-javalib are seed libraries and replays both). <b>Their order is dependency
+ * being seed-built is no exemption — qits-integrations-quarkus is a seed library and a replay
+ * both). <b>Their order is dependency
  * order</b>, and each pair the list used to hold by position is now a manifest edge:
  * <ul>
- *   <li><b>qits-integrations-quarkus before qits-eventstream</b>: eventstream's pom pins
- *       {@code qits-db-core} to the Quarkus integration release, so replaying eventstream first
- *       asks the empty registry for an artifact the next phase would publish.
  *   <li><b>qits-workspace-oci before qits-workspace-godaemon</b>: the daemon's
  *       {@code docker/Dockerfile} carries {@code ARG WORKSPACE_BASE=…/qits/workspace-base:<pin>}
  *       and its build PULLS that image through the registry, which the base's own replay fills.

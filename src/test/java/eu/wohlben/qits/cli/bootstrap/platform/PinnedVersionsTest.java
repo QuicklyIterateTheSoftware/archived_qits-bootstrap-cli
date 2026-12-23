@@ -82,49 +82,49 @@ class PinnedVersionsTest {
     }
 
     /**
-     * <b>The defect, in four lines.</b> A consumer pins the eventstream version it was released
-     * against, the eventstream checkout has moved on, and the store on a fresh platform holds only
+     * <b>The defect, in four lines.</b> A consumer pins the driver version it was released
+     * against, the driver checkout has moved on, and the store on a fresh platform holds only
      * what this boot publishes. The pinned version has to be published too.
      */
     @Test
     void aLaggingPinIsAVersionTheSeedHasToPublishAsWell() {
-        pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
-        pom("eventstream", "2026.904.82646", library("2026.904.82646"));
-        pom("ci", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.904.82646"));
+        pom("containers-driver", PinnedVersions.HEAD, library("2026.905.25646"));
+        pom("containers-driver", "2026.904.82646", library("2026.904.82646"));
+        pom("ci", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.904.82646"));
 
         PinnedVersions pins = PinnedVersions.read(List.of("ci"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("eventstream")).containsExactly("2026.904.82646");
+        assertThat(pins.extraVersions("containers-driver")).containsExactly("2026.904.82646");
         assertThat(pins.warnings()).isEmpty();
     }
 
     /** A pin that names what the checkout already is asks for nothing extra. */
     @Test
     void aPinThatIsUpToDateAddsNothing() {
-        pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
-        pom("ci", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.905.25646"));
+        pom("containers-driver", PinnedVersions.HEAD, library("2026.905.25646"));
+        pom("ci", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.905.25646"));
 
-        assertThat(PinnedVersions.read(List.of("ci"), source, ESTATE_PRODUCERS).extraVersions("eventstream"))
+        assertThat(PinnedVersions.read(List.of("ci"), source, ESTATE_PRODUCERS).extraVersions("containers-driver"))
                 .isEmpty();
     }
 
     /**
-     * <b>A pinned pom is a consumer too.</b> The eventstream release a consumer still names was
+     * <b>A pinned pom is a consumer too.</b> The driver release a consumer still names was
      * itself built against an older integrations release, so publishing it needs that one first.
      * The closure is what stops the seed one hop short.
      */
     @Test
     void thePinsOfAPinnedVersionAreFollowedThrough() {
-        pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
-        pom("eventstream", "2026.904.82646",
+        pom("containers-driver", PinnedVersions.HEAD, library("2026.905.25646"));
+        pom("containers-driver", "2026.904.82646",
                 library("2026.904.82646", "db-core", "2026.902.53026"));
         pom("integrations-quarkus", PinnedVersions.HEAD, library("2026.904.82648"));
         pom("integrations-quarkus", "2026.902.53026", library("2026.902.53026"));
-        pom("ci", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.904.82646"));
+        pom("ci", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.904.82646"));
 
         PinnedVersions pins = PinnedVersions.read(List.of("ci"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("eventstream")).containsExactly("2026.904.82646");
+        assertThat(pins.extraVersions("containers-driver")).containsExactly("2026.904.82646");
         // db-core is one of six jars this one repository publishes, so the pin resolves to it.
         assertThat(pins.extraVersions("integrations-quarkus")).containsExactly("2026.902.53026");
     }
@@ -132,15 +132,15 @@ class PinnedVersionsTest {
     /** Oldest first, which is the order they are built in — and CalVer's last field is a time. */
     @Test
     void versionsComeBackOldestFirstAndAreComparedAsNumbers() {
-        pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
+        pom("containers-driver", PinnedVersions.HEAD, library("2026.905.25646"));
         for (String version : List.of("2026.904.210416", "2026.904.82646", "2026.825.74539")) {
-            pom("eventstream", version, library(version));
+            pom("containers-driver", version, library(version));
         }
-        pom("a", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.904.210416"));
-        pom("b", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.904.82646"));
-        pom("c", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.825.74539"));
+        pom("a", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.904.210416"));
+        pom("b", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.904.82646"));
+        pom("c", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.825.74539"));
 
-        assertThat(PinnedVersions.read(List.of("a", "b", "c"), source, ESTATE_PRODUCERS).extraVersions("eventstream"))
+        assertThat(PinnedVersions.read(List.of("a", "b", "c"), source, ESTATE_PRODUCERS).extraVersions("containers-driver"))
                 .containsExactly("2026.825.74539", "2026.904.82646", "2026.904.210416");
     }
 
@@ -151,21 +151,21 @@ class PinnedVersionsTest {
      */
     @Test
     void aPinWhoseTagIsNotInTheCheckoutWarnsInsteadOfStoppingTheBoot() {
-        pom("eventstream", PinnedVersions.HEAD, library("2026.905.25646"));
-        pom("ci", PinnedVersions.HEAD, library("1.0.0", "eventstream", "2026.101.1"));
+        pom("containers-driver", PinnedVersions.HEAD, library("2026.905.25646"));
+        pom("ci", PinnedVersions.HEAD, library("1.0.0", "containers-driver", "2026.101.1"));
 
         PinnedVersions pins = PinnedVersions.read(List.of("ci"), source, ESTATE_PRODUCERS);
 
-        assertThat(pins.extraVersions("eventstream")).isEmpty();
+        assertThat(pins.extraVersions("containers-driver")).isEmpty();
         assertThat(pins.warnings()).singleElement().asString()
-                .contains("qits-eventstream-javalib").contains("2026.101.1");
+                .contains("qits-containers-javalib").contains("2026.101.1");
     }
 
     /**
      * <b>The over-approximation the module filter removes.</b> A root pom pins a qits-blobstore
      * version whose tag lives in a repository that has been retired, and the seed builds one
      * module of that tag — qits-platform-access-monorepo's {@code platform-access-cli-binary}, here
-     * depending on qits-eventstream and nothing else. Reading the root pins alone would chase a
+     * depending on qits-containers-driver and nothing else. Reading the root pins alone would chase a
      * version no checkout has and warn about it on every boot.
      */
     @Test
@@ -174,26 +174,26 @@ class PinnedVersionsTest {
                 <project><artifactId>qits-platform-access</artifactId><version>2026.820.65553</version>
                 <properties>
                   <qits.blobstore.version>2026.814.71936</qits.blobstore.version>
-                  <qits.eventstream.version>2026.817.202549</qits.eventstream.version>
+                  <qits.containers-driver.version>2026.817.202549</qits.containers-driver.version>
                 </properties>
                 <dependencyManagement><dependencies>
                   <dependency><groupId>${project.groupId}</groupId>
                     <artifactId>qits-blobstore</artifactId>
                     <version>${qits.blobstore.version}</version></dependency>
                   <dependency><groupId>${project.groupId}</groupId>
-                    <artifactId>qits-eventstream</artifactId>
-                    <version>${qits.eventstream.version}</version></dependency>
+                    <artifactId>qits-containers-driver</artifactId>
+                    <version>${qits.containers-driver.version}</version></dependency>
                 </dependencies></dependencyManagement></project>
                 """;
         module("platform-access-monorepo", "2026.820.65553", "platform-access-cli-binary", """
                 <project><artifactId>qits-platform-access-cli-binary</artifactId><dependencies>
                   <dependency><groupId>${project.groupId}</groupId>
-                    <artifactId>qits-eventstream</artifactId></dependency>
+                    <artifactId>qits-containers-driver</artifactId></dependency>
                 </dependencies></project>
                 """);
 
         assertThat(PinnedVersions.pinsUsed("platform-access-monorepo", "2026.820.65553", root,
-                source)).containsExactly(entry("eventstream", "2026.817.202549"));
+                source)).containsExactly(entry("containers-driver", "2026.817.202549"));
     }
 
     /** Every property some pom in the estate spells resolves to a repository this boot clones. */
@@ -247,7 +247,7 @@ class PinnedVersionsTest {
     @Test
     void aPropertyWhoseValueIsItselfAPlaceholderIsNotAPin() {
         assertThat(PinnedVersions.pinsIn(
-                "<qits.eventstream.version>${eventstream.version}</qits.eventstream.version>"))
+                "<qits.containers-driver.version>${eventstream.version}</qits.containers-driver.version>"))
                 .isEmpty();
     }
 

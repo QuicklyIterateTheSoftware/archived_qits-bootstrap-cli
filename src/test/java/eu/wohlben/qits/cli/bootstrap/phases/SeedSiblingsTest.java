@@ -88,7 +88,7 @@ class SeedSiblingsTest {
         for (String name : SeedPhases.namedBuilds().keySet()) {
             cases.add(check("sources", name, GitModules.FILE, () -> declared(name)));
         }
-        cases.add(check("sources", null, "nothing of the retired Java runner", this::retired));
+        cases.add(check("sources", null, "nothing of the retired repositories", this::retired));
         cases.add(check("sources", null, "the declarations of every repository",
                 () -> boot.estate()));
         cases.add(check("applications", null, "the deployments.yml of every deployable",
@@ -230,12 +230,13 @@ class SeedSiblingsTest {
     /**
      * <b>A repository that is being archived is in the wrapper today and gone tomorrow, and this run
      * is the same</b> (qits-4858): the sources directory does not hold it, and the phases read every
-     * repository out of that directory. Named here, not asked of the model, which decides it.
+     * repository out of that directory. The two libraries went the same way (qits-4978). Named here, not asked of the model, which decides it.
      */
     private void retired() throws IOException {
         try (Stream<Path> sources = Files.list(boot.state.srcDir)) {
             List<String> read = sources.map(path -> path.getFileName().toString())
-                    .filter(Set.of("qits-system-runner-daemon", "qits-runner-javalib")::contains)
+                    .filter(Set.of("qits-system-runner-daemon", "qits-runner-javalib",
+                            "qits-eventstream-javalib", "qits-userflows-javalib")::contains)
                     .toList();
             if (!read.isEmpty()) {
                 throw new IllegalStateException("a bootstrap still clones "

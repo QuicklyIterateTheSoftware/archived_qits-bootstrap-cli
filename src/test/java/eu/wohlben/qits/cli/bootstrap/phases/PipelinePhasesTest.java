@@ -1889,8 +1889,6 @@ class PipelinePhasesTest {
                 new Coordinate(Ecosystem.DOCKER, "qits/workspace-base"));
         assertThat(ESTATE.publishes("workspace-godaemon")).containsExactly(
                 new Coordinate(Ecosystem.DOCKER, "qits/workspace"));
-        assertThat(ESTATE.publishes("eventstream")).contains(
-                new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-eventstream"));
         assertThat(ESTATE.publishes("containers-driver")).containsExactly(
                 new Coordinate(Ecosystem.MAVEN, "eu.wohlben.qits:qits-containers-driver"));
         // Every jar of the reactor, not one standing for it: a run that died half way published

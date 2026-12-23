@@ -270,26 +270,15 @@ class SeedPhasesTest {
     @Test
     void theSeedLibrariesAreEveryJarASeedImageResolves() {
         assertThat(SeedPhases.SEED_LIBRARIES).containsExactly(
-                "userflows", "integrations-quarkus", "eventstream",
-                "containers-driver");
+                "integrations-quarkus", "containers-driver");
+        // qits-4978: no pom resolves either any more, and their repositories are retired.
+        assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("eventstream", "userflows");
         // qits-4264: the container orchestrator's client is not seeded; the service is retired.
         assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("containers");
         // qits-3182: qits-githost-events is not seeded; no consumer pins it.
         assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("githost");
-        // Dependency order, and every pair is forced by a pom: qits-eventstream against qits-db-core
-        // and the orchestrator's two libraries against qits-db-core and qits-eventstream both.
         assertThat(SeedPhases.SEED_LIBRARIES).doesNotContain("blobstore", "registries",
                 "coding-agents");
-        assertThat(SeedPhases.SEED_LIBRARIES)
-                .containsSubsequence("integrations-quarkus", "eventstream");
-        // The docker driver, beside eventstream.
-        assertThat(SeedPhases.SEED_LIBRARIES).containsSubsequence("eventstream", "containers-driver");
-        // <b>qits-userflows resolves nothing of ours and seventeen root poms resolve it.</b> It is
-        // TEST-scoped in every one of them, which buys a store nothing: `mvn package -DskipTests`
-        // resolves test-scoped dependencies too, so a bootstrap's first seed image build died on
-        // qits-userflows:pom (absent) while the repository was seeded but never published. First,
-        // because the skip probe asks for the LAST entry.
-        assertThat(SeedPhases.SEED_LIBRARIES).startsWith("userflows");
     }
 
     /**
@@ -303,13 +292,9 @@ class SeedPhasesTest {
         assertThat(SeedPhases.mavenModuleArgs("platform-access-monorepo"))
                 .isEqualTo(" -pl platform-access-cli-binary -am");
         assertThat(SeedPhases.mavenModuleArgs("containers-driver")).isEmpty();
-        assertThat(SeedPhases.mavenModuleArgs("eventstream")).isEmpty();
         // Whole, and that is what carries the blob store: it is a module of this reactor.
         assertThat(SeedPhases.mavenModuleArgs("registries")).isEmpty();
         assertThat(SeedPhases.mavenModuleArgs("integrations-quarkus")).isEmpty();
-        // Whole too: a parent pom with one module, and consumers need both — the parent's pom is
-        // what the module's own pom names.
-        assertThat(SeedPhases.mavenModuleArgs("userflows")).isEmpty();
     }
 
     /**
@@ -348,7 +333,7 @@ class SeedPhasesTest {
     // --- the versions a lagging pin adds ----------------------------------------------------------
 
     /**
-     * <b>The 2026-09-05 defect, in the script it produces.</b> A consumer pinned an eventstream
+     * <b>The 2026-09-05 defect, in the script it produces.</b> A consumer pinned a library
      * release four hours behind the checkout, the temporary registry held only what the seed built,
      * and the phase died on a version nobody had published. Each pinned version is now its own tree
      * and its own build, and the checkout's is LAST — everything else prefers it.
@@ -356,20 +341,20 @@ class SeedPhasesTest {
     @Test
     void everyPinnedVersionOfALibraryIsSeededBesideTheCheckout() {
         String script = SeedPhases.seedScript(Map.of(
-                "eventstream", List.of("2026.904.82646", "2026.905.1")));
+                "containers-driver", List.of("2026.904.82646", "2026.905.1")));
 
         List<String> builds = script.lines().filter(line -> line.startsWith("cd ")).toList();
         assertThat(builds).hasSize(SeedPhases.SEED_LIBRARIES.size() + 2);
         assertThat(builds).containsSubsequence(
-                "cd /src-eventstream@2026.904.82646 && mvn -B -ntp deploy -DskipTests"
+                "cd /src-containers-driver@2026.904.82646 && mvn -B -ntp deploy -DskipTests"
                         + " -Dmaven.repo.local=/cache/repository"
                         + " -Dqits.maven.repository.url=file:///repo"
                         + " -DaltDeploymentRepository=seed::default::file:///repo",
-                "cd /src-eventstream@2026.905.1 && mvn -B -ntp deploy -DskipTests"
+                "cd /src-containers-driver@2026.905.1 && mvn -B -ntp deploy -DskipTests"
                         + " -Dmaven.repo.local=/cache/repository"
                         + " -Dqits.maven.repository.url=file:///repo"
                         + " -DaltDeploymentRepository=seed::default::file:///repo",
-                "cd /src-eventstream && mvn -B -ntp deploy -DskipTests"
+                "cd /src-containers-driver && mvn -B -ntp deploy -DskipTests"
                         + " -Dmaven.repo.local=/cache/repository"
                         + " -Dqits.maven.repository.url=file:///repo"
                         + " -DaltDeploymentRepository=seed::default::file:///repo");
@@ -383,7 +368,7 @@ class SeedPhasesTest {
     @Test
     void pinnedVersionsDoNotDisturbTheLibraryOrder() {
         String script = SeedPhases.seedScript(Map.of(
-                "eventstream", List.of("2026.904.82646"),
+                "containers-driver", List.of("2026.904.82646"),
                 "integrations-quarkus", List.of("2026.902.53026")));
 
         assertThat(script.lines().filter(line -> line.startsWith("cd ")).toList())
@@ -392,7 +377,7 @@ class SeedPhasesTest {
                                 + " -Dmaven.repo.local=/cache/repository"
                                 + " -Dqits.maven.repository.url=file:///repo"
                                 + " -DaltDeploymentRepository=seed::default::file:///repo",
-                        "cd /src-eventstream@2026.904.82646 && mvn -B -ntp deploy -DskipTests"
+                        "cd /src-containers-driver@2026.904.82646 && mvn -B -ntp deploy -DskipTests"
                                 + " -Dmaven.repo.local=/cache/repository"
                                 + " -Dqits.maven.repository.url=file:///repo"
                                 + " -DaltDeploymentRepository=seed::default::file:///repo");
@@ -407,7 +392,7 @@ class SeedPhasesTest {
         assertThat(SeedPhases.seedScript(Map.of()).lines()
                 .filter(line -> line.startsWith("cd ")).toList())
                 .hasSize(SeedPhases.SEED_LIBRARIES.size());
-        assertThat(SeedPhases.seedTree("eventstream", null)).isEqualTo("/src-eventstream");
+        assertThat(SeedPhases.seedTree("containers-driver", null)).isEqualTo("/src-containers-driver");
     }
 
     // --- the runner qits-system pins ----------------------------------------------------------------
@@ -844,7 +829,7 @@ class SeedPhasesTest {
         boot.state.srcDir = temp.resolve("src");
         boot.state.wrapperDir = temp;
         // Any Maven build of phase 1 will do: no seed service is one any more (qits-4785).
-        Path library = Files.createDirectories(boot.state.repoDir("eventstream"));
+        Path library = Files.createDirectories(boot.state.repoDir("containers-driver"));
         Files.writeString(library.resolve("pom.xml"), CONTRACT_POM, StandardCharsets.UTF_8);
         return boot;
     }

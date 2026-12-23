@@ -119,12 +119,14 @@ class BootOrderEstateTest {
         assertThat(order.pushes()).as("pinned by the retired Java services alone (qits-4784,"
                         + " qits-4785); the Go qits-system pins its runner in a file the reader"
                         + " passes by, and the seed pushes that image to the store itself")
-                .contains("eventstream", "userflows", "system-runner-godaemon");
+                .contains("system-runner-godaemon");
         assertThat(order.pushes()).as("pinned by the retired Java runner and its library alone"
                         + " (qits-4858), and by the CLI, which is read-only")
                 .contains("containers-driver");
-        assertThat(order.pushes()).as("retired (qits-4858): skipped while the wrapper declares them")
-                .doesNotContain("system-runner-daemon", "runner", "runner-javalib");
+        assertThat(order.pushes()).as("retired (qits-4858, qits-4978): skipped while the wrapper"
+                        + " declares them")
+                .doesNotContain("system-runner-daemon", "runner", "runner-javalib",
+                        "eventstream", "eventstream-javalib", "userflows", "userflows-javalib");
     }
 
     /** A push is every repository the boot hosts that it does not deploy. */

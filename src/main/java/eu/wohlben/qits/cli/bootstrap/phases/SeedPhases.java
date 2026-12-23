@@ -99,19 +99,15 @@ public class SeedPhases {
      *       one entry puts qits-blobstore and every registries jar in the registry, in the reactor's
      *       own order, before the first seed image is built. The pair that used to be spelled here
      *       (registries against the blob store's entities) is now inside one pom.
-     *   <li>qits-eventstream is written against qits-db-core too, so the integrations come BEFORE
-     *       it as well. This is the edge that broke the 2026-08-11 proving run: the integrations
-     *       used to be last, and the day eventstream grew the dependency the seed died the same
-     *       way, minutes into the phase.
-     *   <li><b>qits-containers-javalib joined on 2026-10-04 (qits-796), on qits-eventstream's own
-     *       terms</b> — it resolves nothing of ours, so nothing above forces an order on it.
-     *   <li><b>qits-userflows is FIRST and depends on nothing of ours</b> — playwright, jackson,
-     *       rest-assured, junit. It is here at all because seventeen root poms pin it and every one
-     *       of those builds resolves it: it is TEST-scoped, and {@code mvn package -DskipTests}
-     *       resolves test-scoped dependencies all the same. It was a pushed repository and
-     *       nothing else, so a bootstrap's first seed image build died on
-     *       {@code qits-userflows:pom:2026.904.223009 (absent)} — 2026-09-05, phase 9. First
-     *       rather than last because the phase's own skip probe asks for the LAST entry.
+     *   <li><b>qits-containers-javalib joined on 2026-10-04 (qits-796)</b> — it resolves nothing
+     *       of ours, so nothing above forces an order on it.
+     *   <li><b>qits-eventstream and qits-userflows left with qits-4978</b>: no pom resolves either
+     *       any more. Two lessons of theirs stay. A library that grows a dependency on another one
+     *       has to move behind it here: qits-eventstream grew one on qits-db-core and broke the
+     *       2026-08-11 proving run. And a TEST-scoped library belongs here as well, because
+     *       {@code mvn package -DskipTests} resolves test scope all the same: without qits-userflows
+     *       the first seed image build died on 2026-09-05. The phase's own skip probe asks for the
+     *       LAST entry.
      *   <li><b>qits-coding-agents is SECOND and depends on nothing of ours either</b> — vertx-core
      *       and junit. No seed image resolves it today: the two agent daemons that do are built by
      *       their release replays, which resolve from the store. It is here anyway because the
@@ -134,8 +130,7 @@ public class SeedPhases {
      * versions this same container has already deployed.
      */
     static final List<String> SEED_LIBRARIES = List.of(
-            "userflows", "integrations-quarkus", "eventstream",
-            "containers-driver");
+            "integrations-quarkus", "containers-driver");
 
     /**
      * <b>The third-party download cache every maven container this program starts shares.</b>
@@ -1837,10 +1832,9 @@ public class SeedPhases {
      *   <li>every pom of every seed SERVICE image's checkout — {@link #mavenSeedImages}; those are
      *       also read as reactors ({@link #seedReactors}), so a pin spelled any other way is still
      *       found by its coordinate;
-     *   <li>every {@link #SEED_LIBRARIES} root pom at every version {@code maven-seed} builds: the
-     *       contracts kit ({@code qits-eventstream-contracts}) COMPILES against its provider's
-     *       golden masters, and
-     *       a consumer resolving the kit resolves those transitively;
+     *   <li>every {@link #SEED_LIBRARIES} root pom at every version {@code maven-seed} builds: a
+     *       contracts kit COMPILES against its provider's golden masters, and a consumer resolving
+     *       the kit resolves those transitively;
      *   <li>the root pom of qits-platform-access-monorepo at the releases {@link #workspaceImages}
      *       names, and of the node mirror at the releases {@link #mirrorNodeVersions} names.
      * </ul>
@@ -2092,9 +2086,8 @@ public class SeedPhases {
      * release publishes ({@code contracts: golden-masters:} in its release.yml). Every consumer
      * pins them TEST-scoped, and {@code mvn package -DskipTests} resolves test scope all the same
      * (measured: {@code -Dmaven.test.skip=true} does too), so the edge and the mirror — the first
-     * two images — die on {@code qits-idp-golden-masters:jar (absent)} without them. And the
-     * contracts kit {@code maven-seed} builds COMPILES against them: qits-eventstream-contracts
-     * against qits-events'.
+     * two images — die on {@code qits-idp-golden-masters:jar (absent)} without them. And a
+     * contracts kit that {@code maven-seed} builds COMPILES against them.
      * <p>
      * <b>Nothing here dials a server of the platform's</b>: the bytes are {@code git archive}s of the checkouts, the
      * jar is the JDK's {@code jar}, and the deploy plugin — pinned, the toolchain seed's rule — is
