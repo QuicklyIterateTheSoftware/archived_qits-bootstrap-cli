@@ -66,7 +66,7 @@
         <qits.maintenance-golden-masters.version>2026.1224.23758</qits.maintenance-golden-masters.version>
         <qits.deployments-goservice-golden-masters.version>2026.1224.21411</qits.deployments-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
-        <qits.githost-golden-masters.version>2026.1223.235725</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1224.31924</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1223.160504</qits.artifacts-goservice-golden-masters.version>
         <!-- qits-system's (qits-1535): the targets doors the target-* phases call, published by
              qits-system-goservice. Moved by hand once in qits-4010, while its bump was blocked,
