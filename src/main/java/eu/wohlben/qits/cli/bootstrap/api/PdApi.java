@@ -94,14 +94,31 @@ public class PdApi {
                 .findFirst();
     }
 
-    private java.util.List<JsonNode> environments() {
-        Http.Response response = http.get(base() + "/api/environments", headers());
-        if (!response.ok()) {
-            return java.util.List.of();
+    /**
+     * Every environment.
+     *
+     * @throws IllegalStateException when the deployer does not list them, or lists one without a
+     *     name: read as "there is none", either would have the caller create one
+     */
+    private List<JsonNode> environments() {
+        List<JsonNode> environments = listed(http.get(base() + "/api/environments", headers()),
+                "environments");
+        if (environments.stream().anyMatch(row -> Json.text(row, "name").isBlank())) {
+            throw new IllegalStateException("the deployer listed an environment without a name");
         }
-        java.util.List<JsonNode> environments = new java.util.ArrayList<>();
-        Json.parse(response.body()).path("environments").forEach(environments::add);
         return environments;
+    }
+
+    /** The rows of a listing's answer; an answer that holds no such list is an error, not "none". */
+    private static List<JsonNode> listed(Http.Response response, String field) {
+        JsonNode rows = Json.parse(response.body()).path(field);
+        if (!response.ok() || !rows.isArray()) {
+            throw new IllegalStateException("the deployer did not list its " + field + ": "
+                    + response.describe());
+        }
+        List<JsonNode> list = new ArrayList<>();
+        rows.forEach(list::add);
+        return list;
     }
 
     /**
@@ -195,12 +212,20 @@ public class PdApi {
                 headers());
     }
 
-    /** The newest deployment row of an application in an environment. */
+    /**
+     * The newest deployment row of an application in an environment, which is asked for by its name.
+     *
+     * @throws IllegalStateException when the deployer does not list the deployments
+     */
     public Optional<JsonNode> newestDeployment(String environment, String applicationName) {
         return deployment(environment, applicationName, null);
     }
 
-    /** The row that is live, which an attempt that failed after it leaves ACTIVE. */
+    /**
+     * The row that is live, which an attempt that failed after it leaves ACTIVE.
+     *
+     * @throws IllegalStateException when the deployer does not list the deployments
+     */
     public Optional<JsonNode> activeDeployment(String environment, String applicationName) {
         return deployment(environment, applicationName, "ACTIVE");
     }
@@ -208,12 +233,8 @@ public class PdApi {
     /** The newest row in {@code status}, or in any when that is null. The listing is newest first. */
     private Optional<JsonNode> deployment(String environment, String applicationName,
                                           String status) {
-        Http.Response response = http.get(base() + "/api/deployments?environmentId=" + environment,
-                headers());
-        if (!response.ok()) {
-            return Optional.empty();
-        }
-        for (JsonNode deployment : Json.parse(response.body()).path("deployments")) {
+        for (JsonNode deployment : listed(http.get(base() + "/api/deployments?environmentId="
+                + environment, headers()), "deployments")) {
             if (applicationName.equals(Json.text(deployment, "applicationName"))
                     && (status == null || status.equals(Json.text(deployment, "status")))) {
                 return Optional.of(deployment);

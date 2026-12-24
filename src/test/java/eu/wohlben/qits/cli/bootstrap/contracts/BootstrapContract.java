@@ -660,17 +660,14 @@ final class BootstrapContract {
                             params.get("environmentName"), params.get("network")).status())
                             .isEqualTo(201),
                     "params environmentName and network; the create answers 201"),
-            // The bootstrap names the environment by its name in this row and in listDeployments
-            // (qits-4900). Both are recorded with the state's id, which the same parameter takes,
-            // so they send that until the provider records them with the name.
-            new Case(DEPLOYMENTS, Trigger.phase("environment"), "the platform environment exists",
-                    "updateEnvironment",
-                    Request.json("PATCH", "/deployments/api/environments/{environmentId}",
+            new Case(DEPLOYMENTS, Trigger.phase("environment"),
+                    "an environment asked for by its name", "updateEnvironment",
+                    Request.json("PATCH", "/deployments/api/environments/{environmentName}",
                             "{\"platform\":true}"),
                     200, List.of(),
                     (base, params, recorded, op) -> assertThat(pd(base).patchEnvironment(
-                            params.get("environmentId"), "{\"platform\":true}").ok()).isTrue(),
-                    "param environmentId; the PATCH {platform: true} answers 200"),
+                            params.get("environmentName"), "{\"platform\":true}").ok()).isTrue(),
+                    "param environmentName; the PATCH {platform: true} answers 200"),
             new Case(DEPLOYMENTS, Trigger.phase("seed-deploy-<application>"),
                     "a released version of a deployable repository", "softwareReleased",
                     Request.json("POST", "/deployments/api/events/software-released",
@@ -715,15 +712,16 @@ final class BootstrapContract {
                             params.get("key")).status()).isEqualTo(204),
                     "params application, environment and key; the delete answers 204"),
             new Case(DEPLOYMENTS, Trigger.phase("deploy-<application>, seed-deploy-<application>"),
-                    "an application deployed in an environment", "listDeployments",
-                    Request.get("/deployments/api/deployments", "environmentId", "{environmentId}"),
+                    "the deployments of an environment asked for by its name", "listDeployments",
+                    Request.get("/deployments/api/deployments", "environmentId",
+                            "{environmentName}"),
                     200, List.of("$.deployments[*].id", "$.deployments[*].applicationName",
                             "$.deployments[*].status", "$.deployments[*].version",
                             "$.deployments[*].containerName", "$.deployments[*].detail"),
                     (base, params, recorded, op) -> assertThat(pd(base).newestDeployment(
-                            params.get("environmentId"), params.get("applicationName")))
+                            params.get("environmentName"), params.get("applicationName")))
                             .isPresent(),
-                    "params environmentId and applicationName; a deployment row of it with its"
+                    "params environmentName and applicationName; a deployment row of it with its"
                             + " status, version, containerName and detail"),
 
             // qits-idp --------------------------------------------------------------------------

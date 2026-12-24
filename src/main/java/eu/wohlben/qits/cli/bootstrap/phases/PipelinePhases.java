@@ -2337,8 +2337,14 @@ public class PipelinePhases {
             ctx.skip(value == null ? "nothing holds it back"
                     : what.key() + " is this installation's own: " + value);
         }
-        JsonNode live = boot.pd.activeDeployment(boot.config.envName(), application)
-                .orElse(null);
+        JsonNode live;
+        try {
+            live = boot.pd.activeDeployment(boot.config.envName(), application).orElse(null);
+        } catch (IllegalStateException unread) {
+            ctx.warn(unread.getMessage() + ", so " + application + " still " + what.stands()
+                    + ". Rerun to try again");
+            return;
+        }
         if (live == null) {
             ctx.warn(application + " is not live, so it still " + what.stands() + ". Rerun once it is");
             return;
@@ -3138,8 +3144,12 @@ public class PipelinePhases {
                         // "what is it doing" is answered in the same breath as "is it done".
                         pdLog.follow();
                         String deploymentState = "no row yet";
-                        Optional<JsonNode> row = boot.pd.newestDeployment(
-                                boot.config.envName(), application);
+                        Optional<JsonNode> row;
+                        try {
+                            row = boot.pd.newestDeployment(boot.config.envName(), application);
+                        } catch (IllegalStateException unread) {
+                            return Waiter.Poll.pending(unread.getMessage());
+                        }
                         if (row.isPresent()) {
                             String status = Json.text(row.get(), "status");
                             deploymentState = status.isBlank() ? "PENDING" : status;

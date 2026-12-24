@@ -61,17 +61,14 @@
         }
       },
       "description": "qits-bootstrap bootstrap: deploy-<application>, seed-deploy-<application>: listDeployments",
-      "key": "b9de9b5c",
+      "key": "97f88c4a",
       "pending": false,
       "providerStates": [
         {
-          "name": "an application deployed in an environment",
+          "name": "the deployments of an environment asked for by its name",
           "params": {
             "applicationName": "contract-app-00000001",
-            "environmentId": "00000000-0000-4000-8000-000000000001",
-            "environmentName": "contract-00000001",
-            "repoId": "contract-app-00000001",
-            "version": "2026.101.120000"
+            "environmentName": "contract-00000001"
           }
         }
       ],
@@ -80,7 +77,7 @@
           "query": {
             "environmentId": {
               "dataType": "RAW",
-              "expression": "${environmentId}",
+              "expression": "${environmentName}",
               "type": "ProviderState"
             }
           }
@@ -89,7 +86,7 @@
         "path": "/deployments/api/deployments",
         "query": {
           "environmentId": [
-            "00000000-0000-4000-8000-000000000001"
+            "contract-00000001"
           ]
         }
       },
@@ -548,13 +545,12 @@
         }
       },
       "description": "qits-bootstrap bootstrap: environment: updateEnvironment",
-      "key": "a6f7b575",
+      "key": "98e52784",
       "pending": false,
       "providerStates": [
         {
-          "name": "the platform environment exists",
+          "name": "an environment asked for by its name",
           "params": {
-            "environmentId": "00000000-0000-4000-8000-000000000001",
             "environmentName": "contract-00000001"
           }
         }
@@ -570,7 +566,7 @@
         "generators": {
           "path": {
             "dataType": "RAW",
-            "expression": "/deployments/api/environments/${environmentId}",
+            "expression": "/deployments/api/environments/${environmentName}",
             "type": "ProviderState"
           }
         },
@@ -580,7 +576,7 @@
           ]
         },
         "method": "PATCH",
-        "path": "/deployments/api/environments/00000000-0000-4000-8000-000000000001"
+        "path": "/deployments/api/environments/contract-00000001"
       },
       "response": {
         "status": 200

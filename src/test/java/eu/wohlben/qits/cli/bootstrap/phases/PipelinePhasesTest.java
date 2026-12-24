@@ -2543,6 +2543,36 @@ class PipelinePhasesTest {
         }
     }
 
+    /** A listing the deployer does not give is not "nothing is deployed": nothing is handed over. */
+    @Test
+    void aDeployerThatDoesNotListIsHandedNothing() throws Exception {
+        for (Http.Response unsaid : List.of(new Http.Response(503, ""), new Http.Response(200, "{}"))) {
+            CannedHttp http = new CannedHttp()
+                    .answer(DEPLOYMENTS, unsaid.status(), unsaid.body()).answer(DOOR, 202, "");
+            Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
+
+            assertThatThrownBy(() -> new PipelinePhases(boot).seedDeploy("system").action()
+                    .run(new Recorder())).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("did not list its deployments");
+            assertThat(http.calls).doesNotContain(DOOR);
+        }
+    }
+
+    /** Nor is a listing of environments: read as "none", it would have a second one created. */
+    @Test
+    void environmentsThatAreNotListedAreNotNone() throws Exception {
+        for (Http.Response unsaid : List.of(new Http.Response(500, ""), new Http.Response(200, "{}"),
+                new Http.Response(200, "{\"environments\":[{\"platform\":true}]}"))) {
+            CannedHttp http = new CannedHttp()
+                    .answer("GET " + ENVIRONMENTS, unsaid.status(), unsaid.body());
+            var pd = deployBoot(deployDocker(List.of()), http, Map.of()).pd;
+
+            assertThatThrownBy(() -> pd.hasEnvironment("prod"))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(pd::platformEnvironment).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
     /** A door that refuses stops the boot: nothing after step two can run on half a platform. */
     @Test
     void aDoorThatRefusesStopsTheBoot() throws Exception {
