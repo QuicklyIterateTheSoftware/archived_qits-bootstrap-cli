@@ -2337,7 +2337,7 @@ public class PipelinePhases {
             ctx.skip(value == null ? "nothing holds it back"
                     : what.key() + " is this installation's own: " + value);
         }
-        JsonNode live = boot.pd.activeDeployment(boot.state.environmentId, application)
+        JsonNode live = boot.pd.activeDeployment(boot.config.envName(), application)
                 .orElse(null);
         if (live == null) {
             ctx.warn(application + " is not live, so it still " + what.stands() + ". Rerun once it is");
@@ -2499,35 +2499,30 @@ public class PipelinePhases {
 
     private void reconcileEnvironmentOnce(PhaseContext ctx) throws Exception {
             String name = boot.config.envName();
-            Optional<String> existing = boot.pd.environmentId(name);
-            if (existing.isPresent()) {
+            if (boot.pd.hasEnvironment(name)) {
                 // Re-asserts the platform flag, which is what carries a platform bootstrapped
                 // before the flag existed onto it. Designating is a move on the deployer's side, so
                 // asserting it on the row that already holds it changes nothing.
-                patch(existing.get(), Json.object("platform", Json.verbatim("true")));
-                boot.state.environmentId = existing.get();
+                patch(name, Json.object("platform", Json.verbatim("true")));
                 ctx.log("  reconciled the existing '" + name + "' environment");
             } else {
                 refuseIfAnotherEnvironmentIsThePlatformOne(name);
                 refuseIfAProjectAlreadyHasThisName(ctx, name);
                 Http.Response created = boot.pd.createEnvironment(name, Boot.NETWORK);
-                if (created.status() == 201) {
-                    boot.state.environmentId = Json.text(
-                            Json.parse(created.body()).path("environment"), "id");
-                } else if (created.status() == 409) {
+                if (created.status() == 409) {
                     // Created between the listing above and this POST. Take the row and
                     // reconcile it.
-                    String id = boot.pd.environmentId(name).orElseThrow(() ->
-                            new IllegalStateException("environment create answered 409 but '"
-                                    + name + "' is not listed"));
-                    patch(id, Json.object("platform", Json.verbatim("true")));
-                    boot.state.environmentId = id;
-                } else {
+                    if (!boot.pd.hasEnvironment(name)) {
+                        throw new IllegalStateException("environment create answered 409 but '"
+                                + name + "' is not listed");
+                    }
+                    patch(name, Json.object("platform", Json.verbatim("true")));
+                } else if (created.status() != 201) {
                     throw new IllegalStateException("environment create answered "
                             + created.describe());
                 }
             }
-            ctx.log("  environment " + name + " (" + boot.state.environmentId + ") — network "
+            ctx.log("  environment " + name + " — network "
                     + Boot.NETWORK + ", the platform environment: every release enters here");
             ctx.note(name);
     }
@@ -2635,10 +2630,10 @@ public class PipelinePhases {
                         + "first.");
     }
 
-    private void patch(String id, String json) {
-        Http.Response response = boot.pd.patchEnvironment(id, json);
+    private void patch(String environment, String json) {
+        Http.Response response = boot.pd.patchEnvironment(environment, json);
         if (!response.ok()) {
-            throw new IllegalStateException("environment " + id + " reconcile failed: "
+            throw new IllegalStateException("environment " + environment + " reconcile failed: "
                     + response.describe());
         }
     }
@@ -2678,7 +2673,7 @@ public class PipelinePhases {
             Path src = boot.state.repoDir(name);
             // BEFORE ANYTHING IS HANDED OVER: a row the deployer writes for this hand-over must not
             // be taken for the baseline, or every later poll would call it stale.
-            Optional<JsonNode> before = boot.pd.newestDeployment(boot.state.environmentId,
+            Optional<JsonNode> before = boot.pd.newestDeployment(boot.config.envName(),
                     application);
             String baselineRowId = before.map(r -> Json.text(r, "id")).orElse(null);
             String version = restoreRelease(ctx, name);
@@ -2688,7 +2683,7 @@ public class PipelinePhases {
             // A rerun after the train: the release request deployed a newer version, and the seed
             // must not replace it with an older one.
             // Its ACTIVE row, not its newest one, which may be a later attempt that failed.
-            String live = boot.pd.activeDeployment(boot.state.environmentId, application)
+            String live = boot.pd.activeDeployment(boot.config.envName(), application)
                     .map(r -> Json.text(r, "version")).orElse("");
             if (newerRelease(live, version)) {
                 ctx.note("already live at " + live + ", newer than the seed's " + version);
@@ -2959,7 +2954,7 @@ public class PipelinePhases {
      * under a real tier and the container arm was reading the same fact the long way round.
      */
     private boolean alreadyLive(PhaseContext ctx, String name, String application, String version) {
-        Optional<JsonNode> row = boot.pd.activeDeployment(boot.state.environmentId, application);
+        Optional<JsonNode> row = boot.pd.activeDeployment(boot.config.envName(), application);
         if (row.isPresent() && version.equals(Json.text(row.get(), "version"))) {
             // The row alone is not proof: an unwrap keeps the deployer's volume, so rows survive
             // containers. Trusting a row whose container is gone skipped the dev plane on a warm
@@ -3144,7 +3139,7 @@ public class PipelinePhases {
                         pdLog.follow();
                         String deploymentState = "no row yet";
                         Optional<JsonNode> row = boot.pd.newestDeployment(
-                                boot.state.environmentId, application);
+                                boot.config.envName(), application);
                         if (row.isPresent()) {
                             String status = Json.text(row.get(), "status");
                             deploymentState = status.isBlank() ? "PENDING" : status;

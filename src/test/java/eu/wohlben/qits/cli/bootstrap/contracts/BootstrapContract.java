@@ -643,30 +643,26 @@ final class BootstrapContract {
                     "the OIDC gate on, so {} under a bearer no idp issued answers 401"),
             new Case(DEPLOYMENTS, Trigger.phase("environment"), "the platform environment exists",
                     "listEnvironments", Request.get("/deployments/api/environments"), 200,
-                    List.of("$.environments[*].id", "$.environments[*].name",
-                            "$.environments[*].platform"),
+                    List.of("$.environments[*].name", "$.environments[*].platform"),
                     (base, params, recorded, op) -> {
                         PdApi pd = pd(base);
-                        assertThat(pd.environmentId(params.get("environmentName")))
-                                .contains(params.get("environmentId"));
+                        assertThat(pd.hasEnvironment(params.get("environmentName"))).isTrue();
                         assertThat(pd.platformEnvironment()).isPresent();
                     },
-                    "params environmentId and environmentName; one environment, platform true"),
+                    "param environmentName; one environment, platform true"),
             new Case(DEPLOYMENTS, Trigger.phase("environment"), "no environment of the name",
                     "createEnvironment",
                     Request.json("POST", "/deployments/api/environments",
                             "{\"name\":\"{environmentName}\",\"network\":\"{network}\","
                                     + "\"platform\":true}"),
-                    201, List.of("$.environment.id"),
-                    (base, params, recorded, op) -> {
-                        Http.Response created = pd(base).createEnvironment(
-                                params.get("environmentName"), params.get("network"));
-                        assertThat(created.status()).isEqualTo(201);
-                        assertThat(eu.wohlben.qits.cli.bootstrap.api.Json.parse(created.body())
-                                .path("environment").path("id").asText()).isNotBlank();
-                    },
-                    "params environmentName and network; the create answers 201 with"
-                            + " {environment: {id}}"),
+                    201, List.of(),
+                    (base, params, recorded, op) -> assertThat(pd(base).createEnvironment(
+                            params.get("environmentName"), params.get("network")).status())
+                            .isEqualTo(201),
+                    "params environmentName and network; the create answers 201"),
+            // The bootstrap names the environment by its name in this row and in listDeployments
+            // (qits-4900). Both are recorded with the state's id, which the same parameter takes,
+            // so they send that until the provider records them with the name.
             new Case(DEPLOYMENTS, Trigger.phase("environment"), "the platform environment exists",
                     "updateEnvironment",
                     Request.json("PATCH", "/deployments/api/environments/{environmentId}",

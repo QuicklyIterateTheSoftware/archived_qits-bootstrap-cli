@@ -129,8 +129,6 @@ public class RunState {
      */
     public String pgProjectsPassword;
     public String pgProjectsEventstreamPassword;
-    /** The environment row the deployer reconciled. */
-    public String environmentId;
     /**
      * <b>The storage id the git host keys each platform repository by</b>, by repository name — a
      * minted UUID, see {@link PlatformModel#seedStorageId}. Filled at {@code recorded-state} from

@@ -2344,7 +2344,7 @@ class PipelinePhasesTest {
     // change the moment the door is posted — which is what the deployer does.
 
     private static final String DEPLOYMENTS =
-            "GET http://prod-qits-deployments-goservice:8080/deployments/api/deployments?environmentId=env-1";
+            "GET http://prod-qits-deployments-goservice:8080/deployments/api/deployments?environmentId=prod";
 
     private static final String DOOR =
             "POST http://prod-qits-deployments-goservice:8080/deployments/api/events/software-released";
@@ -2411,7 +2411,6 @@ class PipelinePhasesTest {
         Boot boot = runnerBoot(runner, http, config);
         boot.state.bootstrapClientId = "prod-qits-bootstrap";
         boot.state.bootstrapSecret = "boot";
-        boot.state.environmentId = "env-1";
         boot.state.projectId = "p-qits";
         boot.state.repositoriesRegistered = true;
         boot.state.repositoryIds.put("qits-system-goservice", STORAGE_ID_OF_THE_APP);
@@ -2421,6 +2420,45 @@ class PipelinePhasesTest {
     private String recordedState() throws Exception {
         Path file = temp.resolve(".qits-bootstrap.env");
         return Files.exists(file) ? Files.readString(file) : "";
+    }
+
+    private static final String ENVIRONMENTS =
+            "http://prod-qits-deployments-goservice:8080/deployments/api/environments";
+
+    /** The listing has no ids: the environment is found, and named, by its name (qits-4900). */
+    @Test
+    void anEnvironmentThatStandsIsReconciledByItsName() throws Exception {
+        CannedHttp http = new CannedHttp()
+                .answer("GET " + ENVIRONMENTS, 200,
+                        "{\"environments\":[{\"name\":\"prod\",\"platform\":true}]}")
+                .answer("PATCH " + ENVIRONMENTS + "/prod", 200, "{}");
+
+        new PipelinePhases(deployBoot(deployDocker(List.of()), http, Map.of())).environment()
+                .action().run(new Recorder());
+
+        assertThat(http.bodies.get("PATCH " + ENVIRONMENTS + "/prod"))
+                .isEqualTo("{\"platform\":true}");
+        assertThat(http.calls).doesNotContain("POST " + ENVIRONMENTS);
+    }
+
+    /** A 409 is an environment made since the listing: listed again, then reconciled. */
+    @Test
+    void anEnvironmentIsCreatedAndOneMadeMeanwhileIsReconciled() throws Exception {
+        for (int status : List.of(201, 409)) {
+            CannedHttp http = new CannedHttp()
+                    .answer("POST " + ENVIRONMENTS, status, "{}")
+                    .answer("PATCH " + ENVIRONMENTS + "/prod", 200, "{}");
+            http.answer("GET " + ENVIRONMENTS, () -> new Http.Response(200,
+                    http.calls.contains("POST " + ENVIRONMENTS)
+                            ? "{\"environments\":[{\"name\":\"prod\",\"platform\":true}]}"
+                            : "{\"environments\":[]}"));
+
+            new PipelinePhases(deployBoot(deployDocker(List.of()), http, Map.of())).environment()
+                    .action().run(new Recorder());
+
+            assertThat(http.calls.contains("PATCH " + ENVIRONMENTS + "/prod"))
+                    .isEqualTo(status == 409);
+        }
     }
 
     /**

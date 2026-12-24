@@ -104,7 +104,6 @@ class RerunTest {
         boot.state.srcDir = temp.resolve("src");
         boot.state.bootstrapClientId = "prod-qits-bootstrap";
         boot.state.bootstrapSecret = "boot";
-        boot.state.environmentId = "env-1";
         boot.state.projectId = "p-qits";
         Path githost = boot.state.repoDir(PlatformModel.GITHOST).resolve(GithostDeclaration.PATH);
         Files.createDirectories(githost.getParent());
@@ -118,7 +117,7 @@ class RerunTest {
         http.answer("FORM " + boot.config.idpDialUrl() + "/token", 200,
                 "{\"access_token\":\"bearer\",\"expires_in\":3600}");
         http.answer("GET http://prod-qits-deployments-goservice:8080/deployments/api/deployments"
-                + "?environmentId=env-1", 200,
+                + "?environmentId=" + ENV, 200,
                 "{\"deployments\":[" + String.join(",", deployments) + "]}");
 
         List<String> ran = new ArrayList<>();

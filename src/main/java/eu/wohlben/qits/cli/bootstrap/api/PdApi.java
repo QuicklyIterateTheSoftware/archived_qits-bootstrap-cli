@@ -70,12 +70,13 @@ public class PdApi {
         return health().ok();
     }
 
-    /** The id of the environment with this name, if there is one. */
-    public Optional<String> environmentId(String name) {
+    /**
+     * Whether there is an environment with this name. The name is all a caller needs: the deployer
+     * takes it wherever it takes an environment's id (from 2026.1222.185525 on).
+     */
+    public boolean hasEnvironment(String name) {
         return environments().stream()
-                .filter(environment -> name.equals(Json.text(environment, "name")))
-                .map(environment -> Json.text(environment, "id"))
-                .findFirst();
+                .anyMatch(environment -> name.equals(Json.text(environment, "name")));
     }
 
     /**
@@ -126,8 +127,8 @@ public class PdApi {
      * RECONCILE, NEVER RECREATE. A DELETE tears down every container of the environment, which
      * here is the whole platform, the deployer included.
      */
-    public Http.Response patchEnvironment(String id, String json) {
-        return http.patchJson(base() + "/api/environments/" + id, json, headers());
+    public Http.Response patchEnvironment(String environment, String json) {
+        return http.patchJson(base() + "/api/environments/" + environment, json, headers());
     }
 
     /**
@@ -195,19 +196,19 @@ public class PdApi {
     }
 
     /** The newest deployment row of an application in an environment. */
-    public Optional<JsonNode> newestDeployment(String environmentId, String applicationName) {
-        return deployment(environmentId, applicationName, null);
+    public Optional<JsonNode> newestDeployment(String environment, String applicationName) {
+        return deployment(environment, applicationName, null);
     }
 
     /** The row that is live, which an attempt that failed after it leaves ACTIVE. */
-    public Optional<JsonNode> activeDeployment(String environmentId, String applicationName) {
-        return deployment(environmentId, applicationName, "ACTIVE");
+    public Optional<JsonNode> activeDeployment(String environment, String applicationName) {
+        return deployment(environment, applicationName, "ACTIVE");
     }
 
     /** The newest row in {@code status}, or in any when that is null. The listing is newest first. */
-    private Optional<JsonNode> deployment(String environmentId, String applicationName,
+    private Optional<JsonNode> deployment(String environment, String applicationName,
                                           String status) {
-        Http.Response response = http.get(base() + "/api/deployments?environmentId=" + environmentId,
+        Http.Response response = http.get(base() + "/api/deployments?environmentId=" + environment,
                 headers());
         if (!response.ok()) {
             return Optional.empty();
