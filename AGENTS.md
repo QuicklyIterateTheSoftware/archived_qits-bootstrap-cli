@@ -434,10 +434,11 @@ forced. Add to that list rather than deviating quietly.
   **The registry that resolves a name is the git host's (epic qits-3368), and qits-projects is a
   seed service, so both answer before the first push.** `git-repos` does all three acts per
   repository, in this order and no other: mint the uuid, `PUT /git/<uuid>`, hand the git host the
-  pair through `POST /githost/api/projects/{projectId}/repositories/adopt` (no backup url: the git
+  pair through `POST /githost/api/projects/{projectSlug}/repositories/adopt` (no backup url: the git
   host refuses one on a fresh seed, and its wrapper reconcile derives it later). A name is resolved
   first through `GET /githost/api/projects/{projectSlug}/repositories/{name}`, so a rerun creates
-  nothing that already resolves. The pairing is written to
+  nothing that already resolves. Only a 404 `no-such-repository` means it is not there: any other
+  answer stops the phase, because reading it as a no would create the repository twice. The pairing is written to
   `.qits-bootstrap.env` before the bare is made and read back by `recorded-state`, so a resumed run
   addresses the bares it created — a uuid has nothing to re-derive it from, and `Boot.storageId` is
   the one place that mints and the one place that remembers.

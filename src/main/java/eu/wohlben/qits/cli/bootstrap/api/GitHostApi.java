@@ -83,19 +83,18 @@ public class GitHostApi {
     }
 
     /**
-     * <b>The PUBLIC clone and push url</b> — {@code /git/<projectId>/<repoName>}, as reached from
+     * <b>The PUBLIC clone and push url</b> — {@code /git/<project slug>/<repoName>}, as reached from
      * qits-net. The one address CI, the daemons, a deploy push and a person ever hold.
      * <p>
-     * The git host keeps {@code (projectId, repoName) -> repository} in its own registry, so this
+     * The git host keeps {@code (project, repoName) -> repository} in its own registry, so this
      * url answers as soon as {@link #adoptRepository} has registered the repository.
-     * {@code projectId} is qits-projects' project id, a minted uuid.
      */
-    public String gitUrl(String projectId, String repoName) {
-        return base + "/" + projectId + "/" + repoName;
+    public String gitUrl(String projectSlug, String repoName) {
+        return base + "/" + projectSlug + "/" + repoName;
     }
 
     /**
-     * Registers a bare this run created as a repository of {@code projectId}, under {@code name}.
+     * Registers a bare this run created as a repository of {@code projectSlug}, under {@code name}.
      * Idempotent on the storage id: an id the git host already holds answers 200 with the row it
      * found, so a rerun costs one request per repository and changes nothing.
      * <p>
@@ -105,12 +104,13 @@ public class GitHostApi {
      * reconcile derives each repository's backup target from {@code ../<name>.git} later and says
      * so with {@code SYNC_TARGET_UPDATED}, which is the same value this run would have written.
      *
-     * @param projectId qits-projects' project id, a minted uuid
-     * @param repositoryId the storage id — what {@code PUT /git/<id>} created
+     * @param projectSlug the project's slug; the route takes the project's id too
+     * @param repositoryId the storage id — what {@code PUT /git/<id>} created. The bare has no
+     *     name until this call gives it one, so nothing readable can stand here
      * @param name the public coordinate, the {@code <repoName>} half of the clone url
      */
-    public Http.Response adoptRepository(String projectId, String repositoryId, String name) {
-        return http.postJson(apiBase + "/api/projects/" + projectId + "/repositories/adopt",
+    public Http.Response adoptRepository(String projectSlug, String repositoryId, String name) {
+        return http.postJson(apiBase + "/api/projects/" + projectSlug + "/repositories/adopt",
                 Json.object("repositoryId", repositoryId, "name", name),
                 authorization(bearer.get()));
     }
@@ -119,10 +119,8 @@ public class GitHostApi {
      * What a name resolves to, asked of the git host's own registry — the table every
      * {@code /git/<project>/<repoName>} is resolved through — so a 200 here is proof that the
      * public url serves, rather than an inference from a row this run wrote. Answers
-     * {@code {"repositoryId": …, "repository": {…}}}, or 404 for a name nothing holds.
-     * <p>
-     * Addressed by the project's SLUG: that is the spelling the route resolves, the same one the
-     * public clone url carries.
+     * the repository's row under {@code repository}, or 404 {@code no-such-repository} for a name
+     * nothing holds.
      */
     public Http.Response repositoryByName(String projectSlug, String name) {
         return http.get(apiBase + "/api/projects/" + projectSlug + "/repositories/" + name,

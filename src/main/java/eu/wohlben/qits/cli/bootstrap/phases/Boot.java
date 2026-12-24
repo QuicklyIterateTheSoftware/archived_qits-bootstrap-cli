@@ -343,7 +343,7 @@ public class Boot {
      * Before {@code git-repos} there is no registry row to resolve a name through, so the
      * address is the internal {@code /git/<storage id>} — which is what that phase's own lifecycle
      * PUTs use and the only thing they can use. From that phase onward it is the public
-     * {@code /git/<projectId>/<repoName>}, and every PUSH of the run is on that side of the line:
+     * {@code /git/<project slug>/<repoName>}, and every PUSH of the run is on that side of the line:
      * the git host's registry answers from the start and qits-projects is a seed service, so the
      * pairing is registered before the first push rather than forty phases into the deploy train.
      * <p>
@@ -355,11 +355,19 @@ public class Boot {
      * One method, so no phase decides this for itself.
      */
     public String gitUrl(String name) {
-        if (state.repositoriesRegistered && state.projectId != null
-                && !state.projectId.isBlank()) {
-            return githost.gitUrl(state.projectId, PlatformModel.repo(name));
+        if (state.repositoriesRegistered) {
+            return githost.gitUrl(projectSlug(), PlatformModel.repo(name));
         }
         return githost.gitUrl(storageId(name));
+    }
+
+    /**
+     * The slug of the platform's own project, which the git host knows its repositories under. A run
+     * that never read it takes the slug this project has on every platform this program seeds.
+     */
+    public String projectSlug() {
+        return state.projectSlug == null || state.projectSlug.isBlank()
+                ? PlatformModel.PROJECT : state.projectSlug;
     }
 
     /**

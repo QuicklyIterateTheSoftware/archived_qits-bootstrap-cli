@@ -30,6 +30,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1483,19 +1484,20 @@ class PipelinePhasesTest {
         assertThat(boot.gitUrl("system")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
 
-        boot.state.projectId = "1f0a-project";
+        boot.state.projectSlug = "qits";
         boot.state.repositoriesRegistered = true;
 
         assertThat(boot.gitUrl("system"))
-                .isEqualTo("http://dev-qits-githost-goservice:8080/git/1f0a-project/qits-system-goservice");
+                .isEqualTo("http://dev-qits-githost-goservice:8080/git/qits/qits-system-goservice");
     }
 
-    /** A project id with no registration behind it changes nothing: both halves have to be true. */
+    /** A project with no registration behind it changes nothing. */
     @Test
-    void aProjectIdAloneDoesNotMoveThePushes(@TempDir Path temp) {
+    void aProjectAloneDoesNotMoveThePushes(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
         boot.state.repositoryIds.put("qits-system-goservice", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
         boot.state.projectId = "1f0a-project";
+        boot.state.projectSlug = "qits";
 
         assertThat(boot.gitUrl("system")).isEqualTo(
                 "http://dev-qits-githost-goservice:8080/git/8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
@@ -1536,26 +1538,151 @@ class PipelinePhasesTest {
         assertThat(boot.storageId("system")).isNotEqualTo(minted);
     }
 
+    private static final String GITHOST = "http://prod-qits-githost-goservice:8080";
+
+    private static final String NO_SUCH_REPOSITORY = "{\"error\":\"no-such-repository\"}";
+
+    /** The git host's by-name answer: the row alone, without the id beside it that is to go. */
+    private static String repositoryRow(String id, String name, String projectSlug) {
+        return "{\"repository\":{\"id\":\"" + id + "\",\"name\":\"" + name
+                + "\",\"projectSlug\":\"" + projectSlug + "\"}}";
+    }
+
     /**
-     * <b>What a name resolves to, in the shape the git host's registry answers</b> — the read {@code
-     * git-repos} makes before it decides not to create a repository. Misread, it is either a bare
-     * made a second time or a rerun that re-PUTs the whole platform.
+     * <b>What a project and a name resolve to at the git host</b> — the read {@code git-repos} makes
+     * before it decides not to create a repository. Only the git host's own word is a no: any other
+     * answer read as one would make a repository a second time.
      */
     @Test
-    void theByNameAnswerNamesTheStorageIdAndAMissOnlyMeansNo() {
-        assertThat(PipelinePhases.storageIdIn(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                200, "{\"repositoryId\":\"8b1f0f0e-9a0c-4c3a-9a5b-000000000001\","
-                        + "\"repository\":{\"id\":\"8b1f0f0e-9a0c-4c3a-9a5b-000000000001\","
-                        + "\"name\":\"qits-ci-service\"}}")))
-                .isEqualTo("8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
-        // A name nothing holds. The 404 is the ordinary answer of a bootstrap from nothing, once
-        // per repository.
-        assertThat(PipelinePhases.storageIdIn(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                404, ""))).isNull();
-        // And an answer that is not one is not read as an id: a service that is up and says nothing
-        // useful must not stop this run from creating the bare.
-        assertThat(PipelinePhases.storageIdIn(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                200, "{}"))).isNull();
+    void onlyTheGitHostsOwnWordSaysARepositoryIsNotThere() {
+        assertThat(registered(200, repositoryRow("s-1", "qits-ci-service", "qits"))).contains("s-1");
+        assertThat(registered(404, NO_SUCH_REPOSITORY)).isEmpty();
+
+        for (int status : List.of(0, 401, 403, 404, 500, 503)) {
+            assertThatThrownBy(() -> registered(status, "no route"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("whether the project qits has a repository qits-ci-service");
+        }
+        assertThatThrownBy(() -> registered(404, "{\"error\":\"no-such-project\"}"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no-such-project");
+        for (String unreadable : List.of("", "{}", "<html>", "{\"repositoryId\":\"s-1\"}",
+                "{\"repository\":{\"id\":\"s-1\",\"name\":null,\"projectSlug\":\"qits\"}}",
+                "{\"repository\":{\"id\":\"s-1\",\"name\":\"qits-ci-service\"}}",
+                repositoryRow("", "qits-ci-service", "qits"),
+                repositoryRow("s-1", "qits-ci-service", "another"))) {
+            assertThatThrownBy(() -> registered(200, unreadable)).as(unreadable)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("does not name one of that project");
+        }
+    }
+
+    private static Optional<String> registered(int status, String body) {
+        return PipelinePhases.registeredStorageId(new Http.Response(status, body), "qits",
+                "qits-ci-service");
+    }
+
+    /** A git host that holds every repository of the estate, {@code qits-system-goservice} apart. */
+    private static CannedHttp githost(Http.Response system) {
+        CannedHttp http = new CannedHttp().answer("GET " + GITHOST + "/githost/q/health/ready", 200, "");
+        for (String name : eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.estate().repos()) {
+            String repo = PlatformModel.repo(name);
+            http.answer(byName(repo), 200, repositoryRow("s-" + repo, repo, "qits"));
+        }
+        http.answer(byName("qits-system-goservice"), system.status(), system.body());
+        return http;
+    }
+
+    private static String byName(String repo) {
+        return "GET " + GITHOST + "/githost/api/projects/qits/repositories/" + repo;
+    }
+
+    private static final String ADOPT = "POST " + GITHOST + "/githost/api/projects/qits/repositories/adopt";
+
+    /** A boot at git-repos, over the state file an earlier run left. */
+    private Boot reposBoot(CannedHttp http, String stateFile) throws Exception {
+        Files.writeString(temp.resolve(".qits-bootstrap.env"), stateFile);
+        Boot boot = deployBoot(deployDocker(List.of()), http, Map.of());
+        boot.deriveEstateFrom(eu.wohlben.qits.cli.bootstrap.platform.EstateFixture.checkouts());
+        boot.state.repositoriesRegistered = false;
+        boot.state.repositoryIds.clear();
+        var recorded = new eu.wohlben.qits.cli.bootstrap.platform.BootstrapState(
+                temp.resolve(".qits-bootstrap.env"));
+        recorded.read();
+        recorded.repositoryId("qits-system-goservice")
+                .ifPresent(id -> boot.state.repositoryIds.put("qits-system-goservice", id));
+        return boot;
+    }
+
+    /**
+     * <b>A run that stopped between recording an id and registering it goes on with that id</b>, out
+     * of the file it left: the bare is asked for at the recorded id and registered under the
+     * project's slug. What the git host holds already is not created again.
+     */
+    @Test
+    void anInterruptedRunGoesOnWithTheStorageIdItRecorded() throws Exception {
+        CannedHttp http = githost(new Http.Response(404, NO_SUCH_REPOSITORY))
+                .answer("PUT " + GITHOST + "/git/" + STORAGE_ID_OF_THE_APP, 200, "{}")
+                .answer(ADOPT, 200, "{}");
+        Boot boot = reposBoot(http, "REPO_ID_QITS_SYSTEM_GOSERVICE=" + STORAGE_ID_OF_THE_APP + "\n");
+
+        new PipelinePhases(boot).gitRepositories().action().run(new Recorder());
+
+        assertThat(http.calls.stream().filter(call -> !call.startsWith("GET ")
+                && !call.startsWith("FORM "))).containsExactly(
+                "PUT " + GITHOST + "/git/" + STORAGE_ID_OF_THE_APP, ADOPT);
+        assertThat(http.bodies.get(ADOPT)).isEqualTo("{\"repositoryId\":\"" + STORAGE_ID_OF_THE_APP
+                + "\",\"name\":\"qits-system-goservice\"}");
+        assertThat(boot.gitUrl("system")).isEqualTo(GITHOST + "/git/qits/qits-system-goservice");
+        assertThat(recordedState())
+                .contains("REPO_ID_QITS_SYSTEM_GOSERVICE=" + STORAGE_ID_OF_THE_APP)
+                .contains("REPO_ID_QITS_EVENTS_GOSERVICE=s-qits-events-goservice");
+    }
+
+    /** The git host's row wins over an older file, and nothing is created. */
+    @Test
+    void aRerunTakesOverWhatTheGitHostHolds() throws Exception {
+        CannedHttp http = githost(new Http.Response(200,
+                repositoryRow("s-held", "qits-system-goservice", "qits")));
+        Boot boot = reposBoot(http, "REPO_ID_QITS_SYSTEM_GOSERVICE=" + STORAGE_ID_OF_THE_APP + "\n");
+
+        new PipelinePhases(boot).gitRepositories().action().run(new Recorder());
+
+        assertThat(http.calls).noneMatch(call -> call.startsWith("PUT ") || call.startsWith("POST "));
+        assertThat(boot.storageId("system")).isEqualTo("s-held");
+        assertThat(recordedState()).contains("REPO_ID_QITS_SYSTEM_GOSERVICE=s-held");
+    }
+
+    /** A git host that does not say is asked again by the next run; nothing is created or recorded. */
+    @Test
+    void aGitHostThatDoesNotSayStopsTheBootBeforeAnythingIsCreated() throws Exception {
+        for (Http.Response unsaid : List.of(new Http.Response(503, ""), new Http.Response(200, "{}"))) {
+            CannedHttp http = githost(unsaid);
+            Boot boot = reposBoot(http, "");
+
+            assertThatThrownBy(() -> new PipelinePhases(boot).gitRepositories().action()
+                    .run(new Recorder())).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("qits-system-goservice");
+
+            assertThat(http.calls).noneMatch(call -> call.startsWith("PUT ") || call.startsWith("POST "));
+            assertThat(recordedState()).doesNotContain("REPO_ID_QITS_SYSTEM_GOSERVICE");
+        }
+    }
+
+    /** A name another bare got meanwhile stops the run: the recorded id is not the one behind it. */
+    @Test
+    void aNameThatBelongsToAnotherBareStopsTheBoot() throws Exception {
+        CannedHttp http = githost(new Http.Response(500, ""))
+                .answer("PUT " + GITHOST + "/git/" + STORAGE_ID_OF_THE_APP, 201, "{}")
+                .answer(ADOPT, 409, "{\"error\":\"name-taken\"}");
+        http.answer(byName("qits-system-goservice"), () -> http.calls.contains(ADOPT)
+                ? new Http.Response(200, repositoryRow("s-other", "qits-system-goservice", "qits"))
+                : new Http.Response(404, NO_SUCH_REPOSITORY));
+        Boot boot = reposBoot(http, "REPO_ID_QITS_SYSTEM_GOSERVICE=" + STORAGE_ID_OF_THE_APP + "\n");
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).gitRepositories().action()
+                .run(new Recorder())).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("name-taken").hasMessageContaining("/git/s-other");
+        assertThat(boot.state.repositoriesRegistered).isFalse();
     }
 
     /** The project the registration phase looks for, in the listing shape qits-projects answers. */
@@ -1661,8 +1788,7 @@ class PipelinePhasesTest {
     /**
      * <b>The closing report prints the PUBLIC clone url and no other, and it prints it by SLUG.</b>
      * qits-projects matches the project segment by id or slug and the git host passes it through
-     * verbatim, so {@code /git/qits/<repo>.git} is the address a person can read and type. The id
-     * form is printed beside it as what a service on qits-net dials. {@code /git/<repoId>} is the
+     * verbatim, so {@code /git/qits/<repo>.git} is the address a person can read and type. {@code /git/<repoId>} is the
      * storage scheme — the deployed git host serves it to qits-projects' client alone — so printing
      * it would be handing a person an address they are refused at.
      */
@@ -1682,9 +1808,10 @@ class PipelinePhasesTest {
                 "git host:  https://githost.qits.qits-dev.eu/git/qits/<repo>.git"));
         assertThat(ctx.lines).anyMatch(line -> line.contains(
                 "https://githost.qits.qits-dev.eu/git/qits/qits-qits.git"));
-        // The machine form keeps the id, which is always valid whatever a slug is renamed to.
+        // The address on qits-net is by slug too.
         assertThat(ctx.lines).anyMatch(line -> line.contains(
-                "http://dev-qits-githost-goservice:8080/git/1f0a-project/<repo>"));
+                "http://dev-qits-githost-goservice:8080/git/qits/<repo>"));
+        assertThat(ctx.lines).noneMatch(line -> line.contains("1f0a-project"));
         // And nowhere does it hand a person a storage-scheme address to dial. The line that names
         // /git/<repoId> says what it is; no url printed here is one.
         assertThat(ctx.lines).noneMatch(line -> line.contains("qits-dev.eu/git/<repoId>"));
@@ -1773,12 +1900,9 @@ class PipelinePhasesTest {
         }
     }
 
-    /**
-     * A run that never got that far still prints a shape rather than a broken url — for the machine
-     * form. The public one is the slug, which this program knows before the platform exists.
-     */
+    /** A run that never read the project prints the slug, which this program knows beforehand. */
     @Test
-    void theReportNamesThePlaceholderWhenNothingWasRegistered(@TempDir Path temp) throws Exception {
+    void theReportNamesTheProjectWhenNothingWasRegistered(@TempDir Path temp) throws Exception {
         ScriptedRunner runner = new ScriptedRunner(command -> ScriptedRunner.ok());
         Boot boot = new Boot(TestConfig.from(Map.of("QITS_ENV_NAME", "dev", "QITS_PORT", "8080",
                 "QITS_DOMAIN", "qits-dev.eu", "QITS_PUBLIC_IP", "203.0.113.7")),
@@ -1788,7 +1912,7 @@ class PipelinePhasesTest {
 
         new PipelinePhases(boot).summary().action().run(ctx);
 
-        assertThat(ctx.lines).anyMatch(line -> line.contains("/git/<projectId>/<repo>,"));
+        assertThat(ctx.lines).anyMatch(line -> line.contains(":8080/git/qits/<repo>"));
         assertThat(ctx.lines).anyMatch(line -> line.contains("/git/qits/<repo>.git"));
     }
 

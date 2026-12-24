@@ -119,7 +119,7 @@ public class BootstrapState {
      * <b>It is recorded because a rerun that minted a different one would orphan every bare this
      * platform stands on.</b> The id is what {@code PUT /git/<id>} created and what qits-projects'
      * row is keyed by; the NAME is what everything above the seam says, the seeded histories
-     * included — those are pushed to {@code /git/<projectId>/<repoName>}. The two have nothing in
+     * included — those are pushed to {@code /git/<project slug>/<repoName>}. The two have nothing in
      * common ({@link PlatformModel#seedStorageId} mints a uuid), so this map is the run's only
      * memory of the pairing and never a derivation anyone may repeat.
      * <p>

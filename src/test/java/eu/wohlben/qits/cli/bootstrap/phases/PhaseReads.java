@@ -69,9 +69,10 @@ public final class PhaseReads {
         return PipelinePhases.projectSlugs(listing);
     }
 
-    /** {@code git-repos}: the storage id a by-name answer resolves to, or null. */
-    public static String storageIdIn(Http.Response answer) {
-        return PipelinePhases.storageIdIn(answer);
+    /** {@code git-repos}: the storage id of the repository a by-name answer holds, if it holds one. */
+    public static Optional<String> registeredStorageId(Http.Response answer, String projectSlug,
+                                                       String repo) {
+        return PipelinePhases.registeredStorageId(answer, projectSlug, repo);
     }
 
     /** {@code target-connected}: the same for qits-system's target listing. */

@@ -137,17 +137,15 @@ public class RunState {
      */
     public final Map<String, String> repositoryIds = new LinkedHashMap<>();
     /**
-     * The {@code qits} project's id in qits-projects, read once that service answers. It is the
-     * first segment of every public clone url — {@code /git/<projectId>/<repoName>} — and it is a
-     * minted uuid, not the slug.
+     * The {@code qits} project's id in qits-projects, a minted uuid, read once that service answers.
+     * The deployer's manual door is sent it.
      */
     public String projectId;
     /**
-     * The same project's SLUG, read from the same listing entry as {@link #projectId}. It is what
-     * {@code git-repos} resolves a repository name under at the git host
-     * ({@code /githost/api/projects/<slug>/repositories/<name>}), the spelling that route takes.
-     * Null on a run that never read the listing; the reader then falls back to
-     * {@link PlatformModel#PROJECT}, which is what the slug is on every platform this run seeds.
+     * The same project's SLUG, read from the same listing entry as {@link #projectId}. It is what the
+     * git host knows the project by, in its API and in every clone and push url
+     * ({@code /git/<slug>/<repoName>}). Null on a run that never read the listing, so it is read
+     * through {@code Boot.projectSlug}.
      */
     public String projectSlug;
     /**

@@ -1021,8 +1021,7 @@ A repository on this platform has **two** identifiers and only one of them is pu
   alias table, copied to the git host). A clone url serves once the repository is adopted into that
   registry. The first segment may be the project's
   **slug**, which is the public spelling the closing report prints
-  (`/git/qits/qits-ci-service.git`); the id is matched first and always works, so machine paths keep
-  using it.
+  (`/git/qits/qits-ci-service.git`); the bootstrap uses the slug too.
 
 **This program creates the bares, so it mints the ids — and it registers each pair before it pushes
 to it.** The git host's registry answers from the seed on, and qits-projects is a seed service, so
@@ -1032,13 +1031,14 @@ the `qits` project exists minutes before the first push rather than fourteen dep
    creates it there when there is none (qits-3398: the Go service has no startup self-seed).
 2. **`git-repos` does three acts per repository and does them in one order.** Mint the UUID, `PUT
    /git/<uuid>`, then register the pair through
-   `POST /githost/api/projects/{projectId}/repositories/adopt` with `{repositoryId, name}` — which
+   `POST /githost/api/projects/{projectSlug}/repositories/adopt` with `{repositoryId, name}` — which
    is idempotent on the storage id, so a rerun costs one request per repository. It sends no backup
    url: the git host refuses an absolute one while it holds no wrapper row with a backup url
    (`400 backup-url-refused`), which is a fresh seed, and its wrapper reconcile derives the target
    from `../<name>.git` later. Before creating, a name is resolved by the project's slug at
    `GET /githost/api/projects/{projectSlug}/repositories/{name}`; one that resolves is not created
-   again. The pairing is written to `.qits-bootstrap.env`
+   again. Only a 404 `no-such-repository` means it is not there; any other answer stops the phase.
+   The pairing is written to `.qits-bootstrap.env`
    *before* the bare is made and read back by `recorded-state`: a UUID has nothing to re-derive it
    from, so a run that lost it would address bares it never created.
 3. **Every push of the run is name-addressed.** The lifecycle PUT is the only thing this program

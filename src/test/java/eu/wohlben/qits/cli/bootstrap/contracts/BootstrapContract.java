@@ -863,7 +863,9 @@ final class BootstrapContract {
                     "param repositoryId; the lifecycle PUT finds the bare (200)"),
             // The registry is the git host's (epic qits-3368): the adopt carries no backup url — the
             // git host refuses an absolute one on a fresh seed and derives it in its own wrapper
-            // reconcile — and the by-name read is addressed by the project's slug.
+            // reconcile. The bootstrap names the project by its slug in both. The adopt is recorded
+            // with the state's project id, which the same parameter takes, so its row sends that
+            // until the provider records it with the slug.
             new Case(GITHOST, Trigger.phase("git-repos"), "a project with a wrapper repository",
                     "adoptProjectRepository",
                     Request.json("POST", "/githost/api/projects/{projectId}/repositories/adopt",
@@ -878,12 +880,15 @@ final class BootstrapContract {
             new Case(GITHOST, Trigger.phase("git-repos"), "a project with repository rows",
                     "resolveRepositoryRecordName",
                     Request.get("/githost/api/projects/{projectSlug}/repositories/{repoName}"),
-                    200, List.of("$.repositoryId"),
-                    (base, params, recorded, op) -> assertThat(PhaseReads.storageIdIn(
+                    200, List.of("$.repository.id", "$.repository.name",
+                            "$.repository.projectSlug"),
+                    (base, params, recorded, op) -> assertThat(PhaseReads.registeredStorageId(
                             githost(base).repositoryByName(
-                                    params.get("projectSlug"), params.get("repoName"))))
-                            .isEqualTo(recorded.path("repositoryId").asText()),
-                    "params projectSlug and repoName; the by-name read answers {repositoryId}"),
+                                    params.get("projectSlug"), params.get("repoName")),
+                            params.get("projectSlug"), params.get("repoName")))
+                            .contains(recorded.path("repository").path("id").asText()),
+                    "params projectSlug and repoName; the by-name read answers the row under"
+                            + " repository, with its id, name and projectSlug"),
 
             // qits-artifacts --------------------------------------------------------------------
             new Case(ARTIFACTS, Trigger.phase("daemon-publish"), "a daemon nothing has published",
