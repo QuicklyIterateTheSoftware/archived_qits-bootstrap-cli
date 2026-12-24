@@ -352,18 +352,17 @@ final class BootstrapContract {
             // qits-projects ---------------------------------------------------------------------
             new Case(PROJECTS, Trigger.phase("qits-project"), "a project exists", "listProjects",
                     Request.get("/projects/api/projects"), 200,
-                    List.of("$.entries[*].project.id", "$.entries[*].project.name",
-                            "$.entries[*].project.slug"),
+                    List.of("$.entries[*].project.name", "$.entries[*].project.slug"),
                     (base, params, recorded, op) -> {
                         Http.Response listing = projects(base).projects();
                         assertThat(listing.ok()).isTrue();
                         JsonNode project = recorded.path("entries").path(0).path("project");
                         boolean qits = "qits".equals(project.path("name").asText())
                                 || "qits".equals(project.path("slug").asText());
-                        assertThat(PhaseReads.qitsProjectId(listing))
-                                .isEqualTo(qits ? Optional.of(project.path("id").asText())
+                        assertThat(PhaseReads.qitsProjectSlug(listing))
+                                .isEqualTo(qits ? Optional.of(project.path("slug").asText())
                                         : Optional.empty());
-                    }, "a listing of entries[*].project with id, name and slug"),
+                    }, "a listing of entries[*].project with name and slug"),
             // THE GO SERVICE HAS NO SELF-SEED (qits-3398): on a fresh platform qits-project
             // creates the qits project, its dns record a CNAME of the project's domain to the node.
             new Case(PROJECTS, Trigger.phase("qits-project"), "no qits project exists",
@@ -373,7 +372,7 @@ final class BootstrapContract {
                                     + PhaseReads.projectCreate("example.test")[0] + "\","
                                     + "\"dns\":{\"domain\":\"{dnsDomain}\",\"type\":\"CNAME\","
                                     + "\"value\":\"{dnsValue}\"}}"),
-                    200, List.of("$.project.id", "$.project.slug"),
+                    200, List.of("$.project.slug"),
                     (base, params, recorded, op) -> {
                         String[] create = PhaseReads.projectCreate("example.test");
                         assertThat(create[2]).isEqualTo(params.get("dnsDomain"));
@@ -382,13 +381,11 @@ final class BootstrapContract {
                                 create[0], params.get("dnsDomain"), create[1],
                                 params.get("dnsValue"));
                         assertThat(created.status()).isEqualTo(200);
-                        assertThat(PhaseReads.createdProject(created)).hasValueSatisfying(
-                                project -> assertThat(project).containsExactly(
-                                        recorded.path("project").path("id").asText(),
-                                        recorded.path("project").path("slug").asText()));
+                        assertThat(PhaseReads.createdProjectSlug(created))
+                                .contains(recorded.path("project").path("slug").asText());
                     },
                     "params dnsDomain and dnsValue; the create answers 200 with"
-                            + " {project: {id, slug}}"),
+                            + " {project: {slug}}"),
             new Case(PROJECTS, Trigger.phase("environment"), "a project exists", "listProjects",
                     Request.get("/projects/api/projects"), 200,
                     List.of("$.entries[*].project.slug"), projectSlugs(),

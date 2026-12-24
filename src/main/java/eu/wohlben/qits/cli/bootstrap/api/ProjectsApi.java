@@ -7,7 +7,7 @@ import java.util.function.Supplier;
  * qits-projects: the service that holds the platform's projects.
  * <p>
  * <b>This run asks it three things</b>: whether it is ready, which projects it holds
- * ({@link #projects()}) — the {@code qits} project's id and slug, which every platform
+ * ({@link #projects()}) — the {@code qits} project's slug, which every platform
  * repository is registered under — and, on a fresh platform, to create that project
  * ({@link #createProject}). The repositories themselves are no longer this service's: the
  * registry that makes {@code /git/<projectId>/<repoName>} resolve is the git host's (epic

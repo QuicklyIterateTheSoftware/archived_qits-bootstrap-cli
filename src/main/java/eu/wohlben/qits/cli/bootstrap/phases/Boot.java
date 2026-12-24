@@ -105,7 +105,7 @@ public class Boot {
     /** qits-certificates, on its alias: whether the real certificate is held (qits-4836). */
     public final CertificatesApi certificates;
     public final IdpApi idp;
-    /** The projects: where this run reads the {@code qits} project's id and slug. */
+    /** The projects: where this run reads the {@code qits} project's slug. */
     public final ProjectsApi projects;
     /** The pin closure, read once — see {@link #pinnedVersions}. */
     private PinnedVersions pinned;
@@ -362,7 +362,7 @@ public class Boot {
     }
 
     /**
-     * The slug of the platform's own project, which the git host knows its repositories under. A run
+     * The slug of the platform's own project, which names it at the git host and at the deployer. A run
      * that never read it takes the slug this project has on every platform this program seeds.
      */
     public String projectSlug() {

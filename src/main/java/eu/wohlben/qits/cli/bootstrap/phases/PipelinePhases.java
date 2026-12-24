@@ -1267,10 +1267,10 @@ public class PipelinePhases {
             boot.awaitHealth(ctx, PlatformModel.wireAlias(PlatformModel.GITHOST,
                     boot.config.envName()) + " before repository PUTs",
                     boot.githost::health);
-            if (boot.state.projectId == null || boot.state.projectId.isBlank()) {
+            if (boot.state.projectSlug == null || boot.state.projectSlug.isBlank()) {
                 throw new IllegalStateException("the " + PlatformModel.PROJECT + " project has no "
-                        + "id on this run — qits-project is the phase that reads it, and nothing "
-                        + "can be deployed without one");
+                        + "slug on this run — qits-project is the phase that reads it, and nothing "
+                        + "can be pushed or deployed without one");
             }
             String projectSlug = boot.projectSlug();
             BootstrapState recorded = new BootstrapState(
@@ -1857,7 +1857,7 @@ public class PipelinePhases {
                 + words(request) + " — its " + phase + " phase is rerun, once");
         if (phase == ReleaseApi.Rerun.DEPLOY && application != null) {
             String version = Json.text(request, "version");
-            Http.Response handed = boot.pd.softwareReleased(repoId, boot.state.projectId, repo,
+            Http.Response handed = boot.pd.softwareReleased(repoId, boot.projectSlug(), repo,
                     application, version);
             if (!handed.ok()) {
                 throw new IllegalStateException("the deployer refused " + application + " "
@@ -2369,7 +2369,7 @@ public class PipelinePhases {
         String version = Json.text(live, "version");
         putHeldBack(application, env, what, what.open());
         Http.Response answer = boot.pd.softwareReleased(boot.storageId(what.model()),
-                boot.state.projectId, PlatformModel.repo(what.model()), application, version);
+                boot.projectSlug(), PlatformModel.repo(what.model()), application, version);
         if (!answer.ok()) {
             ctx.warn("the deployer refused " + application + " " + version + " at its manual door: "
                     + answer.describe() + ". It still " + what.stands() + ". Rerun to try again");
@@ -2726,7 +2726,7 @@ public class PipelinePhases {
             recorded.write();
             ctx.status("handing " + application + " " + version + " to the deployer");
             Http.Response answer = boot.pd.softwareReleased(boot.storageId(name),
-                    boot.state.projectId, repo, application, version);
+                    boot.projectSlug(), repo, application, version);
             if (!answer.ok()) {
                 throw new IllegalStateException("the deployer refused " + application + " "
                         + version + " at its manual door: " + answer.describe());
@@ -4963,10 +4963,10 @@ public class PipelinePhases {
                 throw new IllegalStateException("listing the projects at " + boot.projects.base()
                         + " answered " + listing.describe());
             }
-            Optional<QitsProject> found = qitsProject(listing);
-            QitsProject project;
+            Optional<String> found = qitsProjectSlug(listing);
+            String slug;
             if (found.isPresent()) {
-                project = found.get();
+                slug = found.get();
                 ctx.log("  qits-projects already holds the '" + PlatformModel.PROJECT + "' project");
             } else {
                 String domain = boot.config.requiredDomain();
@@ -4974,18 +4974,16 @@ public class PipelinePhases {
                 Http.Response created = boot.projects.createProject(PlatformModel.PROJECT,
                         PlatformModel.PROJECT, PROJECT_DESCRIPTION,
                         projectDnsDomain(domain), PROJECT_DNS_TYPE, projectDnsValue(domain));
-                project = createdProject(created).orElseThrow(() -> new IllegalStateException(
+                slug = createdProjectSlug(created).orElseThrow(() -> new IllegalStateException(
                         "creating the '" + PlatformModel.PROJECT + "' project in "
                                 + boot.projects.base() + " answered " + created.describe()));
                 ctx.log("  created the '" + PlatformModel.PROJECT + "' project and its wrapper");
             }
-            // THE SLUG BESIDE THE ID: the git host is asked and pushed to under the slug, while the
-            // deployer's manual door keeps the id.
-            boot.state.projectId = project.id();
-            boot.state.projectSlug = project.slug();
-            ctx.log("  project " + PlatformModel.PROJECT + " is " + project.id()
-                    + " (slug " + project.slug() + ")");
-            ctx.note(project.id());
+            // THE SLUG IS ALL THIS RUN KEEPS: the git host and the deployer's manual door both take
+            // the project by it.
+            boot.state.projectSlug = slug;
+            ctx.log("  the slug of the '" + PlatformModel.PROJECT + "' project is " + slug);
+            ctx.note(slug);
         });
     }
 
@@ -5007,43 +5005,28 @@ public class PipelinePhases {
     }
 
     /**
-     * The project a create answer names, or none when the create failed. Kept static and pure so
-     * the shape of qits-projects' answer is provable without one.
+     * The slug of the project a create answer names, or none when the create failed. Kept static and
+     * pure so the shape of qits-projects' answer is provable without one.
+     *
+     * @throws IllegalStateException when the answer names no slug
      */
-    static Optional<QitsProject> createdProject(Http.Response answer) {
+    static Optional<String> createdProjectSlug(Http.Response answer) {
         if (!answer.ok()) {
             return Optional.empty();
         }
-        JsonNode project = Json.parse(answer.body()).path("project");
-        String id = Json.text(project, "id");
-        if (id.isBlank()) {
-            return Optional.empty();
-        }
-        String slug = Json.text(project, "slug");
-        return Optional.of(new QitsProject(id, slug.isBlank() ? PlatformModel.PROJECT : slug));
+        return Optional.of(slugOf(Json.parse(answer.body()).path("project"), answer));
     }
 
     /**
-     * The {@code qits} project's id in a listing answer, if that listing names one.
+     * The {@code qits} project's slug in a listing answer, if that listing names the project.
      * <p>
      * Matched on the SLUG as well as the name, because the two are different fields with the same
      * value here and only one of them is what other things are named after. Kept static and pure so
      * the shape of qits-projects' listing is provable without one.
+     *
+     * @throws IllegalStateException when the listing holds the project without a slug
      */
-    static Optional<String> qitsProjectId(Http.Response listing) {
-        return qitsProject(listing).map(QitsProject::id);
-    }
-
-    /** The {@code qits} project as {@code qits-project} keeps it: its id and its slug. */
-    record QitsProject(String id, String slug) {
-    }
-
-    /**
-     * The {@code qits} project in a listing answer — its id, and its slug, which is the name
-     * itself when the entry carries none (a slug is what the git host's by-name route resolves
-     * under, so an entry without one is read as the name it was matched by).
-     */
-    static Optional<QitsProject> qitsProject(Http.Response listing) {
+    static Optional<String> qitsProjectSlug(Http.Response listing) {
         if (!listing.ok()) {
             return Optional.empty();
         }
@@ -5051,15 +5034,25 @@ public class PipelinePhases {
             JsonNode project = entry.path("project");
             if (PlatformModel.PROJECT.equals(Json.text(project, "name"))
                     || PlatformModel.PROJECT.equals(Json.text(project, "slug"))) {
-                String id = Json.text(project, "id");
-                if (id.isBlank()) {
-                    return Optional.empty();
-                }
-                String slug = Json.text(project, "slug");
-                return Optional.of(new QitsProject(id, slug.isBlank() ? PlatformModel.PROJECT : slug));
+                return Optional.of(slugOf(project, listing));
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * The slug of a project in an answer of qits-projects, which gives every project one. Without it
+     * the run stops: a guessed one could send every repository to an address that does not exist.
+     */
+    private static String slugOf(JsonNode project, Http.Response answer) {
+        String slug = Json.text(project, "slug");
+        if (slug.isBlank()) {
+            throw new IllegalStateException("qits-projects named the '" + PlatformModel.PROJECT
+                    + "' project without its slug, and every push and deployment of this run needs "
+                    + "it: " + answer.describe() + ". Run the bootstrap again once qits-projects "
+                    + "answers with the slug");
+        }
+        return slug;
     }
 
     /**

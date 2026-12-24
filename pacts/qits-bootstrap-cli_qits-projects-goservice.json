@@ -174,7 +174,6 @@
         "body": {
           "content": {
             "project": {
-              "id": "00000000-0000-4000-8000-000000000001",
               "slug": "qits"
             }
           },
@@ -188,15 +187,6 @@
         },
         "matchingRules": {
           "body": {
-            "$.project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.project.slug": {
               "combine": "AND",
               "matchers": [
@@ -257,7 +247,6 @@
             "entries": [
               {
                 "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
                   "name": "Contract project",
                   "slug": "contract-00000001"
                 }
@@ -280,15 +269,6 @@
                 {
                   "match": "type",
                   "min": 1
-                }
-              ]
-            },
-            "$.entries[*].project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },

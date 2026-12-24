@@ -104,7 +104,7 @@ class RerunTest {
         boot.state.srcDir = temp.resolve("src");
         boot.state.bootstrapClientId = "prod-qits-bootstrap";
         boot.state.bootstrapSecret = "boot";
-        boot.state.projectId = "p-qits";
+        boot.state.projectSlug = "qits";
         Path githost = boot.state.repoDir(PlatformModel.GITHOST).resolve(GithostDeclaration.PATH);
         Files.createDirectories(githost.getParent());
         Files.writeString(githost, """

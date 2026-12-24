@@ -1496,7 +1496,6 @@ class PipelinePhasesTest {
     void aProjectAloneDoesNotMoveThePushes(@TempDir Path temp) {
         Boot boot = boot(Map.of("QITS_ENV_NAME", "dev"), temp);
         boot.state.repositoryIds.put("qits-system-goservice", "8b1f0f0e-9a0c-4c3a-9a5b-000000000001");
-        boot.state.projectId = "1f0a-project";
         boot.state.projectSlug = "qits";
 
         assertThat(boot.gitUrl("system")).isEqualTo(
@@ -1694,27 +1693,24 @@ class PipelinePhasesTest {
                   {"project":{"id":"p-qits","name":"qits","slug":"qits"}}
                 ]}""";
 
-        assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                200, listing))).contains("p-qits");
-        // And the slug beside it, which git-repos resolves names under at the git host.
-        assertThat(PipelinePhases.qitsProject(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                200, listing))).contains(new PipelinePhases.QitsProject("p-qits", "qits"));
-        // An entry matched by name with no slug is read as the name it was matched by.
-        assertThat(PipelinePhases.qitsProject(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
-                200, "{\"entries\":[{\"project\":{\"id\":\"p-qits\",\"name\":\"qits\"}}]}")))
-                .contains(new PipelinePhases.QitsProject("p-qits", "qits"));
+        assertThat(PipelinePhases.qitsProjectSlug(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
+                200, listing))).contains("qits");
+        // The slug is the answer's own, not the name it was matched by, and no id is needed.
+        assertThat(PipelinePhases.qitsProjectSlug(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
+                200, "{\"entries\":[{\"project\":{\"name\":\"qits\",\"slug\":\"qits-1\"}}]}")))
+                .contains("qits-1");
         // A platform without the project gets no answer: the phase creates it (qits-3398).
-        assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
+        assertThat(PipelinePhases.qitsProjectSlug(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 200, "{\"entries\":[]}"))).isEmpty();
         // And an answer that is not one is not read as an empty platform.
-        assertThat(PipelinePhases.qitsProjectId(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
+        assertThat(PipelinePhases.qitsProjectSlug(new eu.wohlben.qits.cli.bootstrap.api.Http.Response(
                 503, ""))).isEmpty();
     }
 
     /**
      * <b>qits-project creates the qits project when qits-projects holds none</b> (qits-3398): the Go
      * service has no startup self-seed. The create names the project qits, gives it a CNAME of
-     * qits.&lt;domain&gt; to node.&lt;domain&gt;, and its answer is the id and slug the run keeps.
+     * qits.&lt;domain&gt; to node.&lt;domain&gt;, and its answer names the slug the run keeps.
      */
     @Test
     void qitsProjectCreatesTheProjectWhenThereIsNone() throws Exception {
@@ -1739,9 +1735,8 @@ class PipelinePhasesTest {
                         + PipelinePhases.PROJECT_DESCRIPTION + "\",\"dns\":{"
                         + "\"domain\":\"qits.qits-dev.eu\",\"type\":\"CNAME\","
                         + "\"value\":\"node.qits-dev.eu\"}}"));
-        assertThat(boot.state.projectId).isEqualTo("p-new");
         assertThat(boot.state.projectSlug).isEqualTo("qits");
-        assertThat(ctx.note).isEqualTo("p-new");
+        assertThat(ctx.note).isEqualTo("qits");
     }
 
     /** A platform that holds the project is asked for nothing more, and a failed listing creates none. */
@@ -1758,13 +1753,52 @@ class PipelinePhasesTest {
 
         new PipelinePhases(boot).qitsProject().action().run(new Ctx());
 
-        assertThat(boot.state.projectId).isEqualTo("p-qits");
+        assertThat(boot.state.projectSlug).isEqualTo("qits");
         assertThat(http.calls).noneMatch(call -> call.startsWith("POST " + base));
 
         http.answer("GET " + base + "/projects/api/projects", 503, "");
         assertThatThrownBy(() -> new PipelinePhases(boot).qitsProject().action().run(new Ctx()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("503");
         assertThat(http.calls).noneMatch(call -> call.startsWith("POST " + base));
+    }
+
+    /**
+     * qits-projects gives every project a slug, so an answer without one stops the run: nothing is
+     * created a second time, and no slug is guessed.
+     */
+    @Test
+    void qitsProjectStopsAtAProjectWithoutASlug() throws Exception {
+        CannedHttp http = commissioning(new CannedHttp());
+        Boot boot = runnerBoot(new ScriptedRunner(command -> ScriptedRunner.ok()), http,
+                Map.of("QITS_DOMAIN", "qits-dev.eu"));
+        String base = boot.config.projectsUrl();
+        http.answer("GET " + base + "/projects/q/health/ready", 200, "");
+        http.answer("GET " + base + "/projects/api/projects", 200,
+                "{\"entries\":[{\"project\":{\"id\":\"p-qits\",\"name\":\"qits\"}}]}");
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).qitsProject().action().run(new Ctx()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("without its slug");
+        assertThat(http.calls).noneMatch(call -> call.startsWith("POST " + base));
+
+        http.answer("GET " + base + "/projects/api/projects", 200, "{\"entries\":[]}");
+        http.answer("POST " + base + "/projects/api/projects", 200,
+                "{\"project\":{\"id\":\"p-new\",\"name\":\"qits\"}}");
+        assertThatThrownBy(() -> new PipelinePhases(boot).qitsProject().action().run(new Ctx()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("without its slug");
+        assertThat(boot.state.projectSlug).isNull();
+    }
+
+    /** Without the slug git-repos asks the git host for nothing: every address holds it. */
+    @Test
+    void gitRepositoriesStopsWithoutTheProjectsSlug() throws Exception {
+        CannedHttp http = githost(new Http.Response(404, NO_SUCH_REPOSITORY));
+        Boot boot = reposBoot(http, "");
+        boot.state.projectSlug = null;
+
+        assertThatThrownBy(() -> new PipelinePhases(boot).gitRepositories().action()
+                .run(new Recorder())).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("has no slug on this run");
+        assertThat(http.calls).noneMatch(call -> call.startsWith("PUT "));
     }
 
     /**
@@ -1799,7 +1833,6 @@ class PipelinePhasesTest {
                 "QITS_DOMAIN", "qits-dev.eu", "QITS_PUBLIC_IP", "203.0.113.7")),
                 new RunLog(temp.resolve("run.log")), runner);
         boot.state.wrapperDir = temp;
-        boot.state.projectId = "1f0a-project";
         Ctx ctx = new Ctx();
 
         new PipelinePhases(boot).summary().action().run(ctx);
@@ -1811,7 +1844,6 @@ class PipelinePhasesTest {
         // The address on qits-net is by slug too.
         assertThat(ctx.lines).anyMatch(line -> line.contains(
                 "http://dev-qits-githost-goservice:8080/git/qits/<repo>"));
-        assertThat(ctx.lines).noneMatch(line -> line.contains("1f0a-project"));
         // And nowhere does it hand a person a storage-scheme address to dial. The line that names
         // /git/<repoId> says what it is; no url printed here is one.
         assertThat(ctx.lines).noneMatch(line -> line.contains("qits-dev.eu/git/<repoId>"));
@@ -2535,7 +2567,7 @@ class PipelinePhasesTest {
         Boot boot = runnerBoot(runner, http, config);
         boot.state.bootstrapClientId = "prod-qits-bootstrap";
         boot.state.bootstrapSecret = "boot";
-        boot.state.projectId = "p-qits";
+        boot.state.projectSlug = "qits";
         boot.state.repositoriesRegistered = true;
         boot.state.repositoryIds.put("qits-system-goservice", STORAGE_ID_OF_THE_APP);
         return boot;
@@ -2621,7 +2653,7 @@ class PipelinePhasesTest {
                 && line.endsWith("refs/tags/" + RELEASE));
         assertThat(http.calls.stream().filter(DOOR::equals)).hasSize(1);
         assertThat(http.bodies.get(DOOR)).isEqualTo("{\"repoId\":\"" + STORAGE_ID_OF_THE_APP
-                + "\",\"projectId\":\"p-qits\",\"repoName\":\"qits-system-goservice\","
+                + "\",\"projectId\":\"qits\",\"repoName\":\"qits-system-goservice\","
                 + "\"application\":\"qits-system-go\",\"version\":\"" + RELEASE + "\"}");
         // qits:system: the bootstrap's own client, on the platform audience.
         assertThat(http.headers.get(DOOR)).containsEntry("Authorization", "Bearer bootstrap-bearer");

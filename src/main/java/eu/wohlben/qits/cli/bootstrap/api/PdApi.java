@@ -156,15 +156,16 @@ public class PdApi {
      * nothing. That is what makes it the door for putting a SEED image live under its release tag,
      * and again for replacing it with the release run's own image of the same version.
      * <p>
-     * {@code projectId} and {@code repoName} are the repository's public address: with both, the
-     * deployer reads the spec name-addressed at the tag. {@code qits:system} and a machine token —
+     * {@code projectSlug} and {@code repoName} are the repository's public address: with both, the
+     * deployer reads the spec name-addressed at the tag. The field is called {@code projectId} and
+     * takes the slug, as a {@code SoftwareRelease} carries it. {@code qits:system} and a machine token —
      * the bootstrap's own client holds that role. 202 whether or not anything deploys.
      */
-    public Http.Response softwareReleased(String repoId, String projectId, String repoName,
+    public Http.Response softwareReleased(String repoId, String projectSlug, String repoName,
                                           String application, String version) {
         List<String> fields = new ArrayList<>(List.of("repoId", repoId));
-        if (projectId != null && !projectId.isBlank()) {
-            fields.addAll(List.of("projectId", projectId));
+        if (projectSlug != null && !projectSlug.isBlank()) {
+            fields.addAll(List.of("projectId", projectSlug));
         }
         fields.addAll(List.of("repoName", repoName, "application", application,
                 "version", version));

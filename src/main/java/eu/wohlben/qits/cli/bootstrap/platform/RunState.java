@@ -137,15 +137,10 @@ public class RunState {
      */
     public final Map<String, String> repositoryIds = new LinkedHashMap<>();
     /**
-     * The {@code qits} project's id in qits-projects, a minted uuid, read once that service answers.
-     * The deployer's manual door is sent it.
-     */
-    public String projectId;
-    /**
-     * The same project's SLUG, read from the same listing entry as {@link #projectId}. It is what the
-     * git host knows the project by, in its API and in every clone and push url
-     * ({@code /git/<slug>/<repoName>}). Null on a run that never read the listing, so it is read
-     * through {@code Boot.projectSlug}.
+     * The {@code qits} project's SLUG, read from qits-projects once that service answers. It is what
+     * this run names the project by everywhere: at the git host, in its API and in every clone and
+     * push url ({@code /git/<slug>/<repoName>}), and at the deployer's manual door. Null
+     * on a run that never read the listing, so it is read through {@code Boot.projectSlug}.
      */
     public String projectSlug;
     /**

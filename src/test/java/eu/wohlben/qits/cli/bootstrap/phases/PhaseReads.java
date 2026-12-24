@@ -47,16 +47,14 @@ public final class PhaseReads {
                         eu.wohlben.qits.bootstrap.graph.Ecosystem.valueOf(ecosystem), name));
     }
 
-    /** {@code qits-project}: the {@code qits} project's id in a listing. */
-    public static Optional<String> qitsProjectId(Http.Response listing) {
-        return PipelinePhases.qitsProjectId(listing);
+    /** {@code qits-project}: the {@code qits} project's slug in a listing. */
+    public static Optional<String> qitsProjectSlug(Http.Response listing) {
+        return PipelinePhases.qitsProjectSlug(listing);
     }
 
-    /** {@code environment} and {@code summary}: every project slug in a listing. */
-    /** The id and slug of the project a create answer names (qits-3398). */
-    public static Optional<String[]> createdProject(Http.Response answer) {
-        return PipelinePhases.createdProject(answer)
-                .map(project -> new String[] {project.id(), project.slug()});
+    /** The slug of the project a create answer names (qits-3398). */
+    public static Optional<String> createdProjectSlug(Http.Response answer) {
+        return PipelinePhases.createdProjectSlug(answer);
     }
 
     /** The project the bootstrap creates: description, dns type, domain and value for a domain. */
@@ -65,6 +63,7 @@ public final class PhaseReads {
                 PipelinePhases.projectDnsDomain(domain), PipelinePhases.projectDnsValue(domain)};
     }
 
+    /** {@code environment} and {@code summary}: every project slug in a listing. */
     public static List<String> projectSlugs(Http.Response listing) {
         return PipelinePhases.projectSlugs(listing);
     }
