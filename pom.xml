@@ -64,7 +64,7 @@
              per repository and waits for maintenance to take in what it released. -->
         <qits.release-golden-masters.version>2026.1224.3455</qits.release-golden-masters.version>
         <qits.maintenance-golden-masters.version>2026.1223.105009</qits.maintenance-golden-masters.version>
-        <qits.deployments-goservice-golden-masters.version>2026.1223.221353</qits.deployments-goservice-golden-masters.version>
+        <qits.deployments-goservice-golden-masters.version>2026.1224.5921</qits.deployments-goservice-golden-masters.version>
         <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1223.235725</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1223.160504</qits.artifacts-goservice-golden-masters.version>
